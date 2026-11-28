@@ -253,6 +253,11 @@ def _connected_accounts(client_id: int) -> dict:
 
 # ─── The one read ─────────────────────────────────────────────────────────────
 
+def _trade(client_id: int) -> dict:
+    from core import domain_key
+    return domain_key.block(client_id)
+
+
 def profile(client_id: int, persona_id: str = "general") -> dict:
     """What we know about this client's business, for grounding a chat.
     `persona_id` picks the competitor-research lens (see PERSONA_LENS). Never
@@ -284,6 +289,9 @@ def profile(client_id: int, persona_id: str = "general") -> dict:
         "market": _attempt(lambda: _market(client_id, proposal, persona_id), {}),
         "plan": _attempt(lambda: _plan(client_id, proposal), {}),
         "history": _attempt(lambda: _history(client_id), {}),
+        # how this TRADE works in this PLACE (core/domain_file via the client's approved key): shared knowledge,
+        # every line marked; the internal-only lines (price) never come this way
+        "trade_knowledge": _attempt(lambda: _trade(client_id), {}),
     }
     knowledge = {k: v for k, v in knowledge.items() if v}
     _cache[key] = (time.time(), knowledge)

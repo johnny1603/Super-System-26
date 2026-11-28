@@ -3190,6 +3190,58 @@ def admin_intake_times(request: Request, days: int = 90):
     from core import intake_sla
     return {"success": True, "data": intake_sla.report(max(1, min(365, int(days))))}
 
+# ── The domain layer (core/domain_file, docs/DOMAIN-LAYER.md): the trade-and-place key of a client and its shared file ──
+class DomainKeyRequest(BaseModel):
+    domain: str = ""
+    label: str = ""
+    country: str = "IL"
+    city: str = ""
+    city_label: str = ""
+    by_name: str = ""
+    research_again: bool = False
+
+class DomainSettingsRequest(BaseModel):
+    auto_approve_key: bool = False
+
+@app.get("/api/admin/domain/{client_id}")
+def admin_domain_view(client_id: int, request: Request):
+    # READS ONLY: the client's key (proposed / approved), the shared file with each line's source and admitting rule
+    _require_admin(request)
+    from core import domain_key
+    return {"success": True, "data": domain_key.admin_view(client_id)}
+
+@app.post("/api/admin/domain/{client_id}/propose")
+def admin_domain_propose(client_id: int, request: Request):
+    # One small model call: which trade and place this business belongs to. Stored as proposed; used by nothing.
+    _require_admin(request)
+    from core import domain_key
+    try:
+        domain_key.propose(client_id)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail={"code": type(e).__name__})
+    return {"success": True, "data": domain_key.admin_view(client_id)}
+
+@app.post("/api/admin/domain/{client_id}/approve")
+def admin_domain_approve(client_id: int, req: DomainKeyRequest, request: Request):
+    # The owner approves (or corrects) the key, then the day-one research runs INSIDE this request (one web-search
+    # pass, about a minute; a fresh file for the same trade and place = no search at all).
+    _require_admin(request)
+    from core import domain_file, domain_key
+    who = " ".join(str(req.by_name or "").split())[:30]
+    try:
+        domain_key.approve(client_id, req.dict(), by=f"owner:{who}" if who else "owner")
+    except domain_file.PoolingRefused as e:
+        raise HTTPException(status_code=400, detail={"code": e.code})
+    ran = domain_key.research(client_id, force=req.research_again)
+    return {"success": True, "data": {**domain_key.admin_view(client_id), "research": ran}}
+
+@app.post("/api/admin/domain-settings")
+def admin_domain_settings(req: DomainSettingsRequest, request: Request):
+    # Who approves a new client's key: the owner (default) or the system. A setting, not a code change.
+    _require_admin(request)
+    from core import domain_key
+    return {"success": True, "data": domain_key.set_auto_approve(req.auto_approve_key)}
+
 @app.get("/api/admin/targets/audit")
 def admin_targets_audit(request: Request):
     # Every client's agreed result target against what that client says a result is (READS ONLY)

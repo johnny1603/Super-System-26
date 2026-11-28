@@ -227,7 +227,13 @@ def sweep(now: datetime = None, force: bool = False) -> dict:
         asked = brief_approval.present_due()
     except Exception as e:
         asked = {"error": type(e).__name__}
-    return {"alerted": sent, "due": len(lines), "approval_asked": asked}
+    # A client with a brief and no trade-and-place key gets one proposal (core/domain_key); the owner approves it
+    try:
+        from core import domain_key
+        keys = domain_key.propose_due()
+    except Exception as e:
+        keys = {"error": type(e).__name__}
+    return {"alerted": sent, "due": len(lines), "approval_asked": asked, "domain_keys": keys}
 
 
 # ─── The report (reads only) ─────────────────────────────────────────────────

@@ -973,6 +973,18 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   a weekly plan the CLIENT approved, `content_team._queue_for_approval` approves the plan's items without a second
   approval (`governance.plan_is_approval`; flagged items always wait; a staff-approved plan never counts). It APPROVES
   only — there is still no automatic publisher (`AUTO_PUBLISH` False, no publish call). `tests/test_brief_approval.py`.
+- **The domain layer, first slice (2026-11-28, `docs/DOMAIN-LAYER.md`)**: how a TRADE works in a PLACE, between the craft
+  files and the brand brief. `core/domain_file`: the fixed `QUESTIONS`, shared files keyed trade x country (x city; country
+  lines inherit down, city lines do not), every line with marking / source / date / admitting rule and its own expiry,
+  `coverage()` says how thin it is. **THE POOLING WALL — the owner's ruling, do not change without asking:** `admit()` is the
+  ONLY writer of a shared file and takes three rules only (`public_research` = a URL the search returned, `trade_general` =
+  inferred and no money figure, `aggregate` = 5+ distinct clients counted in code); `core/domain_research` is its only caller
+  and is given a trade and a place, nothing about a client; neither may import anything that reads a client's account.
+  `tests/test_domain_pooling_wall.py` is that guarantee, not a style rule. Nothing from a client's account (search terms,
+  deals, performance) feeds the shared file yet. `core/domain_key`: the client's key, proposed by one model call, used by
+  nothing until approved on `/admin/connections/` (setting `auto_approve_key`, off); the approval runs ONE web-search pass
+  (a file younger than 90 days = no search). Agents: `client_knowledge` `trade_knowledge` (never the internal price lines)
+  and the Google strategy's `trade_knowledge_internal`. Competitors stay in `competitor_research`. Never run live.
 - **Intake times, measured and enforced (2026-11-28, `core/intake_sla.py`)**: every proposal build is timed around the ONE
   call in `/api/onboarding` (app_settings `intake_sla`); brief draft and approval times are READ from the brief's own
   record. Owner alerts, once each: a build past `PROPOSAL_ALERT_SECONDS` (240) or never back, a draft not created within

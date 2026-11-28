@@ -914,6 +914,14 @@ def _measurement_block(client_id: int) -> dict:
         return {}
 
 
+def _trade_block(client_id: int) -> dict:
+    try:
+        from core import domain_key
+        return domain_key.block(client_id, internal=True)
+    except Exception:
+        return {}
+
+
 def _search_block(client_id: int) -> dict:
     """The two search reports as the strategy is given them (core/search_reports)."""
     try:
@@ -960,6 +968,8 @@ def write_strategy(client_id: int, lang: str = "he", reason: str = "", call=None
         payload = {"language": client_language.payload(lang), "today": today.isoformat(), "business": knowledge,
                    "monthly_budget_ils": _budget(client_id), "results_measurement": _measurement_block(client_id),
                    "search_reports": _search_block(client_id),
+                   # the trade file INCLUDING its internal-only lines (price): orientation, never said to the client
+                   "trade_knowledge_internal": _trade_block(client_id),
                    "what_a_result_is_called": client_speech.words("conversion", lang),
                    "campaigns": [{"id": c["id"], "where_it_appears": client_speech.words(c["type"], "en", "long"),
                                   "advertises": c.get("name") or "", "state": c.get("status"), "search_phrases": c.get("keywords") or []}

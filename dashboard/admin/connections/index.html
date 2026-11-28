@@ -126,6 +126,28 @@ button { font-family:inherit; font-size:13px; background:var(--panel-2); color:v
       <button id="irRunBtn">לאפס עכשיו</button>
     </div>
   </div>
+  <!-- The domain layer (core/domain_file): the trade-and-place key of a client, and the SHARED file of that trade.
+       Every line shows its source and the rule that let it into the shared file. -->
+  <div class="card" id="domainLayer">
+    <h2>שכבת התחום — איך הענף עובד, במקום הזה</h2>
+    <div class="muted">קובץ משותף לכל הלקוחות באותו ענף ומקום. נכנס אליו רק מה שנמצא במחקר ציבורי (עם קישור שהחיפוש החזיר), ידע כללי על הענף (מסומן כהסקה), או צבירה מחמישה לקוחות ומעלה. שום דבר מחשבון של לקוח לא נכנס. מפתח שלא אושר לא משמש לכלום.</div>
+    <div class="row">
+      <label class="muted" style="margin:0;">מספר לקוח <input type="text" dir="ltr" id="dlClient" value="27" inputmode="numeric" style="width:90px;"></label>
+      <button id="dlLoadBtn">להציג</button>
+      <button id="dlProposeBtn">להציע מפתח (קריאת מודל אחת)</button>
+      <label class="muted" style="margin:0;"><input type="checkbox" id="dlAuto"> לאשר מפתחות אוטומטית (כבוי = אני מאשר כל מפתח)</label>
+    </div>
+    <div class="row" id="dlKeyRow" style="display:none;">
+      <label class="muted" style="margin:0;">ענף <input type="text" dir="ltr" id="dlDomain" style="width:170px;" list="dlDomains"></label><datalist id="dlDomains"></datalist>
+      <label class="muted" style="margin:0;">שם הענף באנגלית <input type="text" dir="ltr" id="dlLabel" style="width:170px;"></label>
+      <label class="muted" style="margin:0;">מדינה <input type="text" dir="ltr" id="dlCountry" style="width:50px;"></label>
+      <label class="muted" style="margin:0;">עיר (ריק = כל הארץ) <input type="text" dir="ltr" id="dlCity" style="width:110px;"></label>
+      <label class="muted" style="margin:0;">שם העיר <input type="text" dir="ltr" id="dlCityLabel" style="width:110px;"></label>
+      <button id="dlApproveBtn">לאשר ולחקור (כדקה)</button>
+      <label class="muted" style="margin:0;"><input type="checkbox" id="dlAgain"> לחקור מחדש גם אם הקובץ טרי</label>
+    </div>
+    <div id="dlOut" class="muted" style="margin-top:10px;"></div>
+  </div>
   <!-- How agents speak to clients: READ-ONLY (GET /api/admin/client-speech/net). How often an agent's
        text failed the client-language check and the automatic replacement went out. OUR count. -->
   <div class="card" id="speechNet">
@@ -487,6 +509,61 @@ async function irAudit() {
       + (d.unknown.length ? `<div>לא ניתן לבדוק (הגדרת התוצאה לא נקראה): ${esc(d.unknown.map(u => u.client_id).join(", "))}</div>` : "");
   } catch (e) { out.textContent = e.message === "auth" ? "" : "הקריאה נכשלה — לנסות שוב"; }
 }
+// The domain layer (core/domain_file, core/domain_key).
+const DL_Q = {restrictions: "מה אסור להבטיח או לפרסם", trigger: "מה יוצר את הצורך", decision_cycle: "כמה זמן לוקחת ההחלטה", who_decides: "מי מחליט",
+  repeat: "פעם אחת או חוזר", vocabulary: "איך הלקוחות קוראים לזה", objections: "מה עוצר את הקנייה", where_they_look: "איפה מחפשים",
+  proof: "איזו הוכחה משכנעת", seasonality: "עונתיות", good_vs_bad_job: "עבודה טובה מול רעה (השערה)", price_range: "טווח מחירים (פנימי בלבד)", competitors: "מתחרים"};
+const DL_RULE = {public_research: "מחקר ציבורי", trade_general: "ידע כללי על הענף", aggregate: "צבירה מ-5 לקוחות ומעלה"};
+const DL_LEVEL = {thin: "דק", partial: "חלקי", solid: "מבוסס"};
+const DL_REFUSED = {bad_domain: "שם הענף: אותיות אנגליות קטנות, ספרות וקו תחתון בלבד (2 עד 40)", bad_country: "מדינה: שתי אותיות, למשל IL", bad_city: "עיר: אותיות אנגליות קטנות, ספרות וקו תחתון בלבד"};
+function dlCid() { return parseInt(document.getElementById("dlClient").value, 10); }
+function dlDraw(d) {
+  const out = document.getElementById("dlOut"), r = d.record || {}, k = r.key || {}, f = d.file;
+  document.getElementById("dlAuto").checked = !!(d.settings || {}).auto_approve_key;
+  document.getElementById("dlDomains").innerHTML = (d.existing_domains || []).map(x => `<option value="${esc(x)}">`).join("");
+  document.getElementById("dlKeyRow").style.display = r.key ? "" : "none";
+  [["dlDomain", k.domain], ["dlLabel", k.label], ["dlCountry", k.country || "IL"], ["dlCity", k.city], ["dlCityLabel", k.city_label]]
+    .forEach(([id, v]) => { document.getElementById(id).value = v || ""; });
+  if (!r.key) { out.textContent = r.status === "failed" ? "ההצעה האוטומטית נכשלה. אפשר להציע שוב." : "אין עדיין מפתח ללקוח הזה."; return; }
+  const state = r.status === "approved" ? `<b>מאושר</b> (${esc(r.approved_by || "")}, ${esc(String(r.approved_at || "").slice(0, 10))})` : "<b>הצעה — לא משמש לכלום עד אישור</b>";
+  let html = `<div>מפתח: ${state}</div>`;
+  if (d.research) html += `<div>${d.research.researched ? `המחקר רץ: ${esc(d.research.admitted)} שורות נכנסו (${esc(d.research.observed)} עם מקור ציבורי), ${esc((d.research.refused || []).length)} נדחו`
+    : d.research.reason === "fresh" ? `לא נעשה חיפוש: הקובץ נחקר לפני ${esc(d.research.age_days)} ימים` : "המחקר לא רץ (" + esc(d.research.error || d.research.reason) + ")"}</div>`;
+  if (f && f.coverage) {
+    const c = f.coverage;
+    html += `<div style="margin-top:6px;">כמה אנחנו יודעים: <b>${esc(DL_LEVEL[c.level] || c.level)}</b> — ${esc(c.answered)} מתוך ${esc(c.asked)} שאלות נענו · ${esc(c.observed)} שורות עם מקור ציבורי · ${esc(c.inferred)} הסקות · ${esc(c.stale)} פג תוקפן`
+      + (c.unanswered.length ? ` · בלי תשובה: ${c.unanswered.map(q => esc(DL_Q[q] || q)).join(", ")}` : "") + `</div>`
+      + `<div>מתחרים: ${d.competitor_research_date ? "ממחקר המתחרים הקיים של הלקוח (" + esc(d.competitor_research_date) + ")" : "עוד לא נחקרו ללקוח הזה"} — לא נשמרים בקובץ המשותף.</div>`;
+    if (f.lines.length) html += `<table><tr><th>שאלה</th><th>תשובה</th><th>סימון</th><th>נכנס לפי</th><th>מקור</th><th>תאריך</th></tr>`
+      + f.lines.map(l => `<tr><td>${esc(DL_Q[l.q] || l.q)}${l.level === "city" ? " (עיר)" : ""}</td><td dir="auto">${esc(l.text)}</td><td>${l.marking === "observed" ? "נצפה" : "הסקה"}${l.stale ? " · פג תוקף" : ""}</td>`
+        + `<td>${esc(DL_RULE[l.rule] || l.rule)}</td><td dir="ltr">${/^https?:\/\//.test(l.source) ? `<a href="${esc(l.source)}" target="_blank" rel="noopener noreferrer">${esc(l.source.replace(/^https?:\/\/(www\.)?/, "").slice(0, 40))}</a>` : esc(l.source)}</td><td dir="ltr">${esc(l.at)}</td></tr>`).join("") + `</table>`;
+  }
+  out.innerHTML = html;
+}
+async function dlCall(path, body, wait) {
+  const out = document.getElementById("dlOut"), cid = dlCid();
+  if (!cid) { out.textContent = "חסר מספר לקוח"; return; }
+  out.textContent = wait || "קורא…";
+  try { dlDraw(await api("/api/admin/domain/" + cid + path, body)); }
+  catch (e) { out.textContent = e.message === "auth" ? "" : "הפעולה נכשלה — לנסות שוב"; }
+}
+document.getElementById("dlLoadBtn").onclick = () => dlCall("");
+document.getElementById("dlProposeBtn").onclick = () => dlCall("/propose", {}, "מציע…");
+document.getElementById("dlApproveBtn").onclick = async () => {
+  const v = id => document.getElementById(id).value.trim(), out = document.getElementById("dlOut"), cid = dlCid();
+  if (!cid) return;
+  out.textContent = "מאשר וחוקר — כדקה, לא לסגור…";
+  try {
+    const res = await fetch("/api/admin/domain/" + cid + "/approve", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({domain: v("dlDomain"), label: v("dlLabel"), country: v("dlCountry"), city: v("dlCity"), city_label: v("dlCityLabel"), research_again: document.getElementById("dlAgain").checked})});
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { out.textContent = DL_REFUSED[(data.detail || {}).code] || "האישור נכשל"; return; }
+    dlDraw(data.data);
+  } catch (e) { out.textContent = "האישור נכשל — לנסות שוב"; }
+};
+document.getElementById("dlAuto").onchange = async e => {
+  try { await api("/api/admin/domain-settings", {auto_approve_key: e.target.checked}); } catch (err) { e.target.checked = !e.target.checked; }
+};
 document.getElementById("irPlanBtn").onclick = irPlan;
 document.getElementById("irRunBtn").onclick = irRun;
 document.getElementById("irAuditBtn").onclick = irAudit;
