@@ -276,9 +276,18 @@ def open_pr(change_id: str, gate_id: str, code: str, admin_fp: str, who: str) ->
 
 
 def merge_and_deploy(change_id: str, gate_id: str, code: str, admin_fp: str, who: str) -> dict:
-    from core import operator_actions, operator_github as gh
+    """ORDER (owner's decision, 2026-12-02): every check that can refuse the
+    merge runs BEFORE the one-time code is spent. The code used to be consumed
+    first, so "tests still running" burnt it and the owner needed a new email
+    for the same approval. Everything before `_gate` below only READS (our own
+    record, the PR, the CI result); nothing is written to GitHub, merged or
+    deployed until `_gate` has verified and consumed the code."""
+    from core import operator_actions, operator_gate, operator_github as gh
     change = get(change_id)
-    _gate(change, "merge_deploy", gate_id, code, admin_fp, who)
+    if change["status"] != expected_status("merge_deploy"):
+        raise ChangeError("ERR_WRONG_STATE", change["status"])
+    if not operator_gate.enabled()["ok"]:
+        raise ChangeError("ERR_GATE_DISABLED")        # Tier 3 off: refused before anything is even read
     pr = gh.pr_state(change["pr_number"])
     if pr["state"] != "open" or pr["merged"]:
         raise ChangeError("ERR_PR_NOT_OPEN")
@@ -288,7 +297,8 @@ def merge_and_deploy(change_id: str, gate_id: str, code: str, admin_fp: str, who
         raise ChangeError("ERR_PR_SHAPE")
     tests = gh.checks(change["head_sha"])
     if tests["state"] in ("failed", "pending"):
-        raise ChangeError("ERR_TESTS_" + tests["state"].upper())
+        raise ChangeError("ERR_TESTS_" + tests["state"].upper())     # the code is still live: same code once CI is green
+    _gate(change, "merge_deploy", gate_id, code, admin_fp, who)      # THE gate: verifies and consumes the code
     operator_actions.audit(f"tier3 merge_deploy START change {change['id']} PR #{change['pr_number']} "
                            f"head {change['head_sha'][:12]} tests {tests['state']}", who)
     merge_sha = gh.merge_pr(change["pr_number"], change["head_sha"], f"איציק: {change['title']}")

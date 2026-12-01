@@ -298,12 +298,77 @@ class SecondGate(unittest.TestCase):
             self.assertEqual(e.exception.code, "ERR_TESTS_" + state.upper())
         self.assertFalse(any(w[0] == "merge" for w in self.gh.writes))
 
+    def test_a_ci_refusal_does_not_burn_the_code(self):
+        # 2026-12-02: the code was consumed before CI was read, so "tests still running" cost a new email
+        self._to_pr_open()
+        gate_id, code = self.code_for("merge_deploy")
+        self.gh.check_state = "pending"
+        for _ in range(3):
+            with self.assertRaises(operator_changes.ChangeError) as e:
+                operator_changes.merge_and_deploy(self.change["id"], gate_id, code, "fp-1", "admin")
+            self.assertEqual(e.exception.code, "ERR_TESTS_PENDING")
+        self.assertTrue(any(r["key"] == operator_gate.PREFIX + gate_id for r in DB.tables["app_settings"]))   # still live
+        self.gh.check_state = "passed"
+        done = operator_changes.merge_and_deploy(self.change["id"], gate_id, code, "fp-1", "admin")           # the SAME code
+        self.assertEqual(done["status"], "deploying")
+        self.assertEqual(len([w for w in self.gh.writes if w[0] == "merge"]), 1)
+        self.assertFalse(any(r["key"] == operator_gate.PREFIX + gate_id for r in DB.tables["app_settings"]))  # and spent once
+
+    def test_the_gate_still_stands_after_the_reorder(self):
+        self._to_pr_open()
+        merged = lambda: any(w[0] in ("merge", "deploy") for w in self.gh.writes)       # noqa: E731
+        # green CI and no code / a wrong code / another session / an expired code: nothing merges
+        for gate_id, code in (("", ""), ("0" * 16, "123456")):
+            with self.assertRaises(operator_changes.ChangeError):
+                operator_changes.merge_and_deploy(self.change["id"], gate_id, code, "fp-1", "admin")
+        gate_id, code = self.code_for("merge_deploy")
+        wrong = "000000" if code != "000000" else "111111"
+        with self.assertRaises(operator_changes.ChangeError) as e:
+            operator_changes.merge_and_deploy(self.change["id"], gate_id, wrong, "fp-1", "admin")
+        self.assertEqual(e.exception.code, "ERR_GATE_WRONG")
+        with self.assertRaises(operator_changes.ChangeError) as e:
+            operator_changes.merge_and_deploy(self.change["id"], gate_id, code, "fp-OTHER", "admin")
+        self.assertEqual(e.exception.code, "ERR_GATE_MISMATCH")
+        self.assertFalse(merged())
+        # a wrong guess is still counted while CI is green, and the code locks
+        for _ in range(operator_gate.MAX_ATTEMPTS - 2):
+            with self.assertRaises(operator_changes.ChangeError):
+                operator_changes.merge_and_deploy(self.change["id"], gate_id, wrong, "fp-1", "admin")
+        with self.assertRaises(operator_changes.ChangeError) as e:
+            operator_changes.merge_and_deploy(self.change["id"], gate_id, wrong, "fp-1", "admin")
+        self.assertEqual(e.exception.code, "ERR_GATE_LOCKED")
+        with self.assertRaises(operator_changes.ChangeError):
+            operator_changes.merge_and_deploy(self.change["id"], gate_id, code, "fp-1", "admin")
+        self.assertFalse(merged())
+        # a used code never merges twice
+        gate_id, code = self.code_for("merge_deploy")
+        operator_changes.merge_and_deploy(self.change["id"], gate_id, code, "fp-1", "admin")
+        with self.assertRaises(operator_changes.ChangeError):
+            operator_changes.merge_and_deploy(self.change["id"], gate_id, code, "fp-1", "admin")
+        self.assertEqual(len([w for w in self.gh.writes if w[0] == "merge"]), 1)
+
+    def test_gate_off_refuses_the_merge_before_anything_is_read(self):
+        self._to_pr_open()
+        os.environ.pop("OPERATOR_CODE_ENABLED")
+        self.gh.pr_state = lambda number: self.fail("read GitHub with the gate off")
+        with self.assertRaises(operator_changes.ChangeError) as e:
+            operator_changes.merge_and_deploy(self.change["id"], "a" * 16, "123456", "fp-1", "admin")
+        self.assertEqual(e.exception.code, "ERR_GATE_DISABLED")
+
     def test_gate_is_checked_in_the_protected_module_not_the_route(self):
         changes = _src("core", "operator_changes.py")
-        for fn, purpose in (("def open_pr(", "open_pr"), ("def merge_and_deploy(", "merge_deploy")):
-            body = changes.split(fn, 1)[1].split("\ndef ", 1)[0]
-            first_lines = "\n".join(body.splitlines()[:4])            # before anything else happens
-            self.assertIn(f'_gate(change, "{purpose}", gate_id, code, admin_fp, who)', first_lines, fn)
+        body = changes.split("def open_pr(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('_gate(change, "open_pr", gate_id, code, admin_fp, who)', "\n".join(body.splitlines()[:4]))
+        # merge: the checks that can refuse only READ and run first (a refusal must not burn the code);
+        # the gate stands before the first thing that writes
+        body = changes.split("def merge_and_deploy(", 1)[1].split("\ndef ", 1)[0]
+        gate = body.index('_gate(change, "merge_deploy", gate_id, code, admin_fp, who)')
+        self.assertLess(body.index("gh.checks("), gate)
+        for write in ("operator_actions.audit(", "gh.merge_pr(", "_save(change)", "gh.dispatch_deploy(", "change.update("):
+            self.assertLess(gate, body.index(write), write)
+        before = body[:gate]
+        self.assertEqual([c for c in ("gh.merge_pr", "gh.dispatch_deploy", "gh.create_branch_commit", "gh.open_pr", "_save(")
+                          if c in before], [])
         self.assertIn("core/operator_changes.py", operator_changes.PROTECTED_FILES)
         api = _src("core", "api_server.py")
         self.assertNotIn("operator_gate.verify", api)
