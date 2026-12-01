@@ -251,9 +251,13 @@ def own_figures(answers, lang: str) -> dict:
     return {"title": pick("own_title", lang), "items": items} if items else {}
 
 
-# The prospect's own figures a scenario is built on. The sales chat does not ask the first two yet:
-# until it does, a proposal carries no scenario (nothing is assumed in their place).
+# The prospect's own figures the break-even is built on. The sales chat asks all three
+# (dashboard/onboarding BASE_QUESTIONS); one missing = no block, nothing is assumed in its place.
 SCENARIO_KEYS = ("average_order_value", "margin_pct", "marketing_budget")
+# THE PRE-PURCHASE RULE (the owner, 2026-12-01): before a prospect connects their OWN Google Ads account they are
+# shown the break-even (their own arithmetic) and the sensitivity table with our assumption labelled — and nothing
+# else. No keyword research, no market data, no full scenarios, no Google call, and never another client's account.
+PRE_PURCHASE_SHOWS = ("break_even", "sensitivity")
 
 
 def _first_number(value):
@@ -261,21 +265,29 @@ def _first_number(value):
     return float(found[0]) if found else None
 
 
+def _stated_amount(value):
+    """A figure the prospect gave as a number or as a range ("₪1,000-3,000"):
+    the range's UPPER end, so the break-even is never flattered by the low one."""
+    found = [float(n) for n in numbers(value)]
+    return max(found) if found else None
+
+
 def scenario(answers, packages, lang: str) -> dict:
-    """The break-even and the three scenarios (core/scenario_model) for a
-    prospect: PERMITTED before purchase because every term carries its basis
-    and its assumption in the text itself — it is a structured block built in
-    code, never a sentence a model wrote. {} unless the prospect gave the
-    order value, the margin and the budget. `basis` on the block records the
-    kind of each term (client | benchmark | estimate)."""
+    """The break-even and the labelled sensitivity table for a prospect
+    (scenario_model.before_purchase): PERMITTED before purchase because the
+    break-even is the prospect's own arithmetic and every other term carries
+    its basis in the text — a structured block built in code, never a sentence
+    a model wrote. {} unless the prospect gave the order value, the margin and
+    the budget. `basis` records the kind of each term (benchmark | estimate):
+    never market or account data before purchase."""
     answers = answers if isinstance(answers, dict) else {}
-    value, margin, budget = (_first_number(answers.get(k)) for k in SCENARIO_KEYS)
+    value, margin, budget = (_stated_amount(answers.get(k)) for k in SCENARIO_KEYS)
     if not value or not margin or not budget:
         return {}
     from core import scenario_model
     fee = next((float(p.get("monthly_fee") or 0) for p in packages or [] if isinstance(p, dict)), 0)
     try:
-        model = scenario_model.build(value, margin, budget, fee=fee, close_rate_pct=_first_number(answers.get("close_rate_pct")))
+        model = scenario_model.before_purchase(value, margin, budget, fee=fee)
         shown = scenario_model.render(model, lang) if model else None
     except Exception as e:
         print(f"[sales_truth] scenario not shown ({type(e).__name__}: {e})")

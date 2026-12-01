@@ -324,6 +324,71 @@ class BeforePurchase(unittest.TestCase):
         self.assertNotIn("scenario", upgrade)
 
 
+class ThePrePurchaseRule(unittest.TestCase):
+    """Before a prospect connects their own Google Ads account: the break-even and the labelled
+    sensitivity table. No market data, no full scenarios, no Google call — an explicit rule."""
+
+    ANSWERS = {"marketing_budget": "3000", "average_order_value": "8000", "margin_pct": "כ-40%"}
+    PACKAGES = [{"monthly_fee": 700}]
+
+    def test_what_a_prospect_reads(self):
+        block = st.scenario(self.ANSWERS, self.PACKAGES, "he")
+        text = block["text"]
+        self.assertIn("בתקציב פרסום של ₪3,000 בחודש ובדמי ניהול של ₪700, ועם עסקה ממוצעת של ₪8,000 במרווח של 40%, כל עסקה משאירה ₪3,200. "
+                      "צריך 1.2 עסקאות בחודש כדי לא להפסיד.", text)
+        self.assertIn("במספרים שלמים: 1 לא מכסה את ההוצאה, 2 כן.", text)
+        self.assertIn("עלות הקליק כאן היא הנחה שלנו, לא נתון מהשוק:", text)
+        for price in ("₪8", "₪12", "₪20"):
+            self.assertIn(f"• ב-{price} לקליק:", text)
+        self.assertIn("נתוני שוק מגוגל ושלושה תרחישים מלאים מגיעים אחרי שמחברים את חשבון הפרסום שלכם.", text)
+        self.assertIn("עסקה בגודל הזה נשקלת לאורך זמן", text)                    # the rest of the table's arithmetic still says what it rests on
+        self.assertIn("כמה מהפניות נסגרות לעסקה: הנחה שלנו", text)
+        for word in ("זהיר:", "מרכזי:", "אופטימי:", "Google Keyword Planner", "שלושה תרחישים לחודש"):
+            self.assertNotIn(word, text)                                         # the full scenarios are NOT pre-purchase
+        self.assertEqual(block["basis"], {"cpc": "estimate", "conversion": "benchmark", "close": "estimate"})
+        for lang in sm.LANGS:
+            self.assertNotIn("{", st.scenario(self.ANSWERS, self.PACKAGES, lang)["text"])
+
+    def test_the_rule_is_explicit_not_a_consequence_of_what_is_available(self):
+        self.assertEqual(st.PRE_PURCHASE_SHOWS, ("break_even", "sensitivity"))
+        # even handed market data and an account's history, the pre-purchase model uses neither
+        m = sm.build(8000, 40, 3000, fee=700, pre_purchase=True, planner={"low_bid": 2, "high_bid": 3, "keyword": "נגר"},
+                     history={"cost": 3000, "clicks": 300, "conversions": 9}, target={"metric": "leads_30d", "value": 30})
+        self.assertEqual(({k: v["kind"] for k, v in m["terms"].items()}, m["stage"], m["target"]),
+                         ({"cpc": "estimate", "conversion": "benchmark", "close": "estimate"}, "pre_purchase", None))
+        self.assertEqual(len(m["sensitivity"]), 3)
+        forged = sm.build(8000, 40, 3000, pre_purchase=True)
+        forged["terms"]["cpc"] = {"kind": "market", "source": "x"}
+        self.assertIn("pre_purchase_carries_account_data", sm.problems(forged))
+        with self.assertRaises(sm.ScenarioIncomplete):
+            sm.render(forged, "he")
+        source = _read("core", "sales_truth.py")
+        self.assertIn("scenario_model.before_purchase(value, margin, budget, fee=fee)", source)
+        for reader in ("keyword_planner", "google_ads", "_planner", "for_client"):
+            self.assertNotIn(reader, source)                                     # zero Google calls before purchase
+
+        def no_google(*a, **k):
+            self.fail("Google was asked before purchase")
+        saved = sm._planner_read
+        self.addCleanup(setattr, sm, "_planner_read", saved)
+        sm._planner_read = no_google
+        self.assertTrue(st.scenario(self.ANSWERS, self.PACKAGES, "he"))
+
+    def test_the_sales_chat_asks_for_the_two_figures(self):
+        page = _read("dashboard", "onboarding", "index.html")
+        self.assertIn('{ id:"average_order_value", type:"free_text"', page)
+        self.assertIn('{ id:"margin_pct", type:"choice"', page)
+        self.assertLess(page.index('{ id:"marketing_budget"'), page.index('{ id:"average_order_value"'))
+        for qid in ("average_order_value: {", "margin_pct: {"):
+            self.assertIn(qid, page)                                             # translated like every other question
+        ids = _read("agents", "question_filter.py")
+        self.assertIn('    "average_order_value",\n    "margin_pct",', ids.replace("\r\n", "\n"))   # the filter knows both, so neither is asked twice
+        # the answers as the chat stores them: a typed amount, a chosen option, a budget range (its upper end)
+        got = st.scenario({"marketing_budget": "₪1,000-3,000", "average_order_value": "בערך 8,000 שקל", "margin_pct": "כ-40%"}, self.PACKAGES, "he")
+        self.assertIn("בתקציב פרסום של ₪3,000 בחודש", got["text"])
+        self.assertEqual(st.scenario({**self.ANSWERS, "margin_pct": "לא יודע"}, self.PACKAGES, "he"), {})   # nothing is assumed in its place
+
+
 class Wiring(unittest.TestCase):
     def test_where_it_appears(self):
         self.assertIn("scenario_model.text_for_client(client_id, lang, budget=", _read("core", "media_order_actions.py"))

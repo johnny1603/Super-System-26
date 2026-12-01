@@ -84,6 +84,25 @@ other ideas came back priced: the client reads "לא קיבלנו הערכת מ�
 sensitivity table. When the recorded text holds no usable phrase (`phrase_format`) Google is not
 asked at all, and the client is told what format helps.
 
+## Before purchase: the break-even and the labelled table, nothing else
+
+An explicit rule (`sales_truth.PRE_PURCHASE_SHOWS`, `scenario_model.before_purchase`), not a
+consequence of what happens to be available: **no keyword research before the prospect connects
+their own Google Ads account**, no market data, no full scenarios, no Google call, and no client's
+account used as an instrument for someone else. `build(pre_purchase=True)` drops any history,
+planner figures or target it is handed, and `problems` refuses a pre-purchase model that carries
+market or account data.
+
+The prospect reads: the break-even on their own four figures (budget, our fee, average deal,
+margin), then the sensitivity table (8 / 12 / 20 ILS a click, our assumption, labelled), what the
+rest of the table's arithmetic rests on, and that market data and the three scenarios arrive after
+the account is connected.
+
+The sales chat asks the two figures right after the budget (`average_order_value`, free text;
+`margin_pct`, a choice with "I don't know"). A budget given as a range uses its upper end. One
+figure missing = no block. **Open:** the prospect's order value and margin are not carried into
+`target_inputs` when they become a client; they are asked again on the inputs card.
+
 ## Where it appears
 
 - the campaign card, under the four elements, on a month of that campaign's budget

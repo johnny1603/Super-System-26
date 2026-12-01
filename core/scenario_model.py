@@ -168,13 +168,17 @@ def _chain(budget, fee, per_sale, cpc, conversion, close) -> dict:
 
 
 def build(order_value, margin_pct, budget, fee=0, close_rate_pct=None, history: dict = None, planner: dict = None,
-          trade: str = "", direct: bool = False, target: dict = None):
+          trade: str = "", direct: bool = False, target: dict = None, pre_purchase: bool = False):
     """The whole model, or None when the client's own figures do not allow
     even a break-even. `direct` = the client sells online: a click that
     converts IS a sale, so there is no closing step."""
     even = break_even(order_value, margin_pct, budget, fee)
     if not even:
         return None
+    if pre_purchase:
+        # THE PRE-PURCHASE RULE (the owner, 2026-12-01): no keyword research and no account data before the
+        # prospect connects their OWN Google Ads account. Whatever was passed in, it is not used.
+        history, planner, target = None, None, None
     cpc, conversion = _cpc(history, planner), _conversion(history, trade, even["order_value"])
     close = {"values": {s: 1.0 for s in SCENARIOS}, "basis": {"kind": "client"}} if direct else _close(close_rate_pct)
     rows = {s: _chain(even["budget"], even["fee"], even["profit_per_sale"], cpc["values"][s], conversion["values"][s],
@@ -184,7 +188,7 @@ def build(order_value, margin_pct, budget, fee=0, close_rate_pct=None, history: 
         for price in sorted(set(cpc["values"].values())):
             sensitivity.append(_chain(even["budget"], even["fee"], even["profit_per_sale"], price,
                                       conversion["values"]["central"], close["values"]["central"]))
-    return {"break_even": even, "direct": bool(direct), "trade": str(trade or ""),
+    return {"break_even": even, "direct": bool(direct), "trade": str(trade or ""), "stage": "pre_purchase" if pre_purchase else "client",
             "terms": {"cpc": cpc["basis"], "conversion": conversion["basis"], "close": close["basis"]},
             "scenarios": rows, "sensitivity": sensitivity, "cpc_source": cpc["basis"]["kind"],
             # the agreed three-month account target this plan works toward ({"metric", "value"}), when there is one
@@ -208,7 +212,18 @@ def problems(model: dict) -> list:
             out.append(f"basis_incomplete:{term}")
     if (model.get("terms") or {}).get("cpc", {}).get("kind") == "estimate" and not model.get("sensitivity"):
         out.append("sensitivity_missing")
+    if model.get("stage") == "pre_purchase" and {b.get("kind") for b in (model.get("terms") or {}).values()} & {"market", "history"}:
+        out.append("pre_purchase_carries_account_data")
     return out
+
+
+def before_purchase(order_value, margin_pct, budget, fee=0, trade: str = "", direct: bool = False):
+    """What a PROSPECT may be shown: the break-even on their own four figures
+    and the sensitivity table with our assumption labelled. Nothing else.
+    Zero Google calls, no client's account used as an instrument for someone
+    else: market data and the full scenarios arrive only after the prospect
+    connects their own Google Ads account (`for_client`)."""
+    return build(order_value, margin_pct, budget, fee=fee, trade=trade, direct=direct, pre_purchase=True)
 
 
 # ─── Words ───────────────────────────────────────────────────────────────────
@@ -340,6 +355,17 @@ T = {
                         "Que se passe-t-il si un clic coûte plus ou moins cher (les autres hypothèses comme dans le scénario central) :",
                         "ماذا يحدث إذا كلّفت النقرة أكثر أو أقل (بقية الافتراضات كما في السيناريو الوسطي):",
                         "Что будет, если клик окажется дороже или дешевле (остальные допущения — как в среднем сценарии):"),
+    "pre_title": _five("מה יוצא בכל עלות לקליק. עלות הקליק כאן היא הנחה שלנו, לא נתון מהשוק:",
+                       "What comes out at each cost per click. The cost per click here is our own assumption, not a market figure:",
+                       "Ce que cela donne à chaque coût par clic. Le coût par clic est ici notre hypothèse, pas un chiffre du marché :",
+                       "ما الذي ينتج عند كل تكلفة للنقرة. تكلفة النقرة هنا افتراضنا نحن، لا رقم من السوق:",
+                       "Что получается при каждой стоимости клика. Стоимость клика здесь — наше допущение, а не рыночная цифра:"),
+    "pre_rests": _five("שאר החשבון נשען על:", "The rest of the arithmetic rests on:", "Le reste du calcul repose sur :", "بقية الحساب يستند إلى:", "Остальной расчёт основан на:"),
+    "pre_after": _five("נתוני שוק מגוגל ושלושה תרחישים מלאים מגיעים אחרי שמחברים את חשבון הפרסום שלכם. לפני החיבור איננו בודקים ביטויי חיפוש.",
+                       "Market data from Google and three full scenarios come after your own advertising account is connected. We do not research search phrases before that.",
+                       "Les données de marché de Google et trois scénarios complets arrivent une fois votre propre compte publicitaire connecté. Nous ne recherchons pas d'expressions avant cela.",
+                       "بيانات السوق من Google وثلاثة سيناريوهات كاملة تأتي بعد ربط حسابكم الإعلاني. لا نبحث في عبارات البحث قبل ذلك.",
+                       "Рыночные данные Google и три полных сценария появятся после подключения вашего рекламного аккаунта. До этого поисковые фразы мы не исследуем."),
     "sens": _five("ב-{cpc} לקליק: {clicks} קליקים בחודש, {customers} עסקאות, {net}.", "At {cpc} a click: {clicks} clicks a month, {customers} sales, {net}.",
                   "À {cpc} le clic : {clicks} clics par mois, {customers} ventes, {net}.", "عند {cpc} للنقرة: {clicks} نقرة شهريًا، {customers} صفقات، {net}.",
                   "При {cpc} за клик: {clicks} кликов в месяц, {customers} сделок, {net}."),
@@ -452,6 +478,26 @@ def render(model: dict, lang: str = "he", context: str = "plan") -> dict:
     if even["whole_sales"] > 1 and even["sales_needed"] != even["whole_sales"]:
         first.append(_pick(T["even_whole"], lang).replace("{below}", str(even["whole_sales"] - 1)).replace("{whole}", str(even["whole_sales"])))
     terms = model["terms"]
+    if model.get("stage") == "pre_purchase":
+        # the prospect reads their own arithmetic and the labelled table — no scenarios, no market data
+        second = [_pick(T["pre_title"], lang)]
+        second += ["• " + (_pick(T["sens"], lang).replace("{cpc}", money(r["cpc"])).replace("{clicks}", _count(r["clicks"], lang))
+                           .replace("{customers}", _count(r["customers"], lang)).replace("{net}", _net(r["net"], lang)))
+                   for r in model["sensitivity"]]
+        second.append(_pick(T["pre_rests"], lang))
+        rest = [("conversion", "conv_name_direct" if direct else "conv_name")] + ([] if direct else [("close", "close_name")])
+        for term, name in rest:
+            line = f"• {_pick(T[name], lang)}: {_basis_text(term, terms[term], lang, direct)}"
+            if term == "close":
+                line += f" ({_pct(model['scenarios']['central']['close'], lang)})"
+            second.append(line + ".")
+        second += [_pick(T["pre_after"], lang), _pick(T["frame_plan"], lang), _pick(T["not_target"], lang)]
+        text = "\n".join(first + [""] + second)
+        found = client_speech.problems(text, lang)
+        if found:
+            raise ScenarioIncomplete(["language: " + "; ".join(client_speech.problem_lines(found))])
+        return {"title": _pick(T["title"], lang), "break_even": first, "scenarios": second, "text": text,
+                "cpc_source": model["cpc_source"], "basis": {k: v["kind"] for k, v in terms.items()}, "stage": "pre_purchase"}
     names = [("cpc", "cpc_name"), ("conversion", "conv_name_direct" if direct else "conv_name")] + ([] if direct else [("close", "close_name")])
     second = frame(model, lang, context) + [_pick(T["sc_title"], lang), _pick(T["rests"], lang)]
     second += [f"• {_pick(T[name], lang)}: {_basis_text(term, terms[term], lang, direct)}." for term, name in names]

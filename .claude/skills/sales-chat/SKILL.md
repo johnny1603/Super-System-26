@@ -98,6 +98,9 @@ LLM pass (chat latency) and are recorded as lead rows with `_upgrade_request` in
 
 ## Files that must stay in sync (change one → check the others)
 
+- `average_order_value` + `margin_pct` (asked right after `marketing_budget`) are the figures the proposal's
+  break-even is built on (`sales_truth.SCENARIO_KEYS`); the block is built in code and shows ONLY the break-even and
+  the labelled sensitivity table before purchase (`scenario_model.before_purchase` — no Google call).
 - Question IDs: frontend `BASE_QUESTIONS` ↔ `question_filter.BASE_QUESTION_IDS` ↔ any prompt
   that references answer keys by name (`build_proposal` reads `organic_interest`,
   `organic_target_phrases`, `camera_comfort`, `marketing_budget`, `financial_status`).

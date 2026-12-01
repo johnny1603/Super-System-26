@@ -15,6 +15,8 @@ BASE_QUESTION_IDS = [
     "revenue_trend",
     "recent_revenue",
     "marketing_budget",
+    "average_order_value",
+    "margin_pct",
     "existing_digital",
     "main_goal",
     "biggest_fear",
@@ -31,6 +33,8 @@ Question IDs and what answers them:
 - revenue_trend — how monthly revenue trended over the last 3 months
 - recent_revenue — average monthly revenue over the last 3 months
 - marketing_budget — their monthly marketing budget
+- average_order_value — what an average sale is worth, as an amount of money
+- margin_pct — what share of a sale is left after costs, as a percentage
 - existing_digital — their existing digital presence (website, social accounts)
 - main_goal — their main goal for the coming months
 - biggest_fear — their biggest fear/hesitation about trying a marketing service

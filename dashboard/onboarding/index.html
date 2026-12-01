@@ -183,6 +183,9 @@ const BASE_QUESTIONS = [
   { id:"revenue_trend", type:"choice", text:"איך נראה המחזור החודשי שלך ב-3 החודשים האחרונים?", options:["צמיחה קטנה","מדשדש במקום","בהפסד"] },
   { id:"recent_revenue", type:"free_text", text:"זה עוזר למערכת לקבוע יעדים מדויקים ולהבין את נקודת הפתיחה האמיתית שלך — מה היה המחזור החודשי הממוצע של העסק ב-3 החודשים האחרונים? (אפשר מספר משוער או טווח)" },
   { id:"marketing_budget", type:"choice", text:"כמה אתה יכול להעמיד לשיווק בחודש?\n(לא כולל דמי הניהול שלנו)", options:["עד ₪1,000","₪1,000-3,000","₪3,000-5,000","₪10,000+","₪15,000+"] },
+  // The two figures the break-even in the proposal is built on (core/sales_truth.SCENARIO_KEYS): the prospect's own arithmetic
+  { id:"average_order_value", type:"free_text", text:"כמה שווה עסקה ממוצעת אצלך?\n(סכום משוער בשקלים מספיק)" },
+  { id:"margin_pct", type:"choice", text:"ומתוך הסכום הזה, כמה בערך נשאר לך אחרי העלויות?", options:["כ-20%","כ-30%","כ-40%","כ-50%","60% ומעלה","לא יודע"] },
   { id:"existing_digital", type:"multi", text:"מה יש לך כרגע דיגיטלית? (אפשר לבחור כמה)", options:["אתר אינטרנט","אינסטגרם פעיל","פייסבוק פעיל","TikTok","גוגל My Business","דיוור / ניוזלטר","כלום"] },
   { id:"newsletter_status", type:"choice", text:"יש לך היום רשימת דיוור/מיילים ללקוחות?", options:["כן, פעיל ושולח באופן קבוע","יש לי רשימה אבל לא שולח","אין לי בכלל"] },
   { id:"main_goal", type:"choice", text:"מה המטרה הכי חשובה לך ב-3 חודשים הקרובים?", options:["יותר לידים ולקוחות חדשים","נראות מקצועית ומיתוג","קידום אורגני בגוגל","הגדלת מכירות אונליין","הכל — רוצה מעטפת מלאה"] },
@@ -231,6 +234,16 @@ const Q_I18N = {
     fr:{ text:"Quel budget marketing mensuel pouvez-vous consacrer ?\n(hors nos frais de gestion)", options:["Jusqu'à ₪1 000","₪1 000-3 000","₪3 000-5 000","₪10 000+","₪15 000+"] },
     ar:{ text:"كم يمكنك تخصيصه للتسويق شهريًا؟\n(بدون رسوم الإدارة لدينا)", options:["حتى ₪1,000","₪1,000-3,000","₪3,000-5,000","₪10,000+","₪15,000+"] },
     ru:{ text:"Сколько вы можете выделять на маркетинг в месяц?\n(без учёта нашей платы за ведение)", options:["До ₪1 000","₪1 000-3 000","₪3 000-5 000","₪10 000+","₪15 000+"] } },
+  average_order_value: {
+    en:{ text:"What is an average sale worth to you?\n(a rough amount in shekels is enough)" },
+    fr:{ text:"Combien vaut une vente moyenne chez vous ?\n(un montant approximatif en shekels suffit)" },
+    ar:{ text:"كم تساوي الصفقة المتوسطة لديك؟\n(مبلغ تقريبي بالشيكل يكفي)" },
+    ru:{ text:"Сколько в среднем стоит одна сделка?\n(достаточно примерной суммы в шекелях)" } },
+  margin_pct: {
+    en:{ text:"And out of that amount, roughly how much is left for you after costs?", options:["About 20%","About 30%","About 40%","About 50%","60% or more","I don't know"] },
+    fr:{ text:"Et sur ce montant, combien vous reste-t-il à peu près après les coûts ?", options:["Environ 20 %","Environ 30 %","Environ 40 %","Environ 50 %","60 % ou plus","Je ne sais pas"] },
+    ar:{ text:"ومن هذا المبلغ، كم يبقى لك تقريبًا بعد التكاليف؟", options:["نحو 20%","نحو 30%","نحو 40%","نحو 50%","60% أو أكثر","لا أعرف"] },
+    ru:{ text:"А сколько примерно из этой суммы остаётся вам после расходов?", options:["Около 20%","Около 30%","Около 40%","Около 50%","60% и больше","Не знаю"] } },
   existing_digital: {
     en:{ text:"What do you already have digitally? (choose any)", options:["Website","Active Instagram","Active Facebook","TikTok","Google My Business","Email list / newsletter","Nothing"] },
     fr:{ text:"Que possédez-vous déjà en digital ? (plusieurs choix possibles)", options:["Site web","Instagram actif","Facebook actif","TikTok","Google My Business","Liste e-mail / newsletter","Rien"] },
