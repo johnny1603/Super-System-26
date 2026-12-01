@@ -63,7 +63,9 @@ class Page(unittest.TestCase):
         self.per = {"connected": False}
         self.budget = None
         saved = {name: getattr(gp, name) for name in ("_read", "_write", "_orders", "_activity", "_daily", "_per_campaign", "_budget",
-                                                      "_alert", "_pending_choice")}
+                                                      "_alert", "_pending_choice", "_prices")}
+        self.price_calls, self.prices = [], {"reason": "not_connected"}
+        gp._prices = lambda cid, phrases: self.price_calls.append(list(phrases)) or self.prices
         self.addCleanup(lambda: [setattr(gp, k, v) for k, v in saved.items()])
         gp._read = lambda cid: __import__("copy").deepcopy(self.kept)
         gp._write = lambda cid, value: self.kept.clear() or self.kept.update(__import__("copy").deepcopy(value))
@@ -239,6 +241,45 @@ class Page(unittest.TestCase):
         self.assertEqual(terms["excluded_empty"], gp.TEXT["x_none"]["he"])
         self.orders, self.activity = [PMAX], []
         self.assertEqual(gp.view(27, "he", TODAY)["terms"]["empty"], gp.TEXT["k_none"]["he"])
+
+    def test_each_phrase_carries_googles_estimated_cost_per_click_its_searches_and_the_date(self):
+        self.prices = {"at": "2026-11-28", "currency": "ILS",
+                       "rows": {"קפה בתל אביב": {"low_bid": 2.34, "high_bid": 7.91, "monthly_searches": 1300, "competition": "HIGH"},
+                                "אספרסו": {"low_bid": None, "high_bid": None, "monthly_searches": None, "competition": ""}}}
+        block = gp.view(27, "he", TODAY)["terms"]["blocks"][-1]
+        first, second, third = block["groups"][0]["terms"]
+        self.assertEqual(first["price"], "עלות לקליק משוערת: ₪2.3 עד ₪7.9")
+        self.assertEqual(first["volume"], "כ-1,300 חיפושים בחודש בישראל")
+        self.assertEqual((second["price"], second["volume"]), (gp.TEXT["p_none"]["he"], gp.TEXT["p_no_volume"]["he"]))   # Google returned nothing: said, never zero
+        self.assertEqual(third["price"], gp.TEXT["p_none"]["he"])
+        self.assertIn("28/11/2026", block["prices_note"])
+        self.assertIn("לא מה ששילמתם בפועל", block["prices_note"])
+        self.assertEqual(self.price_calls, [["אספרסו", "בית קפה קרוב", "קפה בתל אביב"]])      # the phrases WE run, exactly
+        gp.view(27, "he", TODAY)
+        self.assertEqual(len(self.price_calls), 1)                               # remembered: a page view costs no operation
+        for lang in LANGS:
+            shown = gp.view(27, lang, TODAY)["terms"]["blocks"][-1]
+            self.assertTrue(shown["groups"][0]["terms"][0]["price"] and shown["prices_note"])
+            self.assertEqual(cs.problems(" ".join(_strings(shown)), lang), [], lang)       # governance section 9 holds
+
+    def test_a_price_that_was_not_read_is_said_and_never_invented(self):
+        block = gp.view(27, "he", TODAY)["terms"]["blocks"][-1]
+        self.assertEqual(block["prices_note"], gp.TEXT["p_unread"]["he"])
+        self.assertEqual([x["price"] for x in block["groups"][0]["terms"]], ["", "", ""])
+        gp.view(27, "he", TODAY)
+        self.assertEqual(len(self.price_calls), 1)                               # a failed read is not retried on every view
+        gp.view(27, "he", TODAY, remember=False)
+        self.assertEqual(len(self.price_calls), 1)
+
+    def test_the_client_chooses_nothing_in_the_phrases_section(self):
+        page = _src("dashboard", "client", "index.html")
+        section = page[page.index("function ggTerms(s)"):page.index("function ggSearched(s)")]
+        self.assertNotIn("<input", section)
+        self.assertNotIn("<select", section)
+        self.assertEqual(section.count("<textarea"), 1)                          # the one flag note, nothing else
+        self.assertIn("x.price", section)
+        row = gp.view(27, "he", TODAY)["terms"]["blocks"][-1]["groups"][0]["terms"][0]
+        self.assertEqual(sorted(row), ["can_flag", "flag", "flag_line", "price", "text", "volume", "why"])
 
     def test_the_client_flags_a_phrase_and_edits_nothing(self):
         row = gp.flag(27, SEARCH_ID, "אספרסו", "  אצלנו   זה שם של מתחרה ")

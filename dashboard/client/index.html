@@ -1714,6 +1714,7 @@ body.bs-open { overflow: hidden; }
 .gg-flag { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .gg-flag textarea { width: 100%; min-height: 64px; background: var(--panel-2); color: var(--white); border: 1px solid var(--border); border-radius: 10px; padding: 10px; font: inherit; font-size: 14px; }
 .gg-flag button { align-self: flex-start; background: var(--accent); color: #fff; border: 0; border-radius: 999px; padding: 8px 16px; font: inherit; font-weight: 700; cursor: pointer; }
+.gg-price { font-size: 13.5px; margin-top: 3px; line-height: 1.5; }
 .gg-flagline { font-size: 13px; color: #ffcf66; margin-top: 4px; line-height: 1.5; }
 .gg-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .gg-chips span { background: var(--panel-2); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
@@ -13661,11 +13662,13 @@ function ggTerms(s) {
         + (b.note ? `<p class="gg-muted">${esc(b.note)}</p>` : '');
     } else {
       if (b.note) out += `<p class="gg-muted">${esc(b.note)}</p>`;
+      if (b.prices_note) out += `<p class="gg-muted">${esc(b.prices_note)}</p>`;
       b.groups.forEach((g, gi) => {
         out += `<h4>${esc(g.theme)}</h4>` + g.terms.map((x, ti) => {
           const key = bi + '-' + gi + '-' + ti;
           return `<div class="gg-term"><div class="gg-term-top"><b>${esc(x.text)}</b>
             ${x.can_flag && !ADMIN_VIEW ? `<button type="button" onclick="ggFlagOpen('${key}')">${esc(s.flag.button)}</button>` : ''}</div>
+            ${x.price ? `<div class="gg-price">${esc(x.price)}${x.volume ? ' · ' + esc(x.volume) : ''}</div>` : ''}
             ${x.why ? `<div class="gg-muted">${esc(x.why)}</div>` : ''}
             ${x.flag_line ? `<div class="gg-flagline">${esc(x.flag_line)}</div>` : ''}
             ${ggUI.open === key ? `<div class="gg-flag"><textarea id="ggFlagText" maxlength="300" placeholder="${esc(s.flag.placeholder)}"></textarea>

@@ -43,8 +43,15 @@ numbers}`. Registered for deletion in `client_deletion.py`, `deletion_guard.py`,
 ## Known gaps (2026-11-28)
 
 - Nothing here has run against a live Google account, a live model, or a browser.
-- The API itself is reachable (owner, 2026-11-28: the Cloud project has Explorer access, production accounts,
-  2,880 operations a day — `core/google_ads_quota`; no developer token is required). Whether a given client
+- **The phrases section is information only (2026-12-01, governance §1-§2).** The client takes no part in choosing
+  phrases: the section shows the phrases WE chose, Google's estimated cost per click beside each, why each was chosen,
+  the searches a month and the date the estimate was read. No input field, no selection, no query box (a test scans
+  the section). The one thing the client can do is FLAG a phrase, which reaches Yoav, who decides. The estimate is one
+  `generateKeywordHistoricalMetrics` call for exactly our phrases (`google_ads_agent.keyword_prices`, two operations),
+  remembered in the page's store for `PRICE_DAYS` (7) or until the phrase list changes; a failed read shows the earlier
+  estimate with its date, or says that none was read. The request shape is NOT verified against Google.
+- Whether Google answers a given call is known only by making it; nothing here states what the project is
+  allowed (`core/google_ads_quota` says why). Whether a given client
   AUTHORISED us is a separate question, answered per client by the check on `/admin/connections/`
   (`GET /api/admin/google-ads/connection`). When the day's operations run out the page's live read is refused
   and it shows the last remembered figures with their date.

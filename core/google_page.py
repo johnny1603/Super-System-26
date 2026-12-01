@@ -44,6 +44,8 @@ LANES = ("system", "client", "unrecorded")
 KEEP_VERSIONS = 24
 KEEP_REPORTS = 36
 MAX_OPEN_FLAGS = 20
+PRICE_DAYS = 7                 # Google's estimate per phrase is re-read after this many days, or when the phrase list changes
+PRICE_RETRY_SECONDS = 3600     # after a read that failed, the next page view does not ask Google again before this
 REASON_MIN, REASON_MAX = 3, 300
 SNAPSHOT_SECONDS = 3600
 MAX_DAYS_TO_KNOW = 180
@@ -221,6 +223,28 @@ TEXT = {
                       "La raison de chaque expression n'a pas encore été rédigée. Vous pouvez la demander à Yoav dans le chat.",
                       "لم يُكتب بعد سبب اختيار كل عبارة. يمكنكم طلبه من يوآف في الدردشة.",
                       "Причина выбора каждой фразы ещё не написана. Её можно попросить у Йоава в чате."),
+    "p_range": _five("עלות לקליק משוערת: {low} עד {high}", "Estimated cost per click: {low} to {high}", "Coût par clic estimé : {low} à {high}",
+                     "التكلفة التقديرية للنقرة: {low} إلى {high}", "Оценка стоимости клика: от {low} до {high}"),
+    "p_one": _five("עלות לקליק משוערת: כ-{low}", "Estimated cost per click: about {low}", "Coût par clic estimé : environ {low}",
+                   "التكلفة التقديرية للنقرة: حوالي {low}", "Оценка стоимости клика: около {low}"),
+    "p_none": _five("גוגל לא נתנה הערכת מחיר לביטוי הזה.", "Google gave no price estimate for this phrase.",
+                    "Google n'a pas donné d'estimation de prix pour cette expression.", "لم تعطِ جوجل تقديرًا لسعر هذه العبارة.",
+                    "Google не дал оценки цены для этой фразы."),
+    "p_volume": _five("כ-{n} חיפושים בחודש בישראל", "About {n} searches a month in Israel", "Environ {n} recherches par mois en Israël",
+                      "حوالي {n} عملية بحث شهريًا في إسرائيل", "Около {n} поисковых запросов в месяц в Израиле"),
+    "p_no_volume": _five("גוגל לא נתנה מספר חיפושים לביטוי הזה.", "Google gave no search count for this phrase.",
+                         "Google n'a pas donné de nombre de recherches pour cette expression.", "لم تعطِ جوجل عدد عمليات البحث لهذه العبارة.",
+                         "Google не дал числа запросов для этой фразы."),
+    "p_read": _five("המחירים ומספרי החיפושים הם הערכה של גוגל, נקראו ב-{date}. זו הערכה למקום בראש העמוד, לא מה ששילמתם בפועל.",
+                    "Prices and search counts are Google's estimate, read on {date}. It is an estimate for the top of the page, not what you actually paid.",
+                    "Les prix et les volumes de recherche sont une estimation de Google, lue le {date}. C'est une estimation pour le haut de la page, pas ce que vous avez réellement payé.",
+                    "الأسعار وأعداد عمليات البحث هي تقدير من جوجل، قُرئت في {date}. هذا تقدير لأعلى الصفحة، وليس ما دفعتموه فعليًا.",
+                    "Цены и число запросов — оценка Google, прочитана {date}. Это оценка для верха страницы, а не то, что вы фактически заплатили."),
+    "p_unread": _five("הערכת המחיר של גוגל לביטויים עוד לא נקראה, אז היא לא מוצגת כאן.",
+                      "Google's price estimate for the phrases has not been read yet, so it is not shown here.",
+                      "L'estimation de prix de Google pour les expressions n'a pas encore été lue, elle n'est donc pas affichée ici.",
+                      "لم يُقرأ بعد تقدير جوجل لأسعار العبارات، لذلك لا يظهر هنا.",
+                      "Оценка цен Google для фраз ещё не прочитана, поэтому здесь её нет."),
     "k_all": _five("כל הביטויים", "All the phrases", "Toutes les expressions", "كل العبارات", "Все фразы"),
     "k_none": _five("אין כרגע קמפיין חיפוש, אז אין רשימת ביטויים להראות.", "There is no search campaign right now, so there is no phrase list to show.",
                     "Il n'y a pas de campagne de recherche pour l'instant ; aucune liste d'expressions à montrer.",
@@ -364,6 +388,12 @@ def _pending_choice(client_id: int) -> bool:
         return google_ads_agent.connection_info(client_id).get("status") == google_ads_agent.PENDING_STATUS
     except Exception:
         return False
+
+
+def _prices(client_id: int, phrases: list) -> dict:
+    """Google's estimate for each phrase WE run (one Keyword Planner read through the client's own account)."""
+    from agents import google_ads_agent
+    return google_ads_agent.keyword_prices(client_id, phrases)
 
 
 def _budget(client_id: int):
@@ -694,7 +724,68 @@ def terms_key(words: list) -> str:
     return hashlib.sha1("\n".join(sorted(words)).encode("utf-8")).hexdigest()[:16]
 
 
-def terms_view(found: list, kept: dict, lang: str, seen: dict = None) -> dict:
+def phrase_prices(client_id: int, found: list, kept: dict, remember=True) -> dict:
+    """Google's estimate for every phrase of the search campaigns, as kept:
+    {"key", "at", "rows"} or {}. Read from Google when the phrase list changed
+    or the reading is older than PRICE_DAYS — and then remembered, so a page
+    view does not cost operations. A read that failed keeps the earlier
+    reading WITH its date (never a guess in its place) and is not retried
+    before PRICE_RETRY_SECONDS. Never raises."""
+    phrases = sorted({w for c in found if c["type"] == "search" for w in c.get("keywords") or []})
+    had = kept.get("prices") if isinstance(kept.get("prices"), dict) else {}
+    if not phrases:
+        return {}
+    key = terms_key(phrases)
+    current = had.get("key") == key and bool(had.get("at"))
+    fresh = current and str(had.get("at")) >= (_now() - timedelta(days=PRICE_DAYS)).date().isoformat()
+    waited = str(had.get("tried_at") or "") < (_now() - timedelta(seconds=PRICE_RETRY_SECONDS)).isoformat()
+    if fresh or not remember or kept.get("unreadable") or not waited:
+        return had if current else {}
+    try:
+        got = _prices(client_id, phrases)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: phrase prices not read ({type(e).__name__})")
+        got = {"reason": f"error:{type(e).__name__}"}
+    now = _now().isoformat()
+    if isinstance(got.get("rows"), dict) and got.get("at"):
+        new = {"key": key, "at": got["at"], "rows": got["rows"], "tried_at": now}
+    else:
+        new = {**(had if current else {}), "tried_at": now, "reason": str(got.get("reason") or "")[:80]}
+    try:
+        whole = _read(client_id)
+        whole["prices"] = new
+        _write(client_id, whole)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: phrase prices not remembered ({type(e).__name__})")
+    return new if new.get("key") == key and new.get("at") else {}
+
+
+def _price_lines(text: str, prices: dict, lang: str) -> dict:
+    """What the client reads beside ONE phrase: the estimated cost per click
+    and the searches a month. Empty strings when nothing was read at all."""
+    if not prices:
+        return {"price": "", "volume": ""}
+    row = (prices.get("rows") or {}).get(" ".join(str(text).split())) or {}
+    money = lambda v: client_language.fmt_money(round(float(v), 1), lang)      # noqa: E731
+    low, high = row.get("low_bid"), row.get("high_bid")
+    if low and high and low != high:
+        price = t("p_range", lang, low=money(min(low, high)), high=money(max(low, high)))
+    elif low or high:
+        price = t("p_one", lang, low=money(low or high))
+    else:
+        price = t("p_none", lang)
+    searches = row.get("monthly_searches")
+    volume = t("p_volume", lang, n=client_language.fmt_number(searches, lang, 0)) if isinstance(searches, int) and searches > 0 else t("p_no_volume", lang)
+    return {"price": price, "volume": volume}
+
+
+def terms_view(found: list, kept: dict, lang: str, seen: dict = None, prices: dict = None) -> dict:
+    """Section 3. INFORMATION ONLY (governance §1-§2): the phrases WE chose,
+    Google's estimated cost per click for each, why, the searches a month and
+    the date it was read. The client chooses nothing here — no field, no
+    selection, no query. The one thing they can do is FLAG a phrase (their
+    knowledge of their field), which Yoav decides."""
+    prices = prices or {}
     flags = {(f.get("campaign"), f.get("term")): f for f in reversed(kept.get("flags") or [])}
     written = kept.get("terms") or {}
     blocks = []
@@ -714,10 +805,12 @@ def terms_view(found: list, kept: dict, lang: str, seen: dict = None) -> dict:
                     line = (t("g_waiting", lang) if status == "waiting" else
                             f"{t('g_' + status, lang)} {flag.get('why') or ''}".strip() if status in ("keep", "remove") else "")
                     rows.append({"text": term.get("text") or "", "why": term.get("why") or "", "flag": status, "flag_line": line,
-                                 "can_flag": status != "waiting"})
+                                 "can_flag": status != "waiting", **_price_lines(term.get("text") or "", prices, lang)})
                 shown.append({"theme": group.get("theme") or "", "terms": rows})
             blocks.append({"campaign": c["id"], "title": title, "name": name, "kind": "phrases", "intro": t("k_intro", lang),
-                           "note": "" if explained else t("k_no_why", lang), "groups": shown})
+                           "note": "" if explained else t("k_no_why", lang), "groups": shown,
+                           "prices_note": (t("p_read", lang, date=client_language.fmt_date(prices.get("at"), lang)) if prices.get("at")
+                                           else t("p_unread", lang))})
         elif c["type"] in THEMES_ONLY:
             blocks.append({"campaign": c["id"], "title": title, "name": name, "kind": "themes", "intro": t("k_themes", lang),
                            "themes_title": t("k_themes_title", lang), "themes": c.get("themes") or [],
@@ -1146,7 +1239,7 @@ def view(client_id: int, lang: str = "he", today: date = None, remember=True) ->
     seen = _searched(client_id, lang, numbers["state"], found)
     return {"language": lang, "direction": client_language.direction(lang),
             "ads": ads_view(found, lang), "numbers": numbers, "measurement": _measurement(client_id, lang, numbers["state"]),
-            "terms": terms_view(found, kept, lang, seen), "search_terms": seen.get("terms") or {}, "demand_share": seen.get("share") or {},
+            "terms": terms_view(found, kept, lang, seen, phrase_prices(client_id, found, kept, remember)), "search_terms": seen.get("terms") or {}, "demand_share": seen.get("share") or {},
             "reports": reports_view(client_id, kept, lang, numbers["state"] == "live"),
             "strategy": {**strategy_view(kept, lang), "scenario": _scenario(client_id, lang)}}
 
