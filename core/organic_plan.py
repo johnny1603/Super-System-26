@@ -273,6 +273,16 @@ def research_keywords(client_id: int, lang: str = None) -> dict:
             candidates = clean_candidates((raw or {}).get("candidates"), words, real)
         except Exception as e:
             print(f"[{SERVICE_NAME}] client {client_id}: real volumes unavailable ({type(e).__name__})")
+    if not real and lang == "he":
+        # Google Keyword Planner through the client's OWN connected Google Ads account (Israel, Hebrew)
+        try:
+            from agents import google_ads_agent
+            real = google_ads_agent.keyword_volumes(client_id, [c["keyword"] for c in candidates])
+            if real:
+                candidates = clean_candidates((raw or {}).get("candidates"), words, real)
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] client {client_id}: planner volumes unavailable ({type(e).__name__})")
+            real = {}
     if not candidates:
         raise PlanError("no_candidates")
     value["research"] = {"built_at": _now().isoformat(), "candidates": candidates,

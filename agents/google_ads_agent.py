@@ -487,6 +487,34 @@ def keyword_prices(client_id: int, phrases: list) -> dict:
                      for p, m in metrics.items()}}
 
 
+def keyword_volumes(client_id: int, phrases: list) -> dict:
+    """Keyword Planner's monthly searches (Israel, Hebrew) for EXACTLY these
+    phrases, for the organic plan's research: {phrase: {"volume", "competition"}}
+    (the shape of dataforseo_connector.keyword_volumes). Volumes only: no bid is
+    read, so the account's currency does not matter. {} when the client has no
+    connected account or Google refused. ONE operation. Never raises, never
+    returns a token."""
+    phrases = [p for p in dict.fromkeys(" ".join(str(p).split()) for p in phrases or []) if p]
+    if not phrases:
+        return {}
+    try:
+        row = _stored_row(client_id)
+    except Exception:
+        return {}
+    customer_id = str(row.get("account_id") or "")
+    if not row.get("access_token") or not customer_id or row.get("status") == PENDING_STATUS:
+        return {}
+    try:
+        metrics = gads.keyword_metrics(row["access_token"], customer_id, phrases)
+    except Exception as e:
+        print(f"[google_ads_agent] client {client_id}: keyword volumes read failed ({type(e).__name__}: {str(e)[:200]})")
+        _planner_answered(False, e, "organic research")
+        return {}
+    _planner_answered(True, None, "organic research")
+    return {p: {"volume": m.get("monthly_searches"), "competition": m.get("competition") or None}
+            for p, m in metrics.items() if m.get("monthly_searches") is not None}
+
+
 def select_account(client_id: int, customer_id: str, chosen_by: str) -> dict:
     """Store the customer account the client or admin picked, re-using the
     stored login (no new consent). The id must be one this login can reach
