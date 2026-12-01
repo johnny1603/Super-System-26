@@ -52,10 +52,12 @@ re-validated server-side. The read-only-by-construction invariant above
 therefore holds unchanged — an agent can describe and propose, never do.
 
 MANAGER, NOT SWITCHBOARD (2026-10-31): no chat sends the client to another
-chat. Every persona may now also set `upgrade_request` — the SAME priced
-upgrade quote the concierge builds (_build_upgrade_proposal: a quote row +
-a team alert; it changes nothing on the account), so a capability outside
-the package is explained and offered where it was asked about. Everything
+chat. ONE EXCEPTION, the owner's (2026-12-02, one voice on commercial
+terms): a specialist explains what a service is and involves, and a PRICE or
+a formal upgrade offer comes from the account manager only. A specialist's
+`upgrade_request` builds no quote: the reply is its own explanation plus
+reply_guards.COMMERCIAL_LINE, and the owner is told (_commercial_turn). The
+priced quote (_build_upgrade_proposal) is built in the manager's chat only. Everything
 else above stands. A handoff to a person is a TRACKED team request
 (agent_actions.open_team_request: a Control Room item + a card with its
 status + one fixed sentence on what happens and when), never just an alert.
@@ -1242,6 +1244,9 @@ def _reply_guards(client_id: int, persona_id: str, message: str, reply: str, res
         # organic plan / package talk is removed with the one line that says whose it is
         if _proposed_name(result) and not reply_guards.card_allowed(persona_id, _proposed_name(result)):
             log_step(AGENT_NAME, "card_outside_lane", f"client {client_id} ({persona_id}): {_proposed_name(result)} dropped")
+            if _proposed_name(result) in reply_guards.PACKAGE_CARDS and persona_id not in reply_guards.NO_ORGANIC:
+                # a package card is the account manager's: the specialist's explanation stays, with whose the price is
+                reply = reply_guards.with_commercial_line(reply, _client_language(client_id, message))
             result["proposed_action"] = None
         if persona_id in reply_guards.NO_ORGANIC:
             if reply_guards._any(reply_guards.ORGANIC_WORD, str(result.get("upgrade_request") or "")):
@@ -2839,10 +2844,13 @@ reply, and only for what they asked.
 OUTSIDE YOUR DOMAIN, STILL HERE: the client is never sent to another chat. A quick question
 about another area: answer it briefly from account_state. Something an available action does:
 propose it. A capability outside their package, or a wish to add a platform/service/more work:
-explain it in a sentence and set "upgrade_request" to a short ENGLISH summary of what they want
-(only on genuine intent — otherwise ask ONE clarifying question); the system builds a real
-priced offer, so never quote a price yourself and put only a short holding line in "reply". That
-is not "out_of_scope" (below), which is for things nobody at uallak's chat should answer.
+when the client ASKS, explain in "reply" what the service is and what it involves (scope only).
+ONE VOICE ON COMMERCIAL TERMS: a price, a discount and a formal upgrade offer come from the account
+manager only. You never state or estimate a price, never say what it would cost and never offer the
+upgrade yourself. On genuine intent to add it, set "upgrade_request" to a short ENGLISH summary of
+what they want (otherwise leave it ""): the system then adds the line that the account manager
+gives the price and the offer. That is not "out_of_scope" (below), which is for things nobody at
+uallak's chat should answer.
 
 Keep replies short: 2-4 sentences, in the client's language (see CLIENT LANGUAGE; Hebrew
 default).
@@ -2859,6 +2867,23 @@ Return JSON only:
     + _AUTOMATION_RULE.replace("{", "{{").replace("}", "}}") \
     + chat_approval.SUPPORT_RULE.replace("{", "{{").replace("}", "}}") \
     + clock.PROMPT_RULE                                                  # personas can set upgrade_request too
+
+
+def _commercial_turn(client_id: int, persona_id: str, message: str, reply: str, upgrade_request: str) -> dict:
+    """A specialist was asked to add a service: its own explanation of the
+    scope stays, the one fixed line says who gives the price and the offer,
+    and the owner is told (once per request). No quote is built here."""
+    from core import reply_guards
+    log_step(AGENT_NAME, "upgrade_interest", f"client {client_id} ({persona_id}): '{upgrade_request}'")
+    try:
+        chat_fallback.alert_once(
+            AGENT_NAME, client_id, f"upgrade_interest:{persona_id}:{chat_fallback.question_key(upgrade_request)}",
+            f"[BUYING SIGNAL] client {client_id} asked the {persona_id} specialist to add: \"{upgrade_request}\". "
+            f"No price was given there: the offer is the account manager's (the manager chat builds it when asked).", 7)
+    except Exception as e:
+        log_step(AGENT_NAME, "upgrade_interest_alert_failed", f"client {client_id}: {type(e).__name__}")
+    return {"reply": reply_guards.with_commercial_line(reply, _client_language(client_id, message)),
+            "needs_human_followup": False}
 
 
 def answer_persona_question(client_id: int, persona_id: str, message: str,
@@ -3096,20 +3121,11 @@ def _answer_persona_question(client_id: int, persona_id: str, persona: dict, mes
         # click runs it (core/agent_actions). Never run from here.
         if _proposed_name(result):
             return _route_proposal(client_id, persona_id, message, result, reply, state, client)
-        # An upgrade wish is answered HERE with a real priced offer — the same
-        # build as the concierge's — never "go ask in the main chat"
+        # ONE VOICE ON COMMERCIAL TERMS (owner, 2026-12-02): a specialist explains the scope; the
+        # price and the formal offer are the account manager's. No quote is built in this chat.
         upgrade_request = (result.get("upgrade_request") or "").strip()[:400]
         if upgrade_request:
-            log_step(AGENT_NAME, "upgrade_proposal", f"client {client_id} ({persona_id}): '{upgrade_request}'")
-            try:
-                reply = timed_step(
-                    AGENT_NAME, "upgrade_proposal_build",
-                    lambda: _build_upgrade_proposal(client_id, client, lead, upgrade_request))
-            except Exception as e:
-                return _technical_failure(client_id, persona_id,
-                                          f"{message} [upgrade request: {upgrade_request}]",
-                                          "upgrade_proposal_build", e)
-            return {"reply": reply, "needs_human_followup": False}
+            return _commercial_turn(client_id, persona_id, message, reply, upgrade_request)
     needs_human_followup = bool(result.get("needs_human_followup", False)) or out_of_scope
     if out_of_scope and not reply.strip():
         reply = chat_fallback.out_of_scope_reply(persona_id, _client_language(client_id, message))

@@ -218,7 +218,26 @@ def drop_connected_offers(client_id: int, reply: str, is_live=None) -> tuple:
 ORGANIC_OWNER = "website"
 ORGANIC_BLOCKS = ("organic_plan", "seo_report")                 # data the paid-search specialist is not handed
 ORGANIC_CARDS = ("advance_organic_plan", "approve_organic_keywords", "build_seo_report", "upgrade_to_organic")
-PACKAGE_CARDS = ("upgrade_to_organic",)                         # the account manager's ("general") only
+PACKAGE_CARDS = ("upgrade_to_organic", "upgrade_to_branding")   # the account manager's ("general") only
+# ONE VOICE ON COMMERCIAL TERMS (owner, 2026-12-02): a specialist answers what a service is and what
+# it involves. A price and a formal upgrade offer come from the account manager only. This is the one
+# line a specialist's chat says in place of the priced offer it used to build.
+COMMERCIAL_LINE = {
+    "he": "מחיר והצעת שדרוג מסודרת נותן רק מנהל הלקוח שלכם, בצ'אט הראשי.",
+    "en": "A price and a formal upgrade offer come only from your account manager, in the main chat.",
+    "fr": "Le prix et une offre formelle viennent uniquement de votre responsable de compte, dans le chat principal.",
+    "ar": "السعر وعرض الترقية الرسمي يأتيان فقط من مدير حسابكم، في المحادثة الرئيسية.",
+    "ru": "Цену и официальное предложение даёт только ваш менеджер, в основном чате.",
+}
+
+
+def with_commercial_line(reply: str, lang: str = "he") -> str:
+    """The reply followed by the one commercial line (said once)."""
+    line = COMMERCIAL_LINE.get(lang) or COMMERCIAL_LINE["he"]
+    reply = (reply or "").strip()
+    if line in reply:
+        return reply
+    return f"{reply}\n\n{line}" if reply else line
 NO_ORGANIC = ("google",)                                        # personas that never present organic
 ORGANIC_WORD = {
     "he": r"אורגני|קידום אתרים|\bSEO\b",

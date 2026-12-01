@@ -211,9 +211,46 @@ class PersonaReplay(unittest.TestCase):
 
     def test_no_specialist_offers_the_package_card(self):
         for persona in ("google", "meta", "media", "website"):
-            self.routed.clear()
-            self._turn("אפשר להוסיף את זה.", proposed="upgrade_to_organic", persona=persona)
-            self.assertEqual(self.routed, [], persona)
+            for card in rg.PACKAGE_CARDS:
+                self.routed.clear()
+                out = self._turn("אפשר להוסיף את זה.", proposed=card, persona=persona)
+                self.assertEqual(self.routed, [], (persona, card))
+                if persona != "google":
+                    self.assertIn(rg.COMMERCIAL_LINE["he"], out["reply"], (persona, card))
+        self.assertEqual(set(rg.PACKAGE_CARDS), {"upgrade_to_organic", "upgrade_to_branding"})
+
+    def test_a_specialist_explains_the_scope_and_never_builds_the_priced_offer(self):
+        # owner, 2026-12-02: one voice on commercial terms
+        alerts = []
+        saved = sa.chat_fallback.alert_once
+        sa.chat_fallback.alert_once = lambda *a, **k: alerts.append(a) or True
+        try:
+            for persona in ("meta", "media", "website"):
+                self.upgrades.clear()
+                out = self._turn("השירות כולל ניהול קמפיינים ברשת החברתית ודוח חודשי.", persona=persona,
+                                 upgrade="Add Meta ads management", message="מה כולל ניהול קמפיינים בפייסבוק? אפשר להוסיף?")
+                self.assertEqual(self.upgrades, [], persona)                       # no quote is built in a specialist's chat
+                self.assertIn("השירות כולל ניהול קמפיינים", out["reply"])            # the scope answer stays
+                self.assertTrue(out["reply"].endswith(rg.COMMERCIAL_LINE["he"]), persona)
+                self.assertNotRegex(out["reply"], r"₪|\d")
+            self.assertEqual(len(alerts), 3)                                       # the owner hears each one
+            self.assertIn("BUYING SIGNAL", alerts[0][3])
+        finally:
+            sa.chat_fallback.alert_once = saved
+
+    def test_the_line_is_said_once_and_in_five_languages(self):
+        self.assertEqual(set(rg.COMMERCIAL_LINE), {"he", "en", "fr", "ar", "ru"})
+        once = rg.with_commercial_line("זה מה שהשירות כולל.", "he")
+        self.assertEqual(rg.with_commercial_line(once, "he"), once)
+        self.assertEqual(rg.with_commercial_line("", "en"), rg.COMMERCIAL_LINE["en"])
+
+    def test_only_the_manager_chat_builds_the_priced_offer(self):
+        source = _src("agents", "support_agent.py")
+        persona_body = source.split("def _answer_persona_question(", 1)[1].split("\ndef ", 1)[0]
+        self.assertNotIn("_build_upgrade_proposal", persona_body)
+        self.assertIn("return _commercial_turn(client_id, persona_id, message, reply, upgrade_request)", persona_body)
+        self.assertIn("ONE VOICE ON COMMERCIAL TERMS", sa.PERSONA_SYSTEM_TEMPLATE)
+        self.assertNotIn("the system builds a real\npriced offer", sa.PERSONA_SYSTEM_TEMPLATE)
 
 
 class TheService(unittest.TestCase):

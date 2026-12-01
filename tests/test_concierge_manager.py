@@ -565,10 +565,14 @@ class Prompts(unittest.TestCase):
         self.assertIn("CHAT AUTOMATION", text)
         self.assertIn('"book_automation_call"', text)
 
-    def test_persona_upgrade_is_the_concierges_build(self):
-        body = _src("agents", "support_agent.py").split("def _answer_persona_question(", 1)[1]
-        self.assertIn("_build_upgrade_proposal(client_id, client, lead, upgrade_request)", body)
+    def test_a_persona_never_builds_the_priced_offer(self):
+        # owner, 2026-12-02 (one voice on commercial terms): the quote is the manager chat's only
+        body = _src("agents", "support_agent.py").split("def _answer_persona_question(", 1)[1].split("\ndef ", 1)[0]
+        self.assertNotIn("_build_upgrade_proposal", body)
+        self.assertIn("_commercial_turn(client_id, persona_id, message, reply, upgrade_request)", body)
         self.assertIn("_follow_up(", body)
+        manager = _src("agents", "support_agent.py").split("def _answer_persona_question(", 1)[0]
+        self.assertIn("_build_upgrade_proposal(client_id, client, lead, upgrade_request)", manager)
 
 
 if __name__ == "__main__":
