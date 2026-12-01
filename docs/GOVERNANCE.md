@@ -68,8 +68,9 @@ There is no ceiling and no gate: nothing in this module refuses anything.
 - No package size existed anywhere in the code before this; `package_credits` must be set per client.
 - The "met" rule for targets stays the terms' 90% (`quarter_goals.MET_RATIO`); the doctrine's 15% band
   is the same number as the internal buffer but a different rule. Not changed here.
-- The sync's campaign lines are numbers only; judging a campaign as "failing" and apologising is the
-  agent's job in the chat, not this code's.
+- A campaign that did not prove itself is judged in code (`core/campaign_verdict.py`,
+  docs/CAMPAIGN-VERDICT.md): learning or negligence. The sync prints the verdict's fixed words under the
+  campaign lines and the agents get it as `governance.campaign_verdicts`. Google only; Meta is not judged yet.
 - Approving the week from the chat (typing "yes") is a listed parity gap, not built.
 
 Tests: `tests/test_governance.py`.

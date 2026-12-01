@@ -127,15 +127,30 @@ an honest review of performance
 
 The client approves. That is his main job in a normal week.
 
-### When a campaign is failing
+### When a campaign does not prove itself
 
-If the system concludes a campaign is not working, it says so first, before the
-client notices and before the budget is gone.
+A campaign is a test, and tests get stopped. If the system concludes a campaign
+is not working, it says so first, before the client notices and before the
+budget is gone. What it says depends on which of two things happened:
 
-**Hard rule: apologize plainly, then fix.** No hedging, no burying it in a
-metrics table. "הקמפיין הזה לא עובד כמו שציפינו. הנה למה, והנה מה שאני
-מציעה במקומו." A campaign that fails and is caught early is a professional
-outcome. A campaign that fails quietly until the budget is spent is not.
+**Learning.** The campaign was stopped or redirected early because it was not
+working. This is normal work and it is reported as such: what the campaign
+taught us and where the budget is moving. No apology, no drama. "הקמפיין הזה
+לא הוכיח את עצמו. מה שלמדנו ממנו: … מעבירים את התקציב ל-…" An agency that
+apologises for every test teaches the client that testing is risky, and a
+client who believes that stops approving tests.
+
+**Negligence.** Budget burned because nobody was watching, or a problem was
+caught late. This is said plainly and apologised for, because the client paid
+for attention they did not get.
+
+**Hard rule: the line between the two is in code, not in anyone's judgment**
+(`core/campaign_verdict.py`). It is drawn by how long an underperforming
+campaign ran before we acted and how much was spent in that window: at most 14
+days and at most half of the monthly advertising budget is learning; past
+either limit it is negligence. The owner is alerted on day 10, while it is
+still learning. An agent never apologises for a test and never calls
+negligence a lesson.
 
 ### When the client does not respond
 
@@ -148,25 +163,33 @@ dashboard. Shin Sekai is exempt; it is the training account.
 
 \---
 
-###### \## 5. Targets
+## 5\. Targets
 
-###### 
+### What we commit to
 
-###### The number committed to the client already contains the margin. The system
+We commit that within three months we bring the client to a target at ACCOUNT
+level: so many sales a month, so many enquiries, so many followers, measured on
+what was agreed. That is the commitment.
 
-###### aims higher than it promises; the 15% is our internal cushion, not a
+We do not commit to a result from any single campaign. Campaigns are our
+instrument for reaching the target, not the promise. The client sees every
+campaign's results and is a partner to what is happening, but a campaign is a
+means, and means get changed. No single campaign's performance is itself a
+commitment, and no campaign forecast is presented as one: wherever a campaign's
+scenarios appear, the same place says "זה תכנון לקמפיין הזה. ההתחייבות שלנו
+היא היעד לשלושה חודשים, והקמפיין הזה הוא אחד הכלים להגיע אליו."
 
-###### tolerance the client is told about and not a band that excuses a result.
+### The committed number
 
-###### 
+The number committed to the client already contains the margin. The system
+aims higher than it promises; the 15% is our internal cushion, not a
+tolerance the client is told about and not a band that excuses a result.
 
-###### A result below the committed number is a miss. It is reported as a miss in
-
-###### the weekly report — not softened, not reframed, not averaged away against a
-
-###### better week. The cushion exists so that misses are rare, not so that they
-
-###### can be reclassified.---
+A result below the committed number is a miss. It is reported as a miss in
+the weekly report — not softened, not reframed, not averaged away against a
+better week. The cushion exists so that misses are rare, not so that they
+can be reclassified. A campaign that was stopped is not a miss; the account
+target at the end of the period is what is hit or missed.
 
 ### No target before its inputs
 

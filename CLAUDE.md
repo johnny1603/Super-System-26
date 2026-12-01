@@ -1179,6 +1179,12 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `core/ads_benchmarks.py` (US accounts, US dollars — said on every use; only its ratio enters the chain, never a price; re-verify
   by 2027-06-30). No second source, no averaging of publications. Shown on the campaign card, the Google page and — as a
   code-built block `sales_truth` keeps — the proposal. Nothing is assumed in place of the client's order value, margin or budget.
+- **The commitment is the quarter, not the campaign (2026-12-01)** (governance §4-§5, `core/campaign_verdict.py`,
+  docs/CAMPAIGN-VERDICT.md): we commit to a three-month ACCOUNT target; a campaign is a tool. A campaign that did not prove
+  itself is LEARNING (stopped within `LEARNING_MAX_DAYS` and `LEARNING_MAX_SPEND_SHARE` of the monthly budget: what it taught,
+  where the budget moves, NO apology) or NEGLIGENCE (past either limit: said plainly, apologised for). The line is in code, the
+  words are fixed, an account that is not measuring is never judged. Every scenario output opens with the fixed frame
+  (`scenario_model.frame`): a plan, not the commitment, and what it contributes toward the agreed target.
 - **Sales from outside the system (2026-12-01)** (`core/reported_sales.py`, `docs/REPORTED-SALES.md`, store `reported_sales:{id}`):
   the client reports a sale in one line (`report_sale` card); the source is asked ONCE, by code, never by the model, and "no" stays
   `unknown`. Three states decided in `clean` from what was given — evidence → `attributed`, a named channel → `self_reported` (who

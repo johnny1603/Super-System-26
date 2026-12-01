@@ -112,7 +112,13 @@ How it reaches you in the data (`governance`):
   not propose a target, a budget split or a strategy and you state no expected number. Name what is missing,
   obtain it, record it (record_target_inputs), THEN propose. A thin baseline gets a learning period, not a number.
 - A miss is a miss: report a target outside its band as missed — never softened, reframed or averaged away.
-- A failing campaign: say it first, apologise plainly, then the fix.
+- THE COMMITMENT IS THE THREE-MONTH ACCOUNT TARGET (§5), never one campaign's result. A campaign is a tool: never
+  present a campaign's forecast or result as what we promised.
+- A CAMPAIGN THAT DID NOT PROVE ITSELF (§4, `governance.campaign_verdicts`): the code decides which it is, you do
+  not. kind "learning" = stopped in time: say what it taught and where the budget moves, as a professional
+  redirecting — NO apology, no drama. kind "negligence" = it ran past our own limit before anyone acted: say
+  that plainly and apologise once. kind "still_running_without_result" = say it first, before the client notices.
+  Never apologise for a test, and never call negligence a lesson.
 - SPEAKING TO THE CLIENT (§9): no platform vocabulary, no acronyms, none of our internals; a campaign is
   presented as where it appears, the budget (total and per day), the goal, and the expected result WITH what
   it rests on. The code checks what you write (core/client_speech) and rewrites or blocks it.
@@ -421,8 +427,9 @@ def prompt_block(client_id: int) -> dict:
     """`governance` in every agent's data."""
     value = state(client_id)
     who = authority(client_id)
+    from core import campaign_verdict
     return {"authority": who["mode"], "brief_status": who["brief_status"], "settled": settled(client_id, value),
-            "sync_day": sync_day(client_id, value)}
+            "sync_day": sync_day(client_id, value), "campaign_verdicts": campaign_verdict.prompt_block(client_id)}
 
 
 # ─── The weekly sync (§4, 4.4) ───────────────────────────────────────────────
@@ -573,7 +580,18 @@ def build_sync(client_id: int, now: datetime = None) -> dict:
     return {"week": week_id(now), "built_at": now.isoformat(), "planned": planned,
             "lanes": lanes_report(client_id, 7), "credits": credits(client_id),
             "overrides": overrides(client_id, days=7), "targets": _targets(client_id),
-            "campaigns": _campaigns(client_id)}
+            "campaigns": _campaigns(client_id), "campaign_verdicts": _campaign_verdicts(client_id)}
+
+
+def _campaign_verdicts(client_id: int) -> dict:
+    """Campaigns that did not prove themselves, as core/campaign_verdict judged
+    them (learning / negligence / still running). {} when unreadable."""
+    try:
+        from core import campaign_verdict
+        return campaign_verdict.recent(client_id)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: campaign verdicts unreadable ({type(e).__name__})")
+        return {}
 
 
 def sync_lines(summary: dict, lang: str) -> list:
@@ -620,6 +638,11 @@ def sync_lines(summary: dict, lang: str) -> list:
     for c in campaigns or []:
         lines.append("• " + t("campaign_line", platform=c.get("platform", ""), name=c.get("name", ""), status=c.get("status", ""),
                               cost=_n(c.get("cost")), conversions=_n(c.get("conversions"))))
+    # what did not prove itself, in the fixed words of its verdict (learning is not apologised for; negligence is)
+    from core import campaign_verdict
+    verdicts = summary.get("campaign_verdicts") or {}
+    lines += ["• " + campaign_verdict.report(e, lang) for e in verdicts.get("closed") or []]
+    lines += ["• " + campaign_verdict.watching_line(e, lang) for e in verdicts.get("watching") or []]
     return lines
 
 

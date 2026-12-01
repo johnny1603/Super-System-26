@@ -143,7 +143,7 @@ def _chain(budget, fee, per_sale, cpc, conversion, close) -> dict:
 
 
 def build(order_value, margin_pct, budget, fee=0, close_rate_pct=None, history: dict = None, planner: dict = None,
-          trade: str = "", direct: bool = False):
+          trade: str = "", direct: bool = False, target: dict = None):
     """The whole model, or None when the client's own figures do not allow
     even a break-even. `direct` = the client sells online: a click that
     converts IS a sale, so there is no closing step."""
@@ -161,7 +161,9 @@ def build(order_value, margin_pct, budget, fee=0, close_rate_pct=None, history: 
                                       conversion["values"]["central"], close["values"]["central"]))
     return {"break_even": even, "direct": bool(direct), "trade": str(trade or ""),
             "terms": {"cpc": cpc["basis"], "conversion": conversion["basis"], "close": close["basis"]},
-            "scenarios": rows, "sensitivity": sensitivity, "cpc_source": cpc["basis"]["kind"]}
+            "scenarios": rows, "sensitivity": sensitivity, "cpc_source": cpc["basis"]["kind"],
+            # the agreed three-month account target this plan works toward ({"metric", "value"}), when there is one
+            "target": target if isinstance(target, dict) and _num(target.get("value")) else None}
 
 
 def problems(model: dict) -> list:
@@ -210,6 +212,32 @@ T = {
     "sc_title": _five("שלושה תרחישים לחודש. זה חשבון עם הנחות גלויות, לא תחזית:", "Three scenarios for a month. This is arithmetic with visible assumptions, not a forecast:",
                       "Trois scénarios pour un mois. C'est un calcul aux hypothèses visibles, pas une prévision :",
                       "ثلاثة سيناريوهات للشهر. هذا حساب بافتراضات ظاهرة، لا توقّع:", "Три сценария на месяц. Это расчёт с открытыми допущениями, а не прогноз:"),
+    # THE COMMITMENT IS THE QUARTER, NOT THE CAMPAIGN (governance §5): said in fixed words wherever scenarios appear
+    "frame_campaign": _five("זה תכנון לקמפיין הזה. ההתחייבות שלנו היא היעד לשלושה חודשים, והקמפיין הזה הוא אחד הכלים להגיע אליו.",
+                            "This is the plan for this campaign. Our commitment is the three-month target, and this campaign is one of the tools for reaching it.",
+                            "Ceci est le plan de cette campagne. Notre engagement est l'objectif à trois mois, et cette campagne est l'un des outils pour l'atteindre.",
+                            "هذا تخطيط لهذه الحملة. التزامنا هو هدف الأشهر الثلاثة، وهذه الحملة إحدى الأدوات للوصول إليه.",
+                            "Это план для этой кампании. Наше обязательство — цель на три месяца, а эта кампания — один из инструментов её достижения."),
+    "frame_plan": _five("זה תכנון, לא התחייבות. ההתחייבות שלנו היא היעד לשלושה חודשים, והקמפיינים הם הכלים להגיע אליו.",
+                        "This is a plan, not a commitment. Our commitment is the three-month target, and campaigns are the tools for reaching it.",
+                        "Ceci est un plan, pas un engagement. Notre engagement est l'objectif à trois mois, et les campagnes sont les outils pour l'atteindre.",
+                        "هذا تخطيط لا التزام. التزامنا هو هدف الأشهر الثلاثة، والحملات هي الأدوات للوصول إليه.",
+                        "Это план, а не обязательство. Наше обязательство — цель на три месяца, а кампании — инструменты её достижения."),
+    "contrib_leads_30d": _five("היעד שסיכמנו: {target} פניות בחודש. בתרחיש המרכזי התרומה של התכנון הזה ליעד: כ-{n} פניות בחודש.",
+                               "The target we agreed: {target} enquiries a month. In the central scenario this plan contributes about {n} enquiries a month toward it.",
+                               "L'objectif convenu : {target} demandes par mois. Dans le scénario central, ce plan y contribue pour environ {n} demandes par mois.",
+                               "الهدف المتفق عليه: {target} استفسارًا شهريًا. في السيناريو الوسطي يساهم هذا التخطيط بنحو {n} استفسارًا شهريًا.",
+                               "Согласованная цель: {target} заявок в месяц. В среднем сценарии вклад этого плана в неё — около {n} заявок в месяц."),
+    "contrib_sales_30d": _five("היעד שסיכמנו: {target} מכירות בחודש. בתרחיש המרכזי התרומה של התכנון הזה ליעד: כ-{n} מכירות בחודש.",
+                               "The target we agreed: {target} sales a month. In the central scenario this plan contributes about {n} sales a month toward it.",
+                               "L'objectif convenu : {target} ventes par mois. Dans le scénario central, ce plan y contribue pour environ {n} ventes par mois.",
+                               "الهدف المتفق عليه: {target} عملية بيع شهريًا. في السيناريو الوسطي يساهم هذا التخطيط بنحو {n} عملية بيع شهريًا.",
+                               "Согласованная цель: {target} продаж в месяц. В среднем сценарии вклад этого плана в неё — около {n} продаж в месяц."),
+    "contrib_none": _five("יעד לשלושה חודשים עוד לא סוכם, אז עוד אין מול מה למדוד את התרומה של התכנון הזה.",
+                          "A three-month target has not been agreed yet, so there is nothing yet to measure this plan's contribution against.",
+                          "Aucun objectif à trois mois n'a encore été convenu : il n'y a donc pas encore de repère pour mesurer la contribution de ce plan.",
+                          "لم يُتفق بعد على هدف للأشهر الثلاثة، فلا يوجد بعد ما تُقاس به مساهمة هذا التخطيط.",
+                          "Цель на три месяца ещё не согласована, поэтому вклад этого плана пока не с чем сравнить."),
     "rests": _five("על מה כל מספר נשען:", "What each number rests on:", "Sur quoi repose chaque chiffre :", "على ماذا يستند كل رقم:", "На чём основана каждая цифра:"),
     "cpc_name": _five("עלות לקליק", "cost per click", "coût par clic", "تكلفة النقرة", "стоимость клика"),
     "conv_name": _five("כמה מהקליקים הופכים לפנייה", "how many clicks become an enquiry", "combien de clics deviennent une demande",
@@ -346,7 +374,27 @@ def _net(value, lang: str) -> str:
     return _pick(T["plus" if value >= 0 else "minus"], lang).replace("{amount}", amount)
 
 
-def render(model: dict, lang: str = "he") -> dict:
+CONTEXTS = ("campaign", "plan")
+
+
+def frame(model: dict, lang: str = "he", context: str = "plan") -> list:
+    """What this output IS and IS NOT, in fixed words (governance §5), and what
+    it is meant to contribute toward the agreed three-month target."""
+    lang = lang if lang in LANGS else "he"
+    from core import client_language
+    out = [_pick(T["frame_campaign" if context == "campaign" else "frame_plan"], lang)]
+    target = model.get("target") or {}
+    central = (model.get("scenarios") or {}).get("central") or {}
+    key = "contrib_" + str(target.get("metric") or "")
+    if key in T and central:
+        n = central["customers"] if target["metric"] == "sales_30d" else central["enquiries"]
+        out.append(_pick(T[key], lang).replace("{target}", client_language.fmt_number(target["value"], lang)).replace("{n}", _count(n, lang)))
+    else:
+        out.append(_pick(T["contrib_none"], lang))
+    return out
+
+
+def render(model: dict, lang: str = "he", context: str = "plan") -> dict:
     """{"title", "break_even": [lines], "scenarios": [lines], "text"} in the
     client's language — or ScenarioIncomplete. The text has passed
     core/client_speech (§9: "cost per click", never the abbreviation)."""
@@ -366,7 +414,7 @@ def render(model: dict, lang: str = "he") -> dict:
         first.append(_pick(T["even_whole"], lang).replace("{below}", str(even["whole_sales"] - 1)).replace("{whole}", str(even["whole_sales"])))
     terms = model["terms"]
     names = [("cpc", "cpc_name"), ("conversion", "conv_name_direct" if direct else "conv_name")] + ([] if direct else [("close", "close_name")])
-    second = [_pick(T["sc_title"], lang), _pick(T["rests"], lang)]
+    second = frame(model, lang, context) + [_pick(T["sc_title"], lang), _pick(T["rests"], lang)]
     second += [f"• {_pick(T[name], lang)}: {_basis_text(term, terms[term], lang, direct)}." for term, name in names]
     halved = terms["conversion"]["kind"] == "benchmark"
     for s in SCENARIOS:
@@ -454,6 +502,17 @@ def _planner(client_id: int, phrase: str = "") -> dict:
     return figures
 
 
+def _target(client_id: int, direct: bool):
+    """The agreed three-month account target this client's plans work toward:
+    sales for a store, enquiries otherwise. None when nothing was agreed."""
+    from core import quarter_goals
+    metric = "sales_30d" if direct else "leads_30d"
+    for row in (quarter_goals.agreed(client_id) or {}).get("targets") or []:
+        if row.get("metric") == metric and _num(row.get("target")):
+            return {"metric": metric, "value": _num(row["target"])}
+    return None
+
+
 def _safe(read, client_id: int, default=None):
     try:
         return read(client_id)
@@ -476,17 +535,23 @@ def for_client(client_id: int, budget=None, planner: dict = None):
         except Exception as e:
             print(f"[{SERVICE_NAME}] client {client_id}: market cost per click unreadable ({type(e).__name__})")
             planner = {}
+    direct = bool(_safe(_direct, client_id, False))
+    try:
+        target = _target(client_id, direct)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: agreed target unreadable ({type(e).__name__})")
+        target = None
     return build(stored.get("order_value_ils"), stored.get("margin_pct"), money, fee=_safe(_fee, client_id) or 0,
                  close_rate_pct=stored.get("close_rate_pct"), history=_safe(_history, client_id, {}) or {}, planner=planner,
-                 trade=_safe(_trade, client_id, "") or "", direct=bool(_safe(_direct, client_id, False)))
+                 trade=_safe(_trade, client_id, "") or "", direct=direct, target=target)
 
 
-def text_for_client(client_id: int, lang: str = "he", budget=None) -> str:
+def text_for_client(client_id: int, lang: str = "he", budget=None, context: str = "campaign") -> str:
     """The rendered scenario for a card or a page; "" when it cannot be built
     or does not pass. Never raises."""
     try:
         model = for_client(client_id, budget)
-        return render(model, lang)["text"] if model else ""
+        return render(model, lang, context)["text"] if model else ""
     except ScenarioIncomplete as e:
         print(f"[{SERVICE_NAME}] client {client_id}: scenario not shown — {e}")
         return ""

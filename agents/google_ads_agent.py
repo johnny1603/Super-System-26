@@ -1301,6 +1301,17 @@ def run_health_scan() -> dict:
             campaigns = _fetch_two_window_metrics(conn)
             summary["issues"].extend(_check_performance_problems(client_id, campaigns, measure.get("state")))
 
+            # 4b. A campaign that is not proving itself: how long it runs and what it spends before
+            # somebody acts decides whether it is reported as learning or as our negligence
+            # (core/campaign_verdict — the line is there, in code). Never fails the scan.
+            try:
+                from core import campaign_verdict
+                watched = campaign_verdict.observe(client_id, PLATFORM, campaigns, measure.get("state"))
+                if any(watched.values()):
+                    summary.setdefault("campaign_verdicts", {})[str(client_id)] = watched
+            except Exception as e:
+                log_step(AGENT_NAME, "campaign_verdict", f"client {client_id}: not observed ({type(e).__name__})")
+
             # 5. Autonomous optimization (STATE 3). Deliberately LAST: a campaign
             # policy-paused in step 2 must not be optimized on its way out, and
             # an ineligible campaign from step 3 needs fixing, not tuning.
