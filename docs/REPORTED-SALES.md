@@ -52,4 +52,17 @@ From `MIN_SALES_FOR_TIP` (5) reported sales in 30 days with an unknown share of
 `UNKNOWN_SHARE_TIP` (40%) or more, the owner is told ONCE, in the confirmation line, what fixes
 it: asking at checkout, a code per channel, a dedicated landing page.
 
+## Known gap: "asked once" is half code, half prompt
+
+Recorded 2026-12-01 so it is not mistaken for a guarantee.
+
+- **In code, tested:** the one question is put by the confirmation line (`confirmation`), once per
+  sale; nothing in the code asks again, and "no" leaves the sale `unknown`.
+- **Prompt only, NOT enforced and NOT tested against a model:** that the manager itself does not
+  ask where the customer came from — before the card, after the "no", or in a later turn. The
+  action's `does` text tells it not to ("NEVER ask where the customer came from", "propose
+  NOTHING"). A model that ignores that would ask a second time and no test would fail.
+- **What closing it takes:** a guard on the manager's reply (in the turn after a sale is recorded
+  or declined, a reply that asks about the source is rewritten), plus a test that runs it. Not built.
+
 Store: app_settings `reported_sales:{client_id}`, cleared with the client.

@@ -354,16 +354,16 @@ T = {
     "ask": _five("כתבו לי את מה שחסר, ואז אציע.", "Tell me what is missing, and then I will propose.",
                  "Indiquez-moi ce qui manque, et je proposerai ensuite.", "اكتبوا لي ما ينقص، ثم أقترح.",
                  "Напишите мне недостающее — и тогда я предложу."),
-    "measured_leads": _five("ב-30 הימים האחרונים נמדדו: {n} פניות, והוצאה על פרסום: {spend}",
-                            "measured in the last 30 days: {n} enquiries, and advertising spend: {spend}",
-                            "mesuré ces 30 derniers jours : {n} demandes, et dépense publicitaire : {spend}",
-                            "قيس في آخر 30 يومًا: {n} استفسارات، والإنفاق على الإعلان: {spend}",
-                            "за последние 30 дней измерено: обращений — {n}, расход на рекламу — {spend}"),
-    "measured_sales": _five("ב-30 הימים האחרונים נמדדו: {n} מכירות ({revenue} נטו), והוצאה על פרסום: {spend}",
-                            "measured in the last 30 days: {n} sales ({revenue} net), and advertising spend: {spend}",
-                            "mesuré ces 30 derniers jours : {n} ventes ({revenue} net), et dépense publicitaire : {spend}",
-                            "قيس في آخر 30 يومًا: {n} مبيعات ({revenue} صافي)، والإنفاق على الإعلان: {spend}",
-                            "за последние 30 дней измерено: продаж — {n} ({revenue} нетто), расход на рекламу — {spend}"),
+    "measured_leads": _five("ב-30 הימים האחרונים נמדדו: {count}, והוצאה על פרסום: {spend}",
+                            "measured in the last 30 days: {count}, and advertising spend: {spend}",
+                            "mesuré ces 30 derniers jours : {count}, et dépense publicitaire : {spend}",
+                            "قيس في آخر 30 يومًا: {count}، والإنفاق على الإعلان: {spend}",
+                            "за последние 30 дней измерено: {count}, расход на рекламу — {spend}"),
+    "measured_sales": _five("ב-30 הימים האחרונים נמדדו: {count} ({revenue} נטו), והוצאה על פרסום: {spend}",
+                            "measured in the last 30 days: {count} ({revenue} net), and advertising spend: {spend}",
+                            "mesuré ces 30 derniers jours : {count} ({revenue} net), et dépense publicitaire : {spend}",
+                            "قيس في آخر 30 يومًا: {count} ({revenue} صافي)، والإنفاق على الإعلان: {spend}",
+                            "за последние 30 дней измерено: {count} ({revenue} нетто), расход на рекламу — {spend}"),
     "on_record": _five("רשום אצלנו, מהאפיון שלכם", "on record with us, from your characterisation", "enregistré chez nous, d'après votre brief",
                        "مسجّل لدينا من توصيف نشاطكم", "записано у нас, из вашего брифа"),
     "unknown": _five("לא נמדד", "not measured", "non mesuré", "لم يُقس", "не измерено"),
@@ -440,10 +440,11 @@ def _money(value, lang: str) -> str:
 def measured_line(base: dict, lang: str, kind: str = "leads") -> str:
     """The last 30 days as they were measured, in the client's own kind of
     result — an unmeasured figure says so, it is never shown as zero."""
+    from core import client_language
     unknown = _pick(T["unknown"], lang)
     n = results_of(base, kind)
     return (_pick(T["measured_sales" if kind == "sales" else "measured_leads"], lang)
-            .replace("{n}", unknown if n is None else str(int(n)))
+            .replace("{count}", client_language.counted(n, "sales" if kind == "sales" else "enquiries", lang, unknown))
             .replace("{revenue}", unknown if base.get("revenue") is None else _money(base["revenue"], lang))
             .replace("{spend}", unknown if base.get("spend") is None else _money(base["spend"], lang)))
 

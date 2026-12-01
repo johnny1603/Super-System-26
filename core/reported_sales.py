@@ -289,12 +289,12 @@ T = {
     "period": _five("{days} הימים האחרונים", "the last {days} days", "les {days} derniers jours", "آخر {days} يومًا", "последние {days} дней"),
     "business": _five("הכנסות העסק: {amount}", "Business revenue: {amount}", "Chiffre d'affaires de l'entreprise : {amount}",
                       "إيرادات النشاط: {amount}", "Выручка бизнеса: {amount}"),
-    "business_parts": _five("מהאתר {store}, ממה שדיווחתם {reported} ({n} מכירות)", "{store} from the site, {reported} from what you reported ({n} sales)",
-                            "{store} du site, {reported} de ce que vous avez déclaré ({n} ventes)", "{store} من الموقع، و{reported} مما أبلغتم عنه ({n} مبيعات)",
-                            "{store} с сайта, {reported} из ваших сообщений ({n} продаж)"),
-    "business_reported": _five("כולן ממה שדיווחתם, {n} מכירות", "all of it from what you reported, {n} sales",
-                               "entièrement ce que vous avez déclaré, {n} ventes",
-                               "كلها مما أبلغتم عنه، {n} مبيعات", "всё из ваших сообщений, {n} продаж"),
+    "business_parts": _five("מהאתר {store}, ממה שדיווחתם {reported} ({sales})", "{store} from the site, {reported} from what you reported ({sales})",
+                            "{store} du site, {reported} de ce que vous avez déclaré ({sales})", "{store} من الموقع، و{reported} مما أبلغتم عنه ({sales})",
+                            "{store} с сайта, {reported} из ваших сообщений ({sales})"),
+    "business_reported": _five("כולן ממה שדיווחתם, {sales}", "all of it from what you reported, {sales}",
+                               "entièrement ce que vous avez déclaré, {sales}",
+                               "كلها مما أبلغتم عنه، {sales}", "всё из ваших сообщений, {sales}"),
     "attributed": _five("מתוכן נקשרו לערוץ בהוכחה (קוד, קישור או שיחה ממודעה): {amount}",
                         "Of these, tied to a channel by evidence (a code, a link or a call from an ad): {amount}",
                         "Dont rattachées à un canal par une preuve (code, lien ou appel issu d'une annonce) : {amount}",
@@ -303,15 +303,15 @@ T = {
     "gap": _five("ההפרש, שאיננו יודעים לקשור לערוץ: {amount}", "The gap, which we cannot tie to a channel: {amount}",
                  "L'écart, que nous ne savons pas rattacher à un canal : {amount}", "الفارق الذي لا نستطيع ربطه بقناة: {amount}",
                  "Разница, которую мы не можем привязать к каналу: {amount}"),
-    "said": _five("לפי מה שנאמר לכם, בלי שנוכל לאמת (לא נכלל במספר שנקשר לערוץ): {n} מכירות{amount}",
-                  "By what you were told, which we cannot verify (not included in the figure tied to a channel): {n} sales{amount}",
-                  "D'après ce qu'on vous a dit, sans vérification possible (non inclus dans le chiffre rattaché à un canal) : {n} ventes{amount}",
-                  "بحسب ما قيل لكم، دون إمكانية التحقق (غير مشمول في الرقم المرتبط بقناة): {n} مبيعات{amount}",
-                  "Со слов, без возможности проверить (не входит в цифру, привязанную к каналу): {n} продаж{amount}"),
-    "unknown": _five("{pct}% מהמכירות שדיווחתם: אנחנו לא יודעים מאיפה הגיעו ({n} מכירות)", "{pct}% of the sales you reported: we do not know where they came from ({n} sales)",
-                     "{pct} % des ventes déclarées : nous ne savons pas d'où elles viennent ({n} ventes)",
-                     "{pct}% من المبيعات التي أبلغتم عنها: لا نعرف من أين جاءت ({n} مبيعات)",
-                     "{pct}% продаж, о которых вы сообщили: мы не знаем, откуда они пришли ({n} продаж)"),
+    "said": _five("לפי מה שנאמר לכם, בלי שנוכל לאמת (לא נכלל במספר שנקשר לערוץ): {sales}{amount}",
+                  "By what you were told, which we cannot verify (not included in the figure tied to a channel): {sales}{amount}",
+                  "D'après ce qu'on vous a dit, sans vérification possible (non inclus dans le chiffre rattaché à un canal) : {sales}{amount}",
+                  "بحسب ما قيل لكم، دون إمكانية التحقق (غير مشمول في الرقم المرتبط بقناة): {sales}{amount}",
+                  "Со слов, без возможности проверить (не входит в цифру, привязанную к каналу): {sales}{amount}"),
+    "unknown": _five("{pct}% מהמכירות שדיווחתם: אנחנו לא יודעים מאיפה הגיעו ({sales})", "{pct}% of the sales you reported: we do not know where they came from ({sales})",
+                     "{pct} % des ventes déclarées : nous ne savons pas d'où elles viennent ({sales})",
+                     "{pct}% من المبيعات التي أبلغتم عنها: لا نعرف من أين جاءت ({sales})",
+                     "{pct}% продаж, о которых вы сообщили: мы не знаем, откуда они пришли ({sales})"),
     "not_targets": _five("מכירות שדיווחתם אינן נספרות ליעדים שסיכמנו. היעדים נמדדים רק על מה שנמדד.",
                          "Sales you report do not count toward the targets we agreed. The targets are measured only on what is measured.",
                          "Les ventes que vous déclarez ne comptent pas pour les objectifs convenus. Ceux-ci ne sont mesurés que sur ce qui est mesuré.",
@@ -432,18 +432,19 @@ def view(client_id: int, lang: str = "he", today: date = None) -> dict:
     if not now["reported_count"]:
         out["empty"] = _pick(T["none"], lang)
         return out
-    n = str(now["reported_count"])
+    from core import client_language
+    sales = lambda count: client_language.counted(count, "sales", lang)                    # noqa: E731  "מכירה אחת", never "1 מכירות"
     parts = (_pick(T["business_parts"], lang).replace("{store}", _money(now["store_revenue"], lang))
              if now["store_revenue"] is not None else _pick(T["business_reported"], lang))
-    parts = parts.replace("{reported}", _money(now["reported_revenue"], lang)).replace("{n}", n)
+    parts = parts.replace("{reported}", _money(now["reported_revenue"], lang)).replace("{sales}", sales(now["reported_count"]))
     out["lines"] = [_pick(T["business"], lang).replace("{amount}", _money(now["business_revenue"], lang)) + f" ({parts})",
                     _pick(T["attributed"], lang).replace("{amount}", _money(now["attributed_revenue"], lang)),
                     _pick(T["gap"], lang).replace("{amount}", _money(now["gap"], lang))]
     said = now["self_reported"]
     if said["count"]:
         amount = f", {_money(said['revenue'], lang)}" if said["revenue"] else ""
-        out["lines"].append(_pick(T["said"], lang).replace("{n}", str(said["count"])).replace("{amount}", amount))
+        out["lines"].append(_pick(T["said"], lang).replace("{sales}", sales(said["count"])).replace("{amount}", amount))
     if now["unknown"]["count"]:
         out["unknown_line"] = (_pick(T["unknown"], lang).replace("{pct}", str(int(round((now["unknown"]["share"] or 0) * 100))))
-                               .replace("{n}", str(now["unknown"]["count"])))
+                               .replace("{sales}", sales(now["unknown"]["count"])))
     return out

@@ -140,6 +140,38 @@ def fmt_number(value, lang: str = "he", decimals: int = None) -> str:
     return ("-" if value < 0 else "") + text
 
 
+# A counted noun, with its singular (2026-12-01): "מכירה אחת", never "1 מכירות". Forms per language:
+# one / two (Arabic dual) / few (Russian 2-4, Arabic 3-10) / many. A missing form falls back to "many".
+COUNT_NOUNS = {
+    "sales": {"he": {"one": "מכירה אחת", "many": "{n} מכירות"},
+              "en": {"one": "1 sale", "many": "{n} sales"},
+              "fr": {"one": "1 vente", "many": "{n} ventes"},
+              "ar": {"one": "عملية بيع واحدة", "two": "عمليتا بيع", "few": "{n} عمليات بيع", "many": "{n} عملية بيع"},
+              "ru": {"one": "{n} продажа", "few": "{n} продажи", "many": "{n} продаж"}},
+    "enquiries": {"he": {"one": "פנייה אחת", "many": "{n} פניות"},
+                  "en": {"one": "1 enquiry", "many": "{n} enquiries"},
+                  "fr": {"one": "1 demande", "many": "{n} demandes"},
+                  "ar": {"one": "استفسار واحد", "two": "استفساران", "few": "{n} استفسارات", "many": "{n} استفسارًا"},
+                  "ru": {"one": "{n} обращение", "few": "{n} обращения", "many": "{n} обращений"}},
+}
+
+
+def counted(n, noun: str, lang: str = "he", unknown: str = "") -> str:
+    """A whole count with its noun in the right number. `n` None = not
+    measured: the plural with `unknown` in the number's place."""
+    forms = COUNT_NOUNS[noun].get(lang) or COUNT_NOUNS[noun]["en"]
+    if n is None:
+        return forms["many"].replace("{n}", unknown)
+    n = int(n)
+    if lang == "ru":
+        key = "one" if n % 10 == 1 and n % 100 != 11 else "few" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "many"
+    elif lang == "ar":
+        key = "one" if n == 1 else "two" if n == 2 else "few" if 3 <= n <= 10 else "many"
+    else:
+        key = "one" if n == 1 else "many"
+    return forms.get(key, forms["many"]).replace("{n}", fmt_number(n, lang, 0))
+
+
 def fmt_money(value, lang: str = "he", currency: str = "₪") -> str:
     """₪1,200 in he/en/ar; 1 200 ₪ in fr/ru."""
     num = fmt_number(value, lang)

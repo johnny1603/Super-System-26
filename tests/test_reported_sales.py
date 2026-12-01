@@ -137,7 +137,7 @@ class TwoNumbers(Base):
         self.assertEqual(shown["lines"][1], "מתוכן נקשרו לערוץ בהוכחה (קוד, קישור או שיחה ממודעה): ₪1,500")
         self.assertEqual(shown["lines"][2], "ההפרש, שאיננו יודעים לקשור לערוץ: ₪1,550")
         self.assertIn("לא נכלל במספר שנקשר לערוץ", shown["lines"][3])
-        self.assertEqual(shown["unknown_line"], "33% מהמכירות שדיווחתם: אנחנו לא יודעים מאיפה הגיעו (1 מכירות)")
+        self.assertEqual(shown["unknown_line"], "33% מהמכירות שדיווחתם: אנחנו לא יודעים מאיפה הגיעו (מכירה אחת)")
 
     def test_the_stores_own_sales_are_business_revenue_too(self):
         self.fill()
