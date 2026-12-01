@@ -38,6 +38,7 @@ class Base(tsq.Base):
         super().setUp()
         self.alerts, self.chat, self.emails = [], [], []
         self.brief = {"status": "approved"}
+        self.brief_v = {"v": 5, "at": "2026-11-20T08:00:00+00:00"}
         self.costs = []
         patches = {"_db": lambda: self.db, "_tz": lambda: IL, "_alert": self.alerts.extend,
                    "_post_chat": lambda cid, body: self.chat.append((cid, body)) or True,
@@ -46,6 +47,7 @@ class Base(tsq.Base):
                    "_targets": lambda cid: [], "_campaigns": lambda cid: None,
                    "_cost_rows": lambda cid, since: list(self.costs),
                    "_package_credits": lambda cid: None,
+                   "_brief_version": lambda cid: dict(self.brief_v) if self.brief_v is not None else None,
                    "exempt_from_escalation": lambda cid: int(cid) in gov.TRAINING_ACCOUNTS,
                    "authority": lambda cid: {"mode": "decide" if self.brief["status"] == "approved" else "ask",
                                              "brief_status": self.brief["status"]}}
@@ -181,7 +183,8 @@ class WeeklySync(Base):
         self.assertTrue(gov.is_due(CID, THU_EVENING))
         gov.set_sync_day(CID, "sat")
         self.assertFalse(gov.is_due(CID, THU_EVENING))
-        self.assertTrue(gov.is_due(CID, THU_EVENING + timedelta(days=2)))
+        self.assertFalse(gov.is_due(CID, THU_EVENING + timedelta(days=2)))           # Saturday 19:00: not before 21:00
+        self.assertTrue(gov.is_due(CID, THU_EVENING + timedelta(days=2, hours=2)))
         with self.assertRaises(ValueError):
             gov.set_sync_day(CID, "mon")
 
@@ -198,6 +201,7 @@ class WeeklySync(Base):
         self.assertEqual(sq.items(CID)[0]["status"], "waiting")                     # approving the week publishes nothing
 
     def test_a_silent_client_reaches_the_owner_once(self):
+        self.add(source="chat")
         gov.present(CID, THU_EVENING)
         self.assertFalse(gov.escalate_if_silent(CID, THU_EVENING + timedelta(hours=5)))
         self.assertTrue(gov.escalate_if_silent(CID, THU_EVENING + timedelta(hours=25)))
@@ -210,13 +214,15 @@ class WeeklySync(Base):
         self.assertEqual(sync["approved_by"], "owner:Johnny")
 
     def test_an_approved_week_is_never_escalated(self):
+        self.add(source="chat")
         gov.present(CID, THU_EVENING)
         gov.approve_sync(CID)
         self.assertFalse(gov.escalate_if_silent(CID, THU_EVENING + timedelta(days=3)))
         self.assertEqual(self.emails, [])
 
     def test_the_training_account_is_exempt(self):
-        gov.present(27, THU_EVENING)
+        sq.add(27, tsq.FILE_A, "video", ["tiktok"], source="chat")
+        self.assertEqual(gov.present(27, THU_EVENING)["state"], "waiting")
         self.assertFalse(gov.escalate_if_silent(27, THU_EVENING + timedelta(days=3)))
         self.assertEqual((self.emails, self.alerts), ([], []))
         self.assertIn(27, gov.TRAINING_ACCOUNTS)
@@ -232,16 +238,127 @@ class WeeklySync(Base):
                 raise RuntimeError("boom")
             return real(cid, now)
         gov.present = flaky
+        sq.add(6, tsq.FILE_A, "video", ["tiktok"], source="chat")
         out = gov.run_due(THU_EVENING)
         self.assertEqual((out["failed"], out["presented"]), ([5], [6]))
 
     def test_the_job_and_the_routes_exist(self):
-        self.assertIn('job governance-weekly-sync GET "5 9,18 * * *" "/api/governance/weekly-sync" active',
+        self.assertIn('job governance-weekly-sync GET "5 9,18,21 * * *" "/api/governance/weekly-sync" active',
                       _src("scripts", "schedule_jobs.sh"))
         api = _src("core", "api_server.py")
         self.assertIn('@app.get("/api/governance/weekly-sync", dependencies=_admin_only)', api)
         self.assertIn('@app.post("/api/admin/governance/{client_id}/approve-sync")', api)
         self.assertIn("crGovApprove", _src("dashboard", "admin", "index.html"))
+
+
+class ASummaryThatReportsNothing(Base):
+    """2026-12-02: the W48-2026 card asked for approval of a week with 0 items
+    in every lane, carried a planned line a week old, and had outlived its brief."""
+
+    EMPTY = {"created": 0, "approved": 0, "rejected": 0, "waiting": 0, "titles": []}
+
+    def _w48(self, **extra):
+        """The card as it was stored: all lanes zero, one planned line of 2026-11-26."""
+        summary = {"week": "2026-W48", "built_at": THU_EVENING.isoformat(),
+                   "planned": [{"id": "x", "title": "פוסט מתוכנן", "date": "2026-11-26", "status": "waiting", "lane": "system", "why": "", "channels": []}],
+                   "lanes": {"system": dict(self.EMPTY), "client": dict(self.EMPTY), "unrecorded": dict(self.EMPTY), "readable": True, "days": 7},
+                   "credits": {"readable": False}, "overrides": [], "targets": [], "campaigns": None, "campaign_verdicts": {}}
+        sync = {"week": "2026-W48", "state": "waiting", "presented_at": THU_EVENING.isoformat(), "summary": summary,
+                "approved_by": "", "approved_at": "", "escalated_at": "", **extra}
+        gov._write(CID, {"sync": sync})
+        return sync
+
+    def test_a_week_with_nothing_in_any_lane_is_not_published(self):
+        sync = gov.present(CID, THU_EVENING)
+        self.assertEqual((sync["state"], sync["reason"]), ("not_published", "nothing_to_report"))
+        self.assertEqual(self.chat, [])                                            # no message
+        view = gov.client_view(CID, "he")["sync"]
+        self.assertEqual((view["week"], view["state"], view["lines"]), ("", "", []))   # no card
+        self.assertFalse(gov.is_due(CID, THU_EVENING + timedelta(hours=1)))        # and not built again this week
+        self.assertFalse(gov.escalate_if_silent(CID, THU_EVENING + timedelta(days=3)))
+        with self.assertRaises(LookupError):
+            gov.approve_sync(CID)
+
+    def test_the_tick_reports_it_as_not_published(self):
+        self.saved.append((gov, "_clients", gov._clients))
+        gov._clients = lambda: [{"id": CID}]
+        out = gov.run_due(THU_EVENING)
+        self.assertEqual((out["presented"], out["not_published"]), ([], [CID]))
+
+    def test_the_w48_card_is_gone_a_week_later(self):
+        self._w48()
+        later = THU_EVENING + timedelta(days=6)
+        self.assertEqual(gov.expired_reason(CID, gov.state(CID)["sync"], later), "nothing_to_report")
+        saved_now = gov._now
+        self.saved.append((gov, "_now", saved_now))
+        gov._now = lambda: later
+        self.assertEqual(gov.client_view(CID, "he")["sync"]["week"], "")
+        self.assertEqual(gov.admin_view(CID)["sync"]["state"], "expired")
+        with self.assertRaises(LookupError):
+            gov.approve_sync(CID)
+        self.assertEqual(gov.retire_expired(CID, later), "nothing_to_report")
+        stored = gov.state(CID)["sync"]
+        self.assertEqual((stored["state"], stored["reason"]), ("expired", "nothing_to_report"))
+        self.assertNotIn("summary", stored)
+        self.assertEqual(self.chat, [])                                            # retiring posts nothing
+
+    def test_planned_and_never_produced_is_not_carried_forward(self):
+        summary = {"planned": [{"title": "old", "date": "2026-11-26"}, {"title": "ahead", "date": "2026-12-05"}, {"title": "undated", "date": ""}]}
+        kept = gov.still_planned(summary, datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc))
+        self.assertEqual([p["title"] for p in kept], ["ahead", "undated"])
+        self.assertEqual(len(gov.still_planned(summary, THU_NOON)), 3)             # on its own day it is still planned
+
+    def test_a_summary_expires_with_its_brief(self):
+        self.add(source="chat")
+        sync = gov.present(CID, THU_EVENING)
+        self.assertEqual((sync["state"], sync["brief_v"]), ("waiting", 5))
+        self.assertEqual(gov.expired_reason(CID, sync, THU_EVENING), "")
+        self.brief_v = {"v": 6, "at": (THU_EVENING + timedelta(days=1)).isoformat()}     # the brief was superseded
+        self.assertEqual(gov.expired_reason(CID, gov.state(CID)["sync"], THU_EVENING + timedelta(days=1)), "brief_superseded")
+        self.assertEqual(gov.client_view(CID, "he")["sync"]["week"], "")
+        self.assertFalse(gov.escalate_if_silent(CID, THU_EVENING + timedelta(days=3)))
+        self.assertEqual(self.emails, [])
+
+    def test_a_card_from_before_briefs_were_recorded_expires_by_date(self):
+        self.add(source="chat")
+        gov.present(CID, THU_EVENING)
+        value = gov.state(CID)
+        value["sync"].pop("brief_v")
+        gov._write(CID, value)
+        self.assertEqual(gov.expired_reason(CID, value["sync"], THU_EVENING), "")          # the brief is older than the card
+        self.brief_v = {"v": 5, "at": (THU_EVENING + timedelta(hours=3)).isoformat()}      # version 5 came after it
+        self.assertEqual(gov.expired_reason(CID, value["sync"], THU_EVENING + timedelta(hours=4)), "brief_superseded")
+
+    def test_an_unreadable_brief_expires_nothing(self):
+        self.add(source="chat")
+        sync = gov.present(CID, THU_EVENING)
+        self.brief_v = None
+        self.assertEqual(gov.expired_reason(CID, sync, THU_EVENING), "")
+
+    def test_an_approved_summary_is_a_record_and_stays(self):
+        self.add(source="chat")
+        gov.present(CID, THU_EVENING)
+        gov.approve_sync(CID)
+        self.brief_v = {"v": 9, "at": (THU_EVENING + timedelta(days=1)).isoformat()}
+        self.assertEqual(gov.client_view(CID, "he")["sync"]["state"], "approved")
+
+
+class ShabbatTiming(Base):
+    def test_friday_goes_out_in_the_morning_and_saturday_after_shabbat(self):
+        fri = datetime(2026, 11, 27, tzinfo=timezone.utc)                           # a Friday; IL = UTC+2 in these tests
+        sat = datetime(2026, 11, 28, tzinfo=timezone.utc)
+        gov.set_sync_day(CID, "fri")
+        self.assertFalse(gov.is_due(CID, fri.replace(hour=6, minute=30)))           # 08:30
+        self.assertTrue(gov.is_due(CID, fri.replace(hour=7, minute=5)))             # 09:05, before Shabbat
+        gov.set_sync_day(CID, "sat")
+        self.assertFalse(gov.is_due(CID, sat.replace(hour=16, minute=5)))           # 18:05: still Shabbat in summer
+        self.assertTrue(gov.is_due(CID, sat.replace(hour=19, minute=5)))            # 21:05
+        self.assertEqual(gov.SYNC_HOURS, {"thu": 18, "fri": 9, "sat": 21})
+
+    def test_every_job_runs_on_israel_time(self):
+        script = _src("scripts", "schedule_jobs.sh")
+        self.assertIn('TZ_NAME="Asia/Jerusalem"', script)
+        self.assertIn('--time-zone="$TZ_NAME"', script)
 
 
 class Credits(Base):

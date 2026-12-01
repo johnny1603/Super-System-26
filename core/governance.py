@@ -52,6 +52,12 @@ UNRECORDED = "unrecorded"            # created before lanes were recorded — ne
 SYNC_DAYS = {"thu": 3, "fri": 4, "sat": 5}          # datetime.weekday()
 DEFAULT_SYNC_DAY = "thu"
 SYNC_HOUR = 18                       # "evening": not presented before this hour, Israel time
+# SHABBAT (2026-12-02): Friday 18:00 is already Shabbat for most of the year, and Saturday 18:00 still is
+# from spring to autumn. A summary posted then reaches a client on Shabbat. So Friday's goes out in the
+# morning, before Shabbat, and Saturday's at an hour that is after Shabbat on every week of the year.
+# The scheduler ticks at 09:05, 18:05 and 21:05 Israel time (scripts/schedule_jobs.sh).
+SYNC_HOURS = {"thu": SYNC_HOUR, "fri": 9, "sat": 21}
+LIVE_STATES = ("waiting", "approved")  # a sync the client is shown; anything else is a record, not a card
 ESCALATE_AFTER_HOURS = 24            # a presented week still unanswered after this → the owner
 TRAINING_ACCOUNTS = (27,)            # Shin Sekai: the training account, exempt from the escalation (§4)
 MAX_OVERRIDES = 200
@@ -685,9 +691,106 @@ def is_due(client_id: int, now: datetime = None, value: dict = None) -> bool:
     now = now or _now()
     local = now.astimezone(_tz())
     value = value if value is not None else state(client_id)
-    if local.weekday() != SYNC_DAYS[sync_day(client_id, value)] or local.hour < SYNC_HOUR:
+    day = sync_day(client_id, value)
+    if local.weekday() != SYNC_DAYS[day] or local.hour < SYNC_HOURS[day]:
         return False
     return (value.get("sync") or {}).get("week") != week_id(now)
+
+
+# ─── A summary that reports nothing asks for nothing (2026-12-02) ────────────
+# The W48-2026 card asked the owner to approve a week with 0 items, 0 approved,
+# 0 waiting and 0 returned in every lane, carried a "planned" line dated a week
+# earlier that was never produced, and had outlived the brief it was built from.
+#   1. A summary with nothing in any lane and nothing planned is NOT PUBLISHED:
+#      no card, no chat message, no escalation.
+#   2. A summary belongs to the brief it was built under. When that brief is
+#      superseded (a newer version exists), the summary expires with it.
+#   3. Planned-and-never-produced is not carried: a planned line whose date
+#      has passed is dropped from what is shown (produced items are counted in
+#      the lanes; this line is neither).
+
+def _lanes_empty(summary: dict) -> bool:
+    lanes = (summary or {}).get("lanes") or {}
+    return not any(int((lanes.get(lane) or {}).get(k) or 0)
+                   for lane in LANES + (UNRECORDED,) for k in ("created", "approved", "waiting", "rejected"))
+
+
+def still_planned(summary: dict, now: datetime = None) -> list:
+    """The planned lines that are still ahead: one whose date has passed was
+    either produced (then it is in the lanes) or never was (then it is dropped)."""
+    today = (now or _now()).astimezone(_tz()).date().isoformat()
+    return [p for p in (summary or {}).get("planned") or [] if not p.get("date") or str(p["date"])[:10] >= today]
+
+
+def reports_something(summary: dict, now: datetime = None) -> bool:
+    """Is there anything here to approve? Work in a lane, or something still
+    planned. Credits, targets and campaign lines are shown on their own pages
+    and are not a week's work to approve."""
+    return not _lanes_empty(summary) or bool(still_planned(summary, now))
+
+
+def _brief_version(client_id: int):
+    """{"v", "at"} of the client's current brief; {} = no brief; None = unreadable
+    (then nothing expires on it)."""
+    try:
+        from core import brand_brief
+        cur = brand_brief.current(client_id)
+        return {"v": cur.get("v"), "at": str(cur.get("at") or "")} if cur else {}
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: brief version unreadable ({type(e).__name__})")
+        return None
+
+
+def _after(later: str, earlier: str) -> bool:
+    try:
+        a, b = datetime.fromisoformat(str(later)), datetime.fromisoformat(str(earlier))
+    except ValueError:
+        return False
+    a = a if a.tzinfo else a.replace(tzinfo=timezone.utc)
+    b = b if b.tzinfo else b.replace(tzinfo=timezone.utc)
+    return a > b
+
+
+def expired_reason(client_id: int, sync: dict, now: datetime = None) -> str:
+    """Why a WAITING summary must not be shown or chased any more: "" (it is
+    live), "nothing_to_report" or "brief_superseded". An approved summary is
+    a record of what the client approved and does not expire."""
+    if not (sync or {}).get("week") or sync.get("state") != "waiting":
+        return ""
+    if not reports_something(sync.get("summary") or {}, now):
+        return "nothing_to_report"
+    brief = _brief_version(client_id)
+    if brief and brief.get("v") is not None:
+        if "brief_v" in sync:
+            if sync["brief_v"] != brief["v"]:
+                return "brief_superseded"
+        elif _after(brief.get("at") or "", sync.get("presented_at") or ""):
+            return "brief_superseded"          # presented before briefs were recorded on a summary
+    return ""
+
+
+def _archive(value: dict, old: dict):
+    if (old or {}).get("week"):
+        value["sync_history"] = (list(value.get("sync_history") or [])
+                                 + [{k: old.get(k) for k in ("week", "state", "reason", "presented_at", "approved_by", "approved_at",
+                                                             "escalated_at") if old.get(k)}])[-52:]
+
+
+def retire_expired(client_id: int, now: datetime = None) -> str:
+    """Store a waiting summary that expired as what it is (state `expired`,
+    with the reason), so nobody is asked to approve it. Returns the reason,
+    "" when the summary is live. Posts nothing."""
+    now = now or _now()
+    value = _read(client_id)
+    sync = dict(value.get("sync") or {})
+    reason = expired_reason(client_id, sync, now)
+    if not reason:
+        return ""
+    value["sync"] = {"week": sync.get("week"), "state": "expired", "reason": reason, "presented_at": sync.get("presented_at", ""),
+                     "expired_at": now.isoformat(), "approved_by": "", "approved_at": "", "escalated_at": sync.get("escalated_at", "")}
+    _write(client_id, value)
+    print(f"[{SERVICE_NAME}] client {client_id}: the weekly summary of {sync.get('week')} expired ({reason})")
+    return reason
 
 
 def present(client_id: int, now: datetime = None) -> dict:
@@ -699,11 +802,20 @@ def present(client_id: int, now: datetime = None) -> dict:
     if old.get("week") == week_id(now):
         return old
     summary = build_sync(client_id, now)
+    _archive(value, old)
+    if not reports_something(summary, now):
+        # NOT PUBLISHED: no card, no message. Recorded, so this week is not built again on the next tick.
+        sync = {"week": summary["week"], "state": "not_published", "reason": "nothing_to_report", "presented_at": "",
+                "built_at": now.isoformat(), "approved_by": "", "approved_at": "", "escalated_at": ""}
+        value["sync"] = sync
+        _write(client_id, value)
+        print(f"[{SERVICE_NAME}] client {client_id}: the weekly summary of {summary['week']} reports nothing — not published")
+        return sync
     sync = {"week": summary["week"], "state": "waiting", "presented_at": now.isoformat(), "summary": summary,
             "approved_by": "", "approved_at": "", "escalated_at": ""}
-    if old.get("week"):
-        value["sync_history"] = (list(value.get("sync_history") or [])
-                                 + [{k: old.get(k) for k in ("week", "state", "presented_at", "approved_by", "approved_at", "escalated_at")}])[-52:]
+    brief = _brief_version(client_id)
+    if brief and brief.get("v") is not None:
+        sync["brief_v"] = brief["v"]             # the brief this summary was built under: it expires with it
     value["sync"] = sync
     _write(client_id, value)
     lang = _lang(client_id)
@@ -719,7 +831,7 @@ def approve_sync(client_id: int, by: str = "client") -> dict:
     Approving publishes NOTHING: each item still goes through its own gate."""
     value = _read(client_id)
     sync = dict(value.get("sync") or {})
-    if not sync.get("week"):
+    if not sync.get("week") or sync.get("state") not in LIVE_STATES or expired_reason(client_id, sync):
         raise LookupError("no weekly sync to approve")
     if sync.get("state") != "approved":
         sync.update(state="approved", approved_by=_clean(by, 60) or "client", approved_at=_now().isoformat())
@@ -746,6 +858,8 @@ def escalate_if_silent(client_id: int, now: datetime = None) -> bool:
     sync = dict(value.get("sync") or {})
     if sync.get("state") != "waiting" or sync.get("escalated_at") or exempt_from_escalation(client_id):
         return False
+    if expired_reason(client_id, sync, now):
+        return False                                      # nobody is chased over a summary that expired
     try:
         age = now - datetime.fromisoformat(str(sync.get("presented_at")))
     except ValueError:
@@ -786,11 +900,15 @@ def run_due(now: datetime = None) -> dict:
         if not cid:
             continue
         try:
+            if retire_expired(cid, now):
+                out.setdefault("expired", []).append(cid)
             if escalate_if_silent(cid, now):
                 out["escalated"].append(cid)
             if is_due(cid, now):
-                present(cid, now)
-                out["presented"].append(cid)
+                if present(cid, now).get("state") == "waiting":
+                    out["presented"].append(cid)
+                else:
+                    out.setdefault("not_published", []).append(cid)
         except Exception as e:
             out["failed"].append(cid)
             _alert([f"client {cid}: the weekly sync did not run ({type(e).__name__}: {str(e)[:120]})"])
@@ -804,11 +922,16 @@ def client_view(client_id: int, lang: str = "he") -> dict:
     lines, the week waiting for approval, the day the client picked."""
     value = state(client_id)
     sync = value.get("sync") or {}
+    if sync.get("state") not in LIVE_STATES or expired_reason(client_id, sync):
+        sync = {}                                         # nothing to show: not published, expired, or none yet
+    summary = dict(sync.get("summary") or {})
+    if summary:
+        summary["planned"] = still_planned(summary)      # planned-and-never-produced is not carried forward
     return {"credits": credits(client_id), "lanes": lanes_report(client_id, 30),
             "sync_day": sync_day(client_id, value), "sync_days": list(SYNC_DAYS),
             "sync": {"week": sync.get("week", ""), "state": sync.get("state", ""), "presented_at": sync.get("presented_at", ""),
                      "approved_at": sync.get("approved_at", ""), "by_owner": str(sync.get("approved_by") or "").startswith("owner"),
-                     "lines": sync_lines(sync.get("summary") or {}, lang) if sync.get("summary") else []},
+                     "lines": sync_lines(summary, lang) if summary else []},
             "overrides": overrides(client_id, days=90, value=value)[-10:][::-1],
             "authority": authority(client_id)["mode"]}
 
@@ -816,8 +939,11 @@ def client_view(client_id: int, lang: str = "he") -> dict:
 def admin_view(client_id: int) -> dict:
     value = state(client_id)
     sync = value.get("sync") or {}
+    reason = expired_reason(client_id, sync)
+    if reason:                                            # shown to the admin as expired, never as waiting for approval
+        sync = {**{k: v for k, v in sync.items() if k != "summary"}, "state": "expired", "reason": reason}
     return {"authority": authority(client_id), "sync_day": sync_day(client_id, value),
-            "sync": {k: sync.get(k, "") for k in ("week", "state", "presented_at", "approved_by", "approved_at", "escalated_at")},
+            "sync": {k: sync.get(k, "") for k in ("week", "state", "reason", "presented_at", "approved_by", "approved_at", "escalated_at")},
             "sync_lines": sync_lines(sync.get("summary") or {}, "he") if sync.get("summary") else [],
             "sync_history": list(value.get("sync_history") or [])[-8:][::-1],
             "exempt": exempt_from_escalation(client_id),
