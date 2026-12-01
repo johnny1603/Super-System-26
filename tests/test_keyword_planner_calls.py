@@ -262,6 +262,15 @@ class TheQuota(Base):
         self.assertEqual(quota.PLANNER_PLATFORM.format(client_id=27), "google_ads_planner:27")
         self.assertNotEqual(quota.PLANNER_PLATFORM.format(client_id=27), quota.PLANNER_PLATFORM.format(client_id=28))
 
+    def test_the_clients_rows_are_deleted_with_the_client(self):
+        # the rows carry the client id in `platform`, not in a client_id column: no table sweep finds them
+        source = _src("core", "client_deletion.py")
+        self.assertIn("PLANNER_PLATFORM.format(client_id=int(i))", source)
+        clear = source.split("def _clear_settings(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('_delete_query("api_call_counters").in_("platform", _counter_platforms(ids)).execute()', clear)
+        verify = source.split("def _verify(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('.in_("platform", _counter_platforms(ids))', verify)        # a row left behind blocks the client row
+
     def test_a_counter_that_cannot_be_written_fails_open(self):
         quota.spend_planner = self.saved[5][2]
         self.assertEqual(quota.spend_planner(27, lambda: 0), 0)

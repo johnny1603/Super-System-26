@@ -982,8 +982,18 @@ def _settings_keys(ids: list) -> list:
                                      f"competitor_watch:{int(i)}")]
 
 
+def _counter_platforms(ids: list) -> list:
+    """The client's own rows in api_call_counters: the per-client Keyword
+    Planner share (core/google_ads_quota.PLANNER_PLATFORM). They carry the
+    client id in `platform`, not in a client_id column, so no table sweep
+    finds them."""
+    from core.google_ads_quota import PLANNER_PLATFORM
+    return [PLANNER_PLATFORM.format(client_id=int(i)) for i in ids]
+
+
 def _clear_settings(ids: list):
     _delete_query("app_settings").in_("key", _settings_keys(ids)).execute()
+    _delete_query("api_call_counters").in_("platform", _counter_platforms(ids)).execute()
 
 
 # ─── Verification: count what is left, per client, per table ─────────────────
@@ -1007,7 +1017,10 @@ def _verify(tables: list, ids: list, lead_owner: dict, missing: list) -> tuple:
         if table == "app_settings":
             rows = (_db().table("app_settings").select("key")
                     .in_("key", _settings_keys(ids)).execute().data or [])
-            return [int(r["key"].split(":", 1)[1]) for r in rows]
+            counters = (_db().table("api_call_counters").select("platform")
+                        .in_("platform", _counter_platforms(ids)).execute().data or [])
+            return ([int(r["key"].split(":", 1)[1]) for r in rows]
+                    + [int(r["platform"].split(":", 1)[1]) for r in counters])
         return [r["client_id"] for r in
                 _paged(lambda: _db().table(table).select("client_id").in_("client_id", ids))[0]]
 
