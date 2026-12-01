@@ -95,10 +95,74 @@ class Sources(unittest.TestCase):
 
     def test_keyword_planner_makes_the_click_cost_market_data(self):
         m = carpenter(planner={"low_bid": 6, "high_bid": 14, "keyword": "נגר", "at": "2026-12-01"})
-        self.assertEqual(m["terms"]["cpc"], {"kind": "benchmark", "source": "Google Keyword Planner", "market": "IL", "keyword": "נגר", "at": "2026-12-01"})
+        self.assertEqual(m["terms"]["cpc"], {"kind": "market", "source": "Google Keyword Planner", "market": "IL", "low_bid": 6, "high_bid": 14,
+                                             "monthly_searches": None, "keyword": "נגר", "at": "2026-12-01"})
         self.assertEqual((m["scenarios"]["optimistic"]["cpc"], m["scenarios"]["central"]["cpc"], m["scenarios"]["cautious"]["cpc"]), (6, 10, 14))
         self.assertEqual(m["sensitivity"], [])
-        self.assertIn("חיפושים בישראל", sm.render(m, "he")["text"])
+        text = sm.render(m, "he")["text"]
+        self.assertIn("נתון של גוגל על חיפושים בישראל לביטוי ״נגר״ (Google Keyword Planner, 01/12/2026): הצעות המחיר לראש העמוד נעות בין ₪6 ל-₪14. זו הצעת מחיר, לא מה שתשלמו בפועל", text)
+        self.assertNotIn("הנחה שלנו, לא מדד מהשוק", text)                      # the click cost is no longer our assumption
+        self.assertNotIn("מה קורה אם קליק עולה יותר או פחות", text)            # the table is only for what Google cannot answer
+        self.assertIn("מחליפים את הצעות המחיר האלה בעלות לקליק האמיתית שלכם", text)
+        self.assertEqual(sm.render(m, "he")["cpc_source"], "market")
+        with_volume = sm.render(carpenter(planner={"low_bid": 6.4, "high_bid": 14.25, "keyword": "נגר", "monthly_searches": 2400}), "he")["text"]
+        self.assertIn("(Google Keyword Planner): הצעות המחיר לראש העמוד נעות בין ₪6.4 ל-₪14.2, כ-2,400 חיפושים בחודש", with_volume)
+        self.assertIn("אופטימי: עלות לקליק ₪6.4,", with_volume)                 # tenths of a shekel are not rounded away
+        for lang in sm.LANGS:
+            self.assertNotIn("{", sm.render(m, lang)["text"])
+
+    def test_the_account_beats_the_market_and_a_broken_range_is_no_market_data(self):
+        m = carpenter(history={"cost": 3000, "clicks": 300, "conversions": 2}, planner={"low_bid": 6, "high_bid": 14, "keyword": "נגר"})
+        self.assertEqual(m["terms"]["cpc"]["kind"], "history")                   # what was measured in the client's own account comes first
+        for bad in ({}, {"low_bid": 0, "high_bid": 14}, {"low_bid": 14, "high_bid": 6}, {"low_bid": 6}):
+            self.assertEqual(carpenter(planner=bad)["terms"]["cpc"]["kind"], "estimate", bad)
+            self.assertTrue(carpenter(planner=bad)["sensitivity"])               # and the table is back
+
+
+class ForOneClient(unittest.TestCase):
+    """for_client reads Google's market figures itself, for what the client says it sells."""
+
+    def setUp(self):
+        saved = {n: getattr(sm, n) for n in ("_inputs", "_history", "_fee", "_trade", "_direct", "_planner_read")}
+        self.addCleanup(lambda: [setattr(sm, n, f) for n, f in saved.items()])
+        self.addCleanup(sm._planner_cache.clear)
+        sm._planner_cache.clear()
+        self.inputs = {"order_value_ils": 8000, "margin_pct": 40, "budget_ils": 3000, "sells": "ארונות מטבח"}
+        self.asked, self.answer = [], {"keyword": "ארונות מטבח", "low_bid": 5, "high_bid": 11, "monthly_searches": 1900, "at": "2026-12-01"}
+        sm._inputs = lambda cid: dict(self.inputs)
+        sm._history = lambda cid: {}
+        sm._fee = lambda cid: 700
+        sm._trade = lambda cid: "carpentry"
+        sm._direct = lambda cid: False
+        sm._planner_read = lambda cid, phrase: self.asked.append((cid, phrase)) or self.answer
+
+    def test_market_data_is_the_basis_and_is_read_once(self):
+        m = sm.for_client(27)
+        self.assertEqual((m["terms"]["cpc"]["kind"], m["terms"]["cpc"]["keyword"], m["sensitivity"]), ("market", "ארונות מטבח", []))
+        self.assertEqual((m["scenarios"]["optimistic"]["cpc"], m["scenarios"]["central"]["cpc"], m["scenarios"]["cautious"]["cpc"]), (5, 8, 11))
+        sm.for_client(27); sm.text_for_client(27, "he")
+        self.assertEqual(self.asked, [(27, "ארונות מטבח")])                      # the read costs Google Ads operations: cached
+
+    def test_what_google_cannot_answer_falls_back_to_the_assumption_and_the_table(self):
+        for answer in ({"reason": "not_connected"}, {"reason": "no_bid_range"}, {"reason": "account_currency:USD"}, None):
+            sm._planner_cache.clear()
+            self.answer = answer
+            m = sm.for_client(27)
+            self.assertEqual(m["terms"]["cpc"]["kind"], "estimate", answer)
+            self.assertEqual(len(m["sensitivity"]), 3)
+
+        def broken(cid, phrase):
+            raise RuntimeError("google down")
+        sm._planner_cache.clear()
+        sm._planner_read = broken
+        self.assertEqual(sm.for_client(27)["terms"]["cpc"]["kind"], "estimate")  # never breaks the page
+
+    def test_nothing_is_asked_without_a_phrase_or_before_a_model_can_be_built(self):
+        self.inputs.pop("sells")
+        self.assertEqual(sm.for_client(27)["terms"]["cpc"]["kind"], "estimate")
+        self.inputs.update(sells="ארונות מטבח", order_value_ils=None)
+        self.assertIsNone(sm.for_client(27))
+        self.assertEqual(self.asked, [])
 
     def test_the_clients_own_close_rate_replaces_ours(self):
         m = carpenter(close_rate_pct=25)

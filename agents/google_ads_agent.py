@@ -382,6 +382,55 @@ def keyword_planner_probe(client_id: int, query: str) -> dict:
                        "high_bid": money(i["high_bid_micros"])} for i in ideas]}
 
 
+_CURRENCY_GAQL = "SELECT customer.currency_code FROM customer"
+PLANNER_CURRENCY = "ILS"
+
+
+def keyword_planner_figures(client_id: int, seed: str) -> dict:
+    """Google's own market figures for ONE phrase, Israel, Hebrew, for the
+    scenario model (core/scenario_model): {"keyword", "monthly_searches",
+    "competition", "low_bid", "high_bid", "currency", "at"}. The phrase itself
+    when Google returned it with a bid range, else the returned idea with the
+    most searches that has one — the phrase used is always named.
+    {"reason": ...} and no figures when there is nothing to stand on: no
+    connected account, an account not in shekels (the bids come in the
+    account's currency and are never converted), Google refused, or no idea
+    carried a bid range. TWO operations. Never raises, never returns a token."""
+    import re
+    from datetime import date
+    # what the client sells, in their words: each comma-separated item is one seed phrase
+    seeds = [" ".join(part.split())[:80] for part in re.split(r"[,;·|\n/]+", str(seed or ""))]
+    seeds = [s for s in seeds if s][:5]
+    if not seeds:
+        return {"reason": "no_phrase"}
+    try:
+        row = _stored_row(client_id)
+    except Exception as e:
+        return {"reason": f"connection_unreadable:{type(e).__name__}"}
+    customer_id = str(row.get("account_id") or "")
+    if not row.get("access_token") or not customer_id or row.get("status") == PENDING_STATUS:
+        return {"reason": "not_connected"}
+    try:
+        found = gads.search(row["access_token"], customer_id, _CURRENCY_GAQL)
+        currency = ((found[0] if found else {}).get("customer") or {}).get("currencyCode") or ""
+        if currency != PLANNER_CURRENCY:
+            return {"reason": f"account_currency:{currency or 'unknown'}"}
+        ideas = gads.generate_keyword_ideas(row["access_token"], customer_id, seeds)
+    except Exception as e:
+        print(f"[google_ads_agent] client {client_id}: keyword planner read failed ({type(e).__name__}: {str(e)[:200]})")
+        return {"reason": f"refused:{type(e).__name__}"}
+    priced = [i for i in ideas if i.get("low_bid_micros") and i.get("high_bid_micros")
+              and 0 < i["low_bid_micros"] <= i["high_bid_micros"]]
+    if not priced:
+        return {"reason": "no_bid_range", "ideas": len(ideas)}
+    said = [i for i in priced if i["keyword"].strip() in seeds]
+    exact = max(said, key=lambda i: i.get("monthly_searches") or 0) if said else None
+    chosen = exact or max(priced, key=lambda i: i.get("monthly_searches") or 0)
+    return {"keyword": chosen["keyword"], "monthly_searches": chosen.get("monthly_searches"), "competition": chosen.get("competition") or "",
+            "low_bid": round(chosen["low_bid_micros"] / 1_000_000, 2), "high_bid": round(chosen["high_bid_micros"] / 1_000_000, 2),
+            "currency": currency, "exact": exact is not None, "at": date.today().isoformat()}
+
+
 def select_account(client_id: int, customer_id: str, chosen_by: str) -> dict:
     """Store the customer account the client or admin picked, re-using the
     stored login (no new consent). The id must be one this login can reach

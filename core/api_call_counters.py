@@ -1,5 +1,5 @@
 """Persistent API call counters, shared by core/google_ads_service.py (fixed
-daily window, Explorer Access's 2,880 ops/day) and core/meta_service.py
+daily window, 15,000 operations a day at Basic access) and core/meta_service.py
 (rolling 15-day window, the 500-call Full Access qualification threshold).
 
 Replaces the old in-memory dict counters in both files, which reset on every

@@ -20,9 +20,9 @@ A client with no history asks what the money will bring. The rules refuse a bare
 
 ## Where each term comes from (`basis.kind`, required on every term)
 
-| Term | 1. the client's account (`history`) | 2. a named source (`benchmark`) | 3. our assumption (`estimate`) |
+| Term | 1. the client's account (`history`) | 2. a named source (`market` = Google, Israel; `benchmark` = the US table) | 3. our assumption (`estimate`) |
 |---|---|---|---|
-| cost per click | spend / clicks of the last 30 days, from 100 clicks | Google Keyword Planner, Israel (low / mid / high top-of-page bid) | the ladder `CPC_LADDER_ILS` (8 / 12 / 20) |
+| cost per click | spend / clicks of the last 30 days, from 100 clicks | `market`: Google Keyword Planner, Israel, Hebrew (low / middle / high top-of-page bid) | the ladder `CPC_LADDER_ILS` (8 / 12 / 20) |
 | clicks that enquire | results / clicks, from 5 results | `core/ads_benchmarks` — **United States accounts**; the cautious row takes half | — |
 | enquiries that close | — (`client`: the figure the client gave) | — | `CLOSE_LADDER` (10% / 20% / 30%) |
 
@@ -42,10 +42,26 @@ accounts in the United States, not an Israeli market figure". A test fails on a 
 
 ## Keyword Planner
 
-`build(planner={"low_bid", "high_bid", "keyword", "at"})` makes the cost per click market data
-and drops the sensitivity table. **Not wired to a live read yet:** whether the Cloud project has
-Basic access is unknown until the admin button "האם Keyword Planner פתוח?" is pressed
-(docs/ORGANIC-PLAN.md). Until then every client without history gets the sensitivity table.
+Basic access was granted on 2026-12-01 (the owner's word: the Cloud Console shows "Access to
+all API functionality"). **Not confirmed by a live call yet** — the admin button "האם Keyword
+Planner פתוח?" is the check, and nobody has seen Israeli Hebrew figures come back.
+
+`for_client` now reads the market itself (`_planner` → `google_ads_agent.keyword_planner_figures`):
+the seed phrases are what the client says it sells (`target_inputs.sells`, each comma-separated
+item one phrase), Israel, Hebrew, through the client's OWN connected account. The phrase Google
+priced is named in the text with its bid range, its monthly searches and the date, and the text
+says a bid is not what is actually paid. Low bid = optimistic, the middle = central, high bid =
+cautious. Two Google Ads operations a read; cached a day per client and phrase (an hour after an
+empty answer).
+
+**The sensitivity table stays only for what Keyword Planner cannot answer** — the cost per click
+is then our exposed assumption again:
+- no connected Google Ads account (so: every prospect before purchase), or no `sells` on record;
+- an account that is not in shekels (bids come in the account's currency and are never converted);
+- Google refused, or returned no idea with a bid range for those phrases.
+
+When none of the client's own phrases was priced, the priced idea with the most searches is used
+and NAMED — it may be a broader phrase than the client's. Worth a look on the first real client.
 
 ## Where it appears
 

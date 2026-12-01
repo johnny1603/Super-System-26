@@ -40,10 +40,10 @@ class Counter:
 class Quota(unittest.TestCase):
     def test_remaining_comes_from_the_days_tally(self):
         s = gq.status(lambda: 880)
-        self.assertEqual((s["used"], s["limit"], s["remaining"], s["alert_at"]), (880, 2880, 2000, 1440))
-        self.assertEqual(s["access_level"], "explorer")
+        self.assertEqual((s["used"], s["limit"], s["remaining"], s["alert_at"]), (880, 15000, 14120, 7500))
+        self.assertEqual(s["access_level"], "basic")
         self.assertIn("not a figure from Google", s["source"])
-        self.assertEqual(gq.status(lambda: 5000)["remaining"], 0)               # never negative
+        self.assertEqual(gq.status(lambda: 50000)["remaining"], 0)               # never negative
 
     def test_an_unreadable_tally_is_unknown_never_a_guessed_zero(self):
         s = gq.status(lambda: None)
@@ -51,49 +51,49 @@ class Quota(unittest.TestCase):
         self.assertFalse(gq.require(1, lambda: None)["known"])                   # not a refusal
 
     def test_work_that_does_not_fit_is_refused_by_name(self):
-        self.assertEqual(gq.require(1, lambda: 2879)["remaining"], 1)
+        self.assertEqual(gq.require(1, lambda: 14999)["remaining"], 1)
         with self.assertRaises(gq.QuotaExceeded) as caught:
-            gq.require(1, lambda: 2880)
-        self.assertIn("2880 of 2880 used, 0 left, 1 needed", str(caught.exception))
+            gq.require(1, lambda: 15000)
+        self.assertIn("15000 of 15000 used, 0 left, 1 needed", str(caught.exception))
         self.assertIn("shared by all clients", str(caught.exception))
         self.assertTrue(issubclass(gq.QuotaExceeded, RuntimeError))             # existing `except` paths still catch it
 
     def test_a_mutate_that_does_not_fit_is_refused_whole_and_not_counted(self):
-        tally = Counter(2870)
+        tally = Counter(14990)
         with self.assertRaises(gq.QuotaExceeded) as caught:
             gq.spend(25, tally.read, tally.add, lambda text: None)
-        self.assertEqual(tally.used, 2870)                                       # nothing of it was counted
+        self.assertEqual(tally.used, 14990)                                      # nothing of it was counted
         self.assertEqual(caught.exception.needed, 25)
-        self.assertEqual(gq.spend(10, tally.read, tally.add, lambda text: None), 2880)   # exactly fits
+        self.assertEqual(gq.spend(10, tally.read, tally.add, lambda text: None), 15000)   # exactly fits
 
     def test_a_single_operation_past_the_limit_is_refused(self):
-        tally = Counter(2880)
+        tally = Counter(15000)
         with self.assertRaises(gq.QuotaExceeded) as caught:
             gq.spend(1, tally.read, tally.add, lambda text: None)
-        self.assertIn("2880 of 2880 used, 0 left", str(caught.exception))
+        self.assertIn("15000 of 15000 used, 0 left", str(caught.exception))
         self.assertEqual(gq.spend(1, lambda: None, lambda: 0, lambda text: None), 0)     # counter down: fails open
 
     def test_the_owner_is_alerted_once_at_half(self):
-        sent, tally = [], Counter(1430)
-        gq.spend(25, tally.read, tally.add, sent.append)                         # crosses 1440 inside one mutate
+        sent, tally = [], Counter(7490)
+        gq.spend(25, tally.read, tally.add, sent.append)                         # crosses 7500 inside one mutate
         self.assertEqual(len(sent), 1)
-        self.assertIn("1440 of 2880", sent[0])
-        self.assertIn("15,000 when Basic access is approved", sent[0])
+        self.assertIn("7500 of 15000", sent[0])
+        self.assertIn("access level: basic", sent[0])
         for _ in range(30):
             gq.spend(1, tally.read, tally.add, sent.append)
         self.assertEqual(len(sent), 1)                                           # not again the same day
 
         def broken(text):
             raise RuntimeError("sink down")
-        gq.spend(1, lambda: 1439, lambda: 1440, broken)                          # never breaks a call
+        gq.spend(1, lambda: 7499, lambda: 7500, broken)                          # never breaks a call
 
     def test_the_ceiling_is_one_constant(self):
         saved = gq.OPERATIONS_PER_DAY
-        gq.OPERATIONS_PER_DAY = 15000                                            # the day Basic is approved
+        gq.OPERATIONS_PER_DAY = 30000                                            # a different access level
         try:
             s = gq.status(lambda: 3000)
-            self.assertEqual((s["limit"], s["remaining"], s["alert_at"]), (15000, 12000, 7500))
-            gq.require(1, lambda: 2880)                                          # no longer a refusal
+            self.assertEqual((s["limit"], s["remaining"], s["alert_at"]), (30000, 27000, 15000))
+            gq.require(1, lambda: 15000)                                         # no longer a refusal
         finally:
             gq.OPERATIONS_PER_DAY = saved
         hits = []
@@ -308,6 +308,47 @@ class Real(unittest.TestCase):
         self.assertEqual((out["state"], "whatever Google says" in out["error"]), ("refused", True))   # verbatim, not interpreted
         self.assertNotIn("refresh-SECRET", str(out))
         self.assertEqual(self.planner({}, lambda *a: self.fail("Google was called"))["state"], "not_connected")
+
+    # ── The scenario model's read: a shekel bid range for what the client sells, or a named reason ──
+
+    def figures(self, row, ideas, currency="ILS", phrase="ארונות מטבח, שולחנות"):
+        self.agent._stored_row = lambda client_id: row
+        saved = (self.service.generate_keyword_ideas, self.service.search)
+        self.addCleanup(lambda: setattr(self.service, "generate_keyword_ideas", saved[0]) or setattr(self.service, "search", saved[1]))
+        self.sent = []
+        self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": currency}}]
+        self.service.generate_keyword_ideas = lambda token, cid, seeds: self.sent.append(seeds) or ideas
+        return self.agent.keyword_planner_figures(27, phrase)
+
+    def test_figures_for_the_scenario_model(self):
+        row = {"access_token": "refresh-SECRET", "account_id": "1234567890", "status": "active"}
+        ideas = [{"keyword": "איקאה", "monthly_searches": 90000, "competition": "LOW", "low_bid_micros": 400000, "high_bid_micros": 900000},
+                 {"keyword": "שולחנות", "monthly_searches": 5400, "competition": "HIGH", "low_bid_micros": 2100000, "high_bid_micros": 6400000},
+                 {"keyword": "ארונות מטבח", "monthly_searches": 1900, "competition": "HIGH", "low_bid_micros": 3000000, "high_bid_micros": None}]
+        out = self.figures(row, ideas)
+        self.assertEqual(self.sent, [["ארונות מטבח", "שולחנות"]])               # each thing the client sells is one seed
+        # the client's own phrase that Google priced — not the biggest idea Google happened to add
+        self.assertEqual((out["keyword"], out["monthly_searches"], out["low_bid"], out["high_bid"], out["currency"], out["exact"]),
+                         ("שולחנות", 5400, 2.1, 6.4, "ILS", True))
+        self.assertNotIn("refresh-SECRET", str(out))
+        other = self.figures(row, ideas[:1])
+        self.assertEqual((other["keyword"], other["exact"]), ("איקאה", False))    # none of the phrases was priced: the idea used is named
+
+    def test_no_figures_is_a_reason_never_a_guess(self):
+        row = {"access_token": "refresh", "account_id": "1234567890", "status": "active"}
+        priced = [{"keyword": "שולחנות", "monthly_searches": 5400, "low_bid_micros": 2100000, "high_bid_micros": 6400000}]
+        self.assertEqual(self.figures(row, priced, currency="USD")["reason"], "account_currency:USD")   # bids are never converted
+        self.assertEqual(self.sent, [])                                          # and Google was not asked
+        self.assertEqual(self.figures(row, [{"keyword": "שולחנות", "monthly_searches": 10, "low_bid_micros": None, "high_bid_micros": None}])["reason"],
+                         "no_bid_range")
+        self.assertEqual(self.figures({}, priced)["reason"], "not_connected")
+        self.assertEqual(self.figures(row, priced, phrase="  ")["reason"], "no_phrase")
+
+        def refused(*a):
+            raise RuntimeError("403 PERMISSION_DENIED")
+        self.agent._stored_row = lambda client_id: row
+        self.service.generate_keyword_ideas = refused
+        self.assertEqual(self.agent.keyword_planner_figures(27, "שולחנות")["reason"], "refused:RuntimeError")
 
 
 class Wiring(unittest.TestCase):

@@ -1172,8 +1172,10 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   state: `google_ads_agent.connection_probe` (the button on the same page).
 - **The scenario model (2026-12-01)** (`core/scenario_model.py`, `docs/SCENARIO-MODEL.md`): a client with no history gets the
   ARITHMETIC, never a bolder guess. Break-even first (the client's own figures, no benchmark); then THREE scenarios, never one,
-  every term with a required `basis.kind` (client | history | benchmark | estimate) and its assumption in words; a sensitivity
-  table while the cost per click is only assumed; "a scenario is not a target" in the text. The ONE external benchmark table is
+  every term with a required `basis.kind` (client | history | market | benchmark | estimate) and its assumption in words. The cost
+  per click is `market` — Google Keyword Planner for Israel in Hebrew, read through the client's own account for what it says it
+  sells (Basic access since 2026-12-01) — and a sensitivity table stays ONLY where Google cannot answer (no connected shekel
+  account, no phrase, no bid range); "a scenario is not a target" in the text. The ONE external benchmark table is
   `core/ads_benchmarks.py` (US accounts, US dollars — said on every use; only its ratio enters the chain, never a price; re-verify
   by 2027-06-30). No second source, no averaging of publications. Shown on the campaign card, the Google page and — as a
   code-built block `sales_truth` keeps — the proposal. Nothing is assumed in place of the client's order value, margin or budget.

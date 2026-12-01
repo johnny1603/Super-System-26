@@ -9,8 +9,8 @@ Auth model (deliberate — see .claude/skills/google-ads/SKILL.md):
   is the client's. Both go on every API call.
 - NO DEVELOPER TOKEN IS REQUIRED (2026-11-28). Since 9 September 2026 the
   access level belongs to the Google Cloud project that owns the OAuth client
-  (super-system-500410, Explorer access: production accounts, 2,880
-  operations a day - core/google_ads_quota). GOOGLE_ADS_DEVELOPER_TOKEN is
+  (super-system-500410, Basic access since 2026-12-01: production accounts,
+  15,000 operations a day - core/google_ads_quota). GOOGLE_ADS_DEVELOPER_TOKEN is
   sent when it happens to be set and is never a condition: a missing token
   must not stop a call or turn a client's page into "not connected".
 
@@ -48,7 +48,7 @@ REDIRECT_PATH = "/api/oauth/google-ads/callback"
 TIMEOUT = 20
 
 # The daily operations ceiling lives in ONE place: core/google_ads_quota
-# (OPERATIONS_PER_DAY, Explorer today). Counted there, shown on
+# (OPERATIONS_PER_DAY, Basic access). Counted there, shown on
 # /admin/connections/, the owner alerted at half.
 
 # refresh_token -> (access_token, expires_at_epoch). Access tokens live ~1h;

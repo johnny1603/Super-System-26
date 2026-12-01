@@ -197,8 +197,13 @@ beyond campaign creation had ever run against a live account when this shipped.
 
 - **Refresh token only arrives with `access_type=offline&prompt=consent`.**
   Without `prompt=consent` Google returns one only on the FIRST authorization ever.
-- **Explorer access works against PRODUCTION accounts: 2,880 operations a day for the
-  whole project** (owner, 2026-11-28). Basic (15,000) waits for brand verification and
+- **Basic access since 2026-12-01: 15,000 operations a day for the whole project, and the
+  planning services are open** (owner: the Cloud Console shows "Access to all API
+  functionality"). Keyword Planner: `google_ads_service.generate_keyword_ideas` →
+  `google_ads_agent.keyword_planner_figures` feeds the scenario model's cost per click
+  (docs/SCENARIO-MODEL.md). What follows is the Explorer history:
+  Explorer access worked against PRODUCTION accounts at 2,880 operations a day
+  (owner, 2026-11-28). Basic (15,000) waits for brand verification and
   is an upgrade, NOT a prerequisite — never write "needs Basic" as a blocker. The one
   real Explorer restriction we hit is Keyword Planner (docs/ORGANIC-PLAN.md). The
   ceiling is ONE constant, `core/google_ads_quota.OPERATIONS_PER_DAY`: counted per

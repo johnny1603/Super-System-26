@@ -46,7 +46,8 @@ from core import ads_benchmarks
 
 SERVICE_NAME = "scenario_model"
 LANGS = ("he", "en", "fr", "ar", "ru")
-KINDS = ("client", "history", "benchmark", "estimate")
+KINDS = ("client", "history", "market", "benchmark", "estimate")
+# market = Google's own figures for searches in ISRAEL (Keyword Planner) — not the American benchmark table
 SCENARIOS = ("cautious", "central", "optimistic")
 # OUR ASSUMPTIONS, exposed as such on every use (the owner's brief, 2026-12-01). Not market figures.
 CPC_LADDER_ILS = {"optimistic": 8.0, "central": 12.0, "cautious": 20.0}
@@ -103,9 +104,11 @@ def _cpc(history: dict, planner: dict) -> dict:
         return {"values": {s: one for s in SCENARIOS},
                 "basis": {"kind": "history", "period_days": HISTORY_DAYS, "spend": round(spend, 2), "clicks": int(clicks)}}
     low, high = _num((planner or {}).get("low_bid")), _num((planner or {}).get("high_bid"))
-    if low and high and 0 < low <= high:
-        return {"values": {"optimistic": round(low, 2), "central": round((low + high) / 2, 2), "cautious": round(high, 2)},
-                "basis": {"kind": "benchmark", "source": PLANNER_SOURCE, "market": "IL",
+    if low and high and 0.05 <= low <= high:
+        # low bid = optimistic, the middle of the range = central, high bid = cautious; tenths of a shekel, as shown
+        return {"values": {"optimistic": round(low, 1), "central": round((low + high) / 2, 1), "cautious": round(high, 1)},
+                "basis": {"kind": "market", "source": PLANNER_SOURCE, "market": "IL", "low_bid": round(low, 1), "high_bid": round(high, 1),
+                          "monthly_searches": _num((planner or {}).get("monthly_searches")),
                           "keyword": str((planner or {}).get("keyword") or "")[:80], "at": str((planner or {}).get("at") or "")[:10]}}
     return {"values": dict(CPC_LADDER_ILS), "basis": {"kind": "estimate"}}
 
@@ -221,11 +224,17 @@ T = {
     "b_history_conv": _five("מהחשבון שלכם: {results} מתוך {clicks} קליקים ב-{days} הימים האחרונים", "from your own account: {results} out of {clicks} clicks in the last {days} days",
                             "de votre propre compte : {results} sur {clicks} clics sur les {days} derniers jours",
                             "من حسابكم: {results} من أصل {clicks} نقرة في آخر {days} يومًا", "из вашего аккаунта: {results} из {clicks} кликов за последние {days} дней"),
-    "b_planner": _five("נתון של גוגל על חיפושים בישראל לביטוי ״{keyword}״ ({source}): טווח ההצעות לראש העמוד",
-                       "Google's own figure for searches in Israel for \"{keyword}\" ({source}): the top-of-page bid range",
-                       "le chiffre de Google pour les recherches en Israël sur « {keyword} » ({source}) : la fourchette d'enchères de haut de page",
-                       "رقم Google نفسه لعمليات البحث في إسرائيل عن \"{keyword}\" ({source}): نطاق عروض أعلى الصفحة",
-                       "данные самого Google по поиску в Израиле для «{keyword}» ({source}): диапазон ставок для верха страницы"),
+    "b_planner": _five("נתון של גוגל על חיפושים בישראל לביטוי ״{keyword}״ ({source}, {date}): הצעות המחיר לראש העמוד נעות בין {low} ל-{high}{searches}. זו הצעת מחיר, לא מה שתשלמו בפועל",
+                       "Google's own figure for searches in Israel for \"{keyword}\" ({source}, {date}): top-of-page bids run from {low} to {high}{searches}. This is a bid, not what you will actually pay",
+                       "le chiffre de Google pour les recherches en Israël sur « {keyword} » ({source}, {date}) : les enchères de haut de page vont de {low} à {high}{searches}. C'est une enchère, pas ce que vous paierez réellement",
+                       "رقم Google نفسه لعمليات البحث في إسرائيل عن \"{keyword}\" ({source}، {date}): عروض أعلى الصفحة تتراوح بين {low} و{high}{searches}. هذا عرض سعر، لا ما ستدفعونه فعلًا",
+                       "данные самого Google по поиску в Израиле для «{keyword}» ({source}, {date}): ставки для верха страницы — от {low} до {high}{searches}. Это ставка, а не то, что вы заплатите на деле"),
+    "b_searches": _five(", כ-{n} חיפושים בחודש", ", about {n} searches a month", ", environ {n} recherches par mois", "، نحو {n} عملية بحث شهريًا", ", около {n} поисковых запросов в месяц"),
+    "market_replace": _five("השבועיים הראשונים של הקמפיין מחליפים את הצעות המחיר האלה בעלות לקליק האמיתית שלכם.",
+                            "The first two weeks of the campaign replace these bids with your own real cost per click.",
+                            "Les deux premières semaines de la campagne remplacent ces enchères par votre coût par clic réel.",
+                            "أول أسبوعين من الحملة يستبدلان عروض الأسعار هذه بتكلفة النقرة الحقيقية لديكم.",
+                            "Первые две недели кампании заменят эти ставки вашей реальной стоимостью клика."),
     "b_benchmark": _five("{rate}, {note} ({source}, {row})", "{rate}, {note} ({source}, {row})", "{rate}, {note} ({source}, {row})",
                          "{rate}، {note} ({source}، {row})", "{rate}, {note} ({source}, {row})"),
     "b_stale": _five("המקור הזה עבר את תאריך הבדיקה שלו ({date})", "this source is past its check date ({date})", "cette source a dépassé sa date de vérification ({date})",
@@ -298,8 +307,16 @@ def _basis_text(term: str, basis: dict, lang: str, direct: bool) -> str:
         key = "b_history_cpc" if term == "cpc" else "b_history_conv"
         return (_pick(T[key], lang).replace("{spend}", money(basis.get("spend") or 0)).replace("{clicks}", str(basis.get("clicks", "")))
                 .replace("{results}", client_language.fmt_number(basis.get("results") or 0, lang, 0)).replace("{days}", str(basis["period_days"])))
-    if kind == "benchmark" and term == "cpc":
-        return _pick(T["b_planner"], lang).replace("{keyword}", basis.get("keyword") or "").replace("{source}", basis["source"])
+    if kind == "market":
+        precise = lambda v: client_language.fmt_money(round(float(v), 1), lang)            # noqa: E731
+        searches = basis.get("monthly_searches")
+        when = client_language.fmt_date(basis.get("at"), lang) if basis.get("at") else ""
+        line = _pick(T["b_planner"], lang)
+        if not when:
+            line = line.replace(", {date}", "").replace("، {date}", "")
+        return (line.replace("{keyword}", basis.get("keyword") or "").replace("{source}", basis["source"]).replace("{date}", when)
+                .replace("{low}", precise(basis["low_bid"])).replace("{high}", precise(basis["high_bid"]))
+                .replace("{searches}", _pick(T["b_searches"], lang).replace("{n}", client_language.fmt_number(searches, lang, 0)) if searches else ""))
     if kind == "benchmark":
         text = (_pick(T["b_benchmark"], lang).replace("{rate}", _pct(basis["value"], lang))
                 .replace("{note}", _pick(ads_benchmarks.MARKET_NOTE, lang)).replace("{source}", basis["source"])
@@ -355,7 +372,7 @@ def render(model: dict, lang: str = "he") -> dict:
     for s in SCENARIOS:
         row = model["scenarios"][s]
         second.append((_pick(T["assume_direct" if direct else "assume"], lang).replace("{name}", _pick(T["name"][s], lang))
-                       .replace("{cpc}", money(row["cpc"])).replace("{conv}", _pct(row["conversion"], lang))
+                       .replace("{cpc}", client_language.fmt_money(round(float(row["cpc"]), 1), lang)).replace("{conv}", _pct(row["conversion"], lang))
                        .replace("{half}", _pick(T["half"], lang) if halved and s == "cautious" else "")
                        .replace("{close}", _pct(row["close"], lang))))
         second.append("  " + (_pick(T["result_direct" if direct else "result"], lang).replace("{clicks}", _count(row["clicks"], lang))
@@ -367,6 +384,8 @@ def render(model: dict, lang: str = "he") -> dict:
                            .replace("{customers}", _count(r["customers"], lang)).replace("{net}", _net(r["net"], lang)))
                    for r in model["sensitivity"]]
         second.append(_pick(T["replace"], lang))
+    elif terms["cpc"]["kind"] == "market":
+        second.append(_pick(T["market_replace"], lang))
     second.append(_pick(T["not_target"], lang))
     text = "\n".join(first + [""] + second)
     found = client_speech.problems(text, lang)
@@ -403,6 +422,38 @@ def _direct(client_id: int) -> bool:
     return target_inputs.result_kind(target_inputs._conversion(client_id)) == "sales"
 
 
+_planner_cache = {}                 # (client_id, phrase) -> (time, figures): the read costs two Google Ads operations
+PLANNER_CACHE_S = 24 * 3600
+PLANNER_RETRY_S = 3600              # a refusal or an empty answer is not asked again for an hour
+
+
+def _planner_read(client_id: int, phrase: str) -> dict:
+    from agents.google_ads_agent import keyword_planner_figures
+    return keyword_planner_figures(client_id, phrase)
+
+
+def _planner(client_id: int, phrase: str = "") -> dict:
+    """Google's market figures for what this client sells (Keyword Planner,
+    Israel, Hebrew) — the phrase is the client's OWN words for what is sold,
+    as recorded. {} when there is no phrase, no connected shekel account, or
+    Google gave no bid range: the model then says the cost per click is our
+    assumption and shows the sensitivity table."""
+    import time
+    phrase = " ".join(str(phrase or "").split())[:80]
+    if not phrase:
+        return {}
+    key = (int(client_id), phrase)
+    hit = _planner_cache.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    found = _planner_read(client_id, phrase) or {}
+    figures = found if found.get("low_bid") and found.get("high_bid") else {}
+    if not figures:
+        print(f"[{SERVICE_NAME}] client {client_id}: no market cost per click ({found.get('reason') or 'no figures'})")
+    _planner_cache[key] = (time.time() + (PLANNER_CACHE_S if figures else PLANNER_RETRY_S), figures)
+    return figures
+
+
 def _safe(read, client_id: int, default=None):
     try:
         return read(client_id)
@@ -418,6 +469,13 @@ def for_client(client_id: int, budget=None, planner: dict = None):
     monthly budget with the campaign's own."""
     stored = _safe(_inputs, client_id, {}) or {}
     money = _num(budget) or _num(stored.get("budget_ils"))
+    if planner is None and break_even(stored.get("order_value_ils"), stored.get("margin_pct"), money):
+        # only once a model can be built at all: the read spends Google Ads operations
+        try:
+            planner = _planner(client_id, stored.get("sells") or "")
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] client {client_id}: market cost per click unreadable ({type(e).__name__})")
+            planner = {}
     return build(stored.get("order_value_ils"), stored.get("margin_pct"), money, fee=_safe(_fee, client_id) or 0,
                  close_rate_pct=stored.get("close_rate_pct"), history=_safe(_history, client_id, {}) or {}, planner=planner,
                  trade=_safe(_trade, client_id, "") or "", direct=bool(_safe(_direct, client_id, False)))

@@ -45,21 +45,20 @@ first visit of the client to home posts ONE report into the manager's chat.
 
 ## What our Google Ads access permits
 
-The developer token is at **Explorer access** (`google_ads_service`: 2,880 ops/day). Google's access-level
-page lists **KeywordPlanIdeaService as restricted** at that level, along with KeywordPlanService and the
-other planning services. So today:
-- **no keyword ideas and no search volumes from Google Ads**, for any client;
-- nothing was requested and no scope was added.
+**Basic access since 2026-12-01** (the owner: the Cloud Console shows "Access to all API functionality";
+`google_ads_quota.OPERATIONS_PER_DAY` = 15,000). Until then the project was at Explorer, where Google
+restricts KeywordPlanIdeaService and the other planning services. What is true today:
+- the Keyword Planner call exists (`google_ads_service.generate_keyword_ideas`) and feeds the scenario
+  model's cost per click (docs/SCENARIO-MODEL.md);
+- **the organic plan does not read it yet**: its volume and competition are still judgment-based tiers,
+  and the client still sees that line;
+- no live call has confirmed that Israeli Hebrew figures come back.
 
 **Reading the level (2026-12-01):** nothing in the code knows it. `/admin/connections/` → "האם Keyword
 Planner פתוח?" makes ONE `generateKeywordIdeas` call for one query (Israel, Hebrew) with a client's stored
-consent (`google_ads_agent.keyword_planner_probe`) and shows the ideas or Google's refusal verbatim. Only an
-answer there justifies raising `google_ads_quota.OPERATIONS_PER_DAY` and feeding real volumes into the plan.
+consent (`google_ads_agent.keyword_planner_probe`) and shows the ideas or Google's refusal verbatim. An
+answer there, with real volumes for a Hebrew query, is what justifies feeding them into this plan.
 Not run live yet.
-
-Keyword Planner needs **Basic access**, which is an application to Google (brand verification first), not
-a paid service. It is the owner's decision whether to apply. Until then, volume and competition are
-judgment-based tiers, and the client sees that line.
 
 ## DataForSEO: the switch (OFF)
 

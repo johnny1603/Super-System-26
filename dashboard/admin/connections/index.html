@@ -322,7 +322,7 @@ async function ytQuota() {
   } catch (e) { out.textContent = e.message === "auth" ? "" : "הטעינה נכשלה — לנסות שוב"; }
 }
 ytQuota();
-const GA_LEVEL = {explorer: "Explorer"};
+const GA_LEVEL = {explorer: "Explorer", basic: "Basic"};
 async function gaQuota() {
   const out = document.getElementById("gaQuotaOut");
   try {

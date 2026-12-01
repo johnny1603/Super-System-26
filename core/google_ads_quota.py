@@ -9,13 +9,13 @@ The figures, as the owner stated them on 2026-11-28:
   (super-system-500410), not to a developer token. The developer-token header
   is optional: core/google_ads_service sends it when one is configured and
   never requires it.
-- The project is at EXPLORER access: 2,880 operations a day, against
-  production advertiser accounts. Basic (15,000 a day) is an upgrade that
-  waits for brand verification. It is NOT a prerequisite: nothing in the code
-  may refuse, or say "not connected", because Basic is missing.
+- The project is at BASIC access since 2026-12-01 (the owner: the Cloud Console shows
+  "Access to all API functionality"): 15,000 operations a day, against
+  production advertiser accounts, and the planning services (Keyword Planner)
+  are open. It was Explorer (2,880 a day) until then.
 
-THE ONE CONSTANT: `OPERATIONS_PER_DAY`. The day Basic is approved it becomes
-15_000 here and nowhere else.
+THE ONE CONSTANT: `OPERATIONS_PER_DAY`. A change of access level is a change
+here and nowhere else.
 
 What counts as an operation: one per get / search request, and one per
 operation INSIDE a mutate request (a campaign created in one atomic mutate of
@@ -41,8 +41,8 @@ import time
 
 SERVICE_NAME = "google_ads_quota"
 PLATFORM = "google_ads"                 # the api_call_counters row
-ACCESS_LEVEL = "explorer"
-OPERATIONS_PER_DAY = 2880               # Explorer. 15_000 the day Basic is approved — change it HERE only.
+ACCESS_LEVEL = "basic"
+OPERATIONS_PER_DAY = 15000              # Basic access: operations a day for the whole project — change it HERE only.
 ALERT_SHARE = 0.5
 
 
@@ -120,8 +120,7 @@ def after_call(count: int, alert=None):
             alert = lambda text: agent_alert(SERVICE_NAME, [text])      # noqa: E731
         alert(f"Google Ads operations on {day()}: half of the daily limit is used ({half} of {OPERATIONS_PER_DAY}; "
               f"the limit is shared by all clients, access level: {ACCESS_LEVEL}). Remaining operations and the live "
-              f"count: /admin/connections/. The limit rises to 15,000 when Basic access is approved "
-              f"(OPERATIONS_PER_DAY in core/google_ads_quota.py).")
+              f"count: /admin/connections/.")
     except Exception as e:
         print(f"[{SERVICE_NAME}] alert not sent ({type(e).__name__})")
 
