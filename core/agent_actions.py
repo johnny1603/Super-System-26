@@ -5791,6 +5791,10 @@ ACTIONS["produce_requested_content"]["refusals"] = {"missing_tool": _CREATIVE_RE
 from core import media_order_actions as _media_order_actions
 ACTIONS.update(_media_order_actions.build(_sys.modules[__name__]))
 
+# A sale that happened outside the site, reported in one line (2026-12-01) — core/reported_sales_actions
+from core import reported_sales_actions as _reported_sales_actions
+ACTIONS.update(_reported_sales_actions.build(_sys.modules[__name__]))
+
 # The Google page's two cards: Yoav's strategy and the kept report (2026-11-28) — core/google_page_actions
 from core import google_page_actions as _google_page_actions
 ACTIONS.update(_google_page_actions.build(_sys.modules[__name__]))

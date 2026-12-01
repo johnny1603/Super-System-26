@@ -1177,6 +1177,12 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `core/ads_benchmarks.py` (US accounts, US dollars — said on every use; only its ratio enters the chain, never a price; re-verify
   by 2027-06-30). No second source, no averaging of publications. Shown on the campaign card, the Google page and — as a
   code-built block `sales_truth` keeps — the proposal. Nothing is assumed in place of the client's order value, margin or budget.
+- **Sales from outside the system (2026-12-01)** (`core/reported_sales.py`, `docs/REPORTED-SALES.md`, store `reported_sales:{id}`):
+  the client reports a sale in one line (`report_sale` card); the source is asked ONCE, by code, never by the model, and "no" stays
+  `unknown`. Three states decided in `clean` from what was given — evidence → `attributed`, a named channel → `self_reported` (who
+  said it), nothing → `unknown`; NOTHING is inferred from what was posted or advertised. Business revenue and attributed revenue
+  are TWO numbers on separate lines, the customers' word beside and never inside. **A hand-reported sale never counts toward a
+  target**: the target modules do not read this store and a test fails if one starts to.
 - **The client's Google page** (`core/google_page.py`, `docs/GOOGLE-PAGE.md`, store `google_page:{id}`): five sections,
   all text server-built under §9. Never present one rendering as "the ad" (examples are labelled examples); results
   are PER LANE from the lane recorded at campaign creation, never a blended number and never a guessed lane; a figure

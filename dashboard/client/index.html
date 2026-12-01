@@ -13037,6 +13037,16 @@ function renderTraffic(tr) {
   if (tr.pulled_at) html += `<div class="perf-note">${esc(t('perf_pulled', { t: fmtDateTime(tr.pulled_at) }))}</div>`;
   return html;
 }
+// Sales reported from outside the site (core/reported_sales): server-built lines. Business revenue and the
+// revenue tied to a channel are SEPARATE lines, never one number; the unknown share stands out on its own.
+function renderReportedSales(r) {
+  if (!r || !r.title) return '';
+  const lines = (r.lines || []).map(l => `<div class="perf-kv">${esc(l)}</div>`).join('');
+  return `<div class="perf-block-title">${esc(r.title)} · ${esc(r.period || '')}</div>`
+    + (r.empty ? `<div class="perf-note">${esc(r.empty)}</div>` : lines)
+    + (r.unknown_line ? `<div class="perf-kv"><strong>${esc(r.unknown_line)}</strong></div>` : '')
+    + (r.empty ? '' : `<div class="perf-note">${esc(r.note || '')}</div>`);
+}
 // Every label comes from i18n by type; numbers come from the server as is
 function renderConversions(c) {
   const t = uallakI18n.t;
@@ -13127,8 +13137,9 @@ function renderPerformance() {
   const order = chs.website_traffic ? PERF_CHANNEL_ORDER.concat(['website_traffic']) : PERF_CHANNEL_ORDER;
   chEl.innerHTML = order.map(id => perfCard(id, chs[id] || { status: 'not_in_plan' })).join('');
   const conv = PERF_DATA.conversions;
-  document.getElementById('perfConversionsSection').style.display = conv && (conv.metrics || []).length ? '' : 'none';
-  document.getElementById('perfConversions').innerHTML = conv ? renderConversions(conv) : '';
+  const reported = PERF_DATA.reported_sales;
+  document.getElementById('perfConversionsSection').style.display = (conv && (conv.metrics || []).length) || (reported && reported.title) ? '' : 'none';
+  document.getElementById('perfConversions').innerHTML = (conv ? renderConversions(conv) : '') + renderReportedSales(reported);
   const traffic = PERF_DATA.traffic;
   document.getElementById('perfTrafficSection').style.display = traffic ? '' : 'none';
   document.getElementById('perfTraffic').innerHTML = traffic ? renderTraffic(traffic) : '';

@@ -976,6 +976,7 @@ def _settings_keys(ids: list) -> list:
                                      f"production_progress:{int(i)}",
                                      f"avatar_photos:{int(i)}", f"invite_resume:{int(i)}",
                                      f"domain_key:{int(i)}",
+                                     f"reported_sales:{int(i)}",
                                      f"quarter_goals:{int(i)}", f"organic_plan:{int(i)}",
                                      f"competitor_watch:{int(i)}")]
 

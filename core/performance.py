@@ -482,7 +482,21 @@ def performance_page(client_id: int) -> dict:
                                                   "first_data_date", "pulled_at")}
     page["landing_pages"] = _landing_block(client_id)
     page["conversions"] = _conversions_block(client_id, leads, page["landing_pages"])
+    page["reported_sales"] = _reported_sales(client_id)
     return page
+
+
+def _reported_sales(client_id: int) -> dict:
+    """Sales the owner reported from outside the site (core/reported_sales):
+    business revenue and attributed revenue on SEPARATE lines, the gap, and
+    the share whose source nobody knows. Text is server-built in the client's
+    language. {} when it cannot be read — never a guessed zero."""
+    try:
+        from core import client_language, reported_sales
+        return reported_sales.view(client_id, client_language.of(client_id))
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] reported sales unreadable for client {client_id}: {type(e).__name__}")
+        return {}
 
 
 def _conversions_block(client_id: int, leads: dict, landing: list) -> dict:
