@@ -266,12 +266,56 @@ class Real(unittest.TestCase):
         self.agent._stored_row = broken
         self.assertEqual(self.agent.connection_probe(27)["state"], "unknown")
 
+    # ── Keyword Planner: Google's answer or Google's refusal, never a guess ──
+
+    def planner(self, row, ideas):
+        self.agent._stored_row = lambda client_id: row
+        saved = self.service.generate_keyword_ideas
+        self.addCleanup(setattr, self.service, "generate_keyword_ideas", saved)
+        self.service.generate_keyword_ideas = ideas
+        return self.agent.keyword_planner_probe(27, "  נעלי   כלה ")
+
+    def test_keyword_ideas_is_one_counted_operation_for_israel_in_hebrew(self):
+        saved = self.service.httpx.post
+        self.addCleanup(setattr, self.service.httpx, "post", saved)
+
+        def post(url, headers=None, json=None, timeout=None):
+            self.posts.append((url, headers, json))
+            return types.SimpleNamespace(status_code=200, text="", json=lambda: {"results": [
+                {"text": "נעלי כלה", "keywordIdeaMetrics": {"avgMonthlySearches": "2400", "competition": "HIGH",
+                                                            "lowTopOfPageBidMicros": "1200000", "highTopOfPageBidMicros": "4500000"}},
+                {"text": "נעלי כלה נוחות"}]})
+        self.service.httpx.post = post
+        ideas = self.service.generate_keyword_ideas("refresh", "1234567890", ["נעלי כלה"])
+        url, _, body = self.posts[0]
+        self.assertTrue(url.endswith("/customers/1234567890:generateKeywordIdeas"))
+        self.assertEqual((body["language"], body["geoTargetConstants"], body["keywordSeed"]),
+                         ("languageConstants/1027", ["geoTargetConstants/2376"], {"keywords": ["נעלי כלה"]}))
+        self.assertEqual(self.counted, [1])
+        self.assertEqual((ideas[0]["monthly_searches"], ideas[0]["low_bid_micros"]), (2400, 1200000))
+        self.assertIsNone(ideas[1]["monthly_searches"])                          # no figure from Google = None, never 0
+
+    def test_planner_answered_and_refused(self):
+        row = {"access_token": "refresh-SECRET", "account_id": "1234567890", "status": "active"}
+        out = self.planner(row, lambda *a: [{"keyword": "נעלי כלה", "monthly_searches": 2400, "competition": "HIGH",
+                                            "competition_index": 80, "low_bid_micros": 1200000, "high_bid_micros": None}])
+        self.assertEqual((out["state"], out["query"], out["exact"]), ("answered", "נעלי כלה", True))
+        self.assertEqual((out["ideas"][0]["low_bid"], out["ideas"][0]["high_bid"]), (1.2, None))
+
+        def refused(*a):
+            raise RuntimeError("generateKeywordIdeas failed - 403 PERMISSION_DENIED: whatever Google says")
+        out = self.planner(row, refused)
+        self.assertEqual((out["state"], "whatever Google says" in out["error"]), ("refused", True))   # verbatim, not interpreted
+        self.assertNotIn("refresh-SECRET", str(out))
+        self.assertEqual(self.planner({}, lambda *a: self.fail("Google was called"))["state"], "not_connected")
+
 
 class Wiring(unittest.TestCase):
     def test_admin_routes_and_the_card(self):
         server = _src("core", "api_server.py")
         for path, call in (("/api/admin/google-ads/quota", "google_ads_quota.status()"),
-                           ("/api/admin/google-ads/connection", "connection_probe(client_id)")):
+                           ("/api/admin/google-ads/connection", "connection_probe(client_id)"),
+                           ("/api/admin/google-ads/keyword-planner", "keyword_planner_probe(client_id, q)")):
             route = server[server.index(f'@app.get("{path}")'):][:700]
             self.assertIn("_require_admin(request)", route)
             self.assertIn(call, route)

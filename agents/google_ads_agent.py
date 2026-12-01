@@ -350,6 +350,38 @@ def connection_probe(client_id: int) -> dict:
                   account_status=customer.get("status", "UNKNOWN"), **stored)
 
 
+def keyword_planner_probe(client_id: int, query: str) -> dict:
+    """Does Google let this project use Keyword Planner today? ONE live
+    operation with one client's stored consent: `answered` (with the ideas —
+    searches a month in Israel, Hebrew, and the bid range in the account's
+    currency), `refused` (Google's own message, verbatim — the access level
+    is read from it, never guessed here) or `not_connected`. The level is the
+    Cloud project's, so one client's answer speaks for all. Never returns a
+    token. Never raises."""
+    query = " ".join(str(query or "").split())[:80]
+    base = {"client_id": int(client_id), "query": query, "market": "Israel, Hebrew, Google Search"}
+    if not query:
+        return {**base, "state": "no_query"}
+    try:
+        row = _stored_row(client_id)
+    except Exception as e:
+        return {**base, "state": "unknown", "error": f"the stored connection could not be read ({type(e).__name__})"}
+    customer_id = str(row.get("account_id") or "")
+    if not row.get("access_token") or not customer_id or row.get("status") == PENDING_STATUS:
+        return {**base, "state": "not_connected"}
+    try:
+        ideas = gads.generate_keyword_ideas(row["access_token"], customer_id, [query])
+    except Exception as e:
+        # Google's own message (or ours, e.g. the daily operations limit): no token is ever in it
+        return {**base, "state": "refused", "error": str(e)[:600], "error_type": type(e).__name__}
+    money = lambda micros: round(micros / 1_000_000, 2) if isinstance(micros, int) else None   # noqa: E731
+    return {**base, "state": "answered", "bids_in": "the account's own currency",
+            "exact": next((i for i in ideas if i["keyword"].strip() == query), None) is not None,
+            "ideas": [{"keyword": i["keyword"], "monthly_searches": i["monthly_searches"],
+                       "competition": i["competition"], "low_bid": money(i["low_bid_micros"]),
+                       "high_bid": money(i["high_bid_micros"])} for i in ideas]}
+
+
 def select_account(client_id: int, customer_id: str, chosen_by: str) -> dict:
     """Store the customer account the client or admin picked, re-using the
     stored login (no new consent). The id must be one this login can reach

@@ -101,6 +101,10 @@ button { font-family:inherit; font-size:13px; background:var(--panel-2); color:v
       <button id="gaSearchBtn">מה חיפשו ונתח החשיפות (שתי פעולות)</button>
       <button id="gaGoalBtn">קביעת יעד 90 יום פנימי (קריאת מודל)</button>
     </div>
+    <div class="row">
+      <label class="muted" style="margin:0;">שאילתה <input type="text" id="gaKpQuery" value="נעלי כלה" style="width:200px;"></label>
+      <button id="gaKpBtn">האם Keyword Planner פתוח? (פעולה אחת)</button>
+    </div>
     <div id="gaConnOut" class="muted" style="margin-top:10px;"></div>
   </div>
   <!-- How long the intake really takes (core/intake_sla): READ-ONLY, measured in production. -->
@@ -361,6 +365,29 @@ async function gaConnection() {
   } catch (e) { out.textContent = e.message === "auth" ? "" : "הבדיקה נכשלה — לנסות שוב"; }
 }
 document.getElementById("gaBtn").onclick = gaConnection;
+// Keyword Planner is a planning service: Google answers it only at Basic access. The answer or Google's own refusal, never a guess.
+async function gaKeywordPlanner() {
+  const out = document.getElementById("gaConnOut");
+  const cid = parseInt(document.getElementById("gaClient").value, 10);
+  const q = document.getElementById("gaKpQuery").value.trim();
+  if (!cid || !q) { out.textContent = "חסר מספר לקוח או שאילתה"; return; }
+  out.textContent = "שואל את Google…";
+  try {
+    const d = await api("/api/admin/google-ads/keyword-planner?client_id=" + cid + "&q=" + encodeURIComponent(q));
+    const n = v => v === null || v === undefined ? "—" : esc(v);
+    if (d.state === "answered") {
+      const rows = (d.ideas || []).map(i => `<tr><td>${esc(i.keyword)}</td><td>${n(i.monthly_searches)}</td><td dir="ltr">${esc(i.competition || "—")}</td><td>${n(i.low_bid)}</td><td>${n(i.high_bid)}</td></tr>`).join("");
+      out.innerHTML = `<div><span class="badge ok">Google ענתה — Keyword Planner פתוח לפרויקט</span> · ישראל, עברית${d.exact ? "" : " · השאילתה עצמה לא חזרה ברשימה"}</div>
+        ${rows ? `<table style="margin-top:8px;"><tr><th>ביטוי</th><th>חיפושים בחודש</th><th>תחרות</th><th>הצעה נמוכה</th><th>הצעה גבוהה</th></tr>${rows}</table><div>ההצעות במטבע של החשבון.</div>` : "<div>Google ענתה בלי אף ביטוי לשאילתה הזאת.</div>"}`;
+    } else if (d.state === "refused") {
+      out.innerHTML = `<div><span class="badge warn">Google סירבה</span> · זו התשובה שלה, מילה במילה:</div><div dir="ltr" style="text-align:left;"><code>${esc(d.error)}</code></div>`;
+    } else {
+      out.textContent = d.state === "not_connected" ? "ללקוח הזה אין חיבור Google Ads עם חשבון נבחר — אי אפשר לשאול דרכו." : "לא הצלחתי לקרוא את החיבור השמור" + (d.error ? " (" + d.error + ")" : "");
+    }
+    gaQuota();
+  } catch (e) { out.textContent = e.message === "auth" ? "" : "הבדיקה נכשלה — לנסות שוב"; }
+}
+document.getElementById("gaKpBtn").onclick = gaKeywordPlanner;
 // Is anything measured in the account (core/conversion_measurement)? Three states, never one.
 const GA_MEASURE = {
   measuring: ["ok", "נמדד — יש פעולות המרה והחשבון ספר המרות ב-30 הימים האחרונים"],

@@ -3150,6 +3150,15 @@ def admin_google_ads_connection(request: Request, client_id: int = 27):
     from agents.google_ads_agent import connection_probe
     return {"success": True, "data": connection_probe(client_id)}
 
+@app.get("/api/admin/google-ads/keyword-planner")
+def admin_google_ads_keyword_planner(request: Request, client_id: int = 27, q: str = ""):
+    # Does Google let our Cloud project use Keyword Planner today (Basic access)? ONE operation with
+    # this client's stored consent: the ideas for one query, or Google's refusal verbatim
+    # (google_ads_agent.keyword_planner_probe). Read-only. Never returns a token. Plain `def`: a Google call.
+    _require_admin(request)
+    from agents.google_ads_agent import keyword_planner_probe
+    return {"success": True, "data": keyword_planner_probe(client_id, q)}
+
 @app.get("/api/admin/google-ads/measurement")
 def admin_google_ads_measurement(request: Request, client_id: int = 27):
     # Is anything being measured in this client's Google Ads account? Reads the account NOW (two

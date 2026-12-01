@@ -51,6 +51,12 @@ other planning services. So today:
 - **no keyword ideas and no search volumes from Google Ads**, for any client;
 - nothing was requested and no scope was added.
 
+**Reading the level (2026-12-01):** nothing in the code knows it. `/admin/connections/` → "האם Keyword
+Planner פתוח?" makes ONE `generateKeywordIdeas` call for one query (Israel, Hebrew) with a client's stored
+consent (`google_ads_agent.keyword_planner_probe`) and shows the ideas or Google's refusal verbatim. Only an
+answer there justifies raising `google_ads_quota.OPERATIONS_PER_DAY` and feeding real volumes into the plan.
+Not run live yet.
+
 Keyword Planner needs **Basic access**, which is an application to Google (brand verification first), not
 a paid service. It is the owner's decision whether to apply. Until then, volume and competition are
 judgment-based tiers, and the client sees that line.

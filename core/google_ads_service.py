@@ -325,6 +325,39 @@ def search(refresh_token: str, customer_id: str, gaql: str) -> list:
     return _check(response, "GAQL search").get("results", [])
 
 
+HEBREW = "languageConstants/1027"
+ISRAEL = "geoTargetConstants/2376"
+KEYWORD_IDEAS_MAX = 20
+
+
+def generate_keyword_ideas(refresh_token: str, customer_id: str, keywords: list,
+                           language: str = HEBREW, geo: str = ISRAEL) -> list:
+    """Keyword Planner (KeywordPlanIdeaService.GenerateKeywordIdeas): Google
+    Search ideas for the seed words, each with its monthly searches,
+    competition and top-of-page bid range. ONE operation. A planning service:
+    Google refuses it below Basic access, and that refusal is raised with
+    Google's own message like any other Ads error (never a guessed zero).
+    Read-only: nothing is created in the account."""
+    _count_operation()
+    response = httpx.post(
+        f"{ADS_BASE_URL}/customers/{customer_id}:generateKeywordIdeas",
+        headers=_headers(refresh_token),
+        json={"language": language, "geoTargetConstants": [geo], "keywordPlanNetwork": "GOOGLE_SEARCH",
+              "keywordSeed": {"keywords": [str(k)[:80] for k in list(keywords)[:KEYWORD_IDEAS_MAX]]},
+              "pageSize": KEYWORD_IDEAS_MAX},
+        timeout=TIMEOUT,
+    )
+    ideas = []
+    for item in _check(response, "generateKeywordIdeas").get("results", [])[:KEYWORD_IDEAS_MAX]:
+        m = item.get("keywordIdeaMetrics") or {}
+        number = lambda key: int(m[key]) if str(m.get(key) or "").lstrip("-").isdigit() else None   # noqa: E731
+        ideas.append({"keyword": item.get("text", ""), "monthly_searches": number("avgMonthlySearches"),
+                      "competition": m.get("competition") or "", "competition_index": number("competitionIndex"),
+                      "low_bid_micros": number("lowTopOfPageBidMicros"),
+                      "high_bid_micros": number("highTopOfPageBidMicros")})
+    return ideas
+
+
 def atomic_mutate(refresh_token: str, customer_id: str, mutate_operations: list) -> dict:
     """googleAds:mutate — several resources created/updated in ONE atomic call.
     Operations may reference each other through temporary resource IDs (negative
