@@ -386,20 +386,19 @@ _CURRENCY_GAQL = "SELECT customer.currency_code FROM customer"
 PLANNER_CURRENCY = "ILS"
 
 
-def keyword_planner_figures(client_id: int, seed: str) -> dict:
-    """Google's own market figures for ONE phrase, Israel, Hebrew, for the
-    scenario model (core/scenario_model): {"keyword", "monthly_searches",
-    "competition", "low_bid", "high_bid", "currency", "at"}. The phrase itself
-    when Google returned it with a bid range, else the returned idea with the
-    most searches that has one — the phrase used is always named.
-    {"reason": ...} and no figures when there is nothing to stand on: no
-    connected account, an account not in shekels (the bids come in the
-    account's currency and are never converted), Google refused, or no idea
-    carried a bid range. TWO operations. Never raises, never returns a token."""
-    import re
+def keyword_planner_figures(client_id: int, phrases: list) -> dict:
+    """Google's own market figures for the CLIENT'S OWN phrases, Israel,
+    Hebrew, for the scenario model (core/scenario_model): {"keyword",
+    "monthly_searches", "competition", "low_bid", "high_bid", "currency",
+    "at"} — of the client's phrases that Google priced, the one with the most
+    searches. NEVER ANOTHER PHRASE: when Google prices none of the client's
+    own, the answer is {"reason": "phrases_not_priced"}, however many other
+    ideas came back with a price (a broader idea's price is not theirs).
+    {"reason": ...} also for: no connected account, an account not in shekels
+    (the bids come in the account's currency and are never converted), Google
+    refused. TWO operations. Never raises, never returns a token."""
     from datetime import date
-    # what the client sells, in their words: each comma-separated item is one seed phrase
-    seeds = [" ".join(part.split())[:80] for part in re.split(r"[,;·|\n/]+", str(seed or ""))]
+    seeds = [" ".join(str(p).split())[:80] for p in (phrases if isinstance(phrases, (list, tuple)) else [phrases])]
     seeds = [s for s in seeds if s][:5]
     if not seeds:
         return {"reason": "no_phrase"}
@@ -421,14 +420,13 @@ def keyword_planner_figures(client_id: int, seed: str) -> dict:
         return {"reason": f"refused:{type(e).__name__}"}
     priced = [i for i in ideas if i.get("low_bid_micros") and i.get("high_bid_micros")
               and 0 < i["low_bid_micros"] <= i["high_bid_micros"]]
-    if not priced:
-        return {"reason": "no_bid_range", "ideas": len(ideas)}
-    said = [i for i in priced if i["keyword"].strip() in seeds]
-    exact = max(said, key=lambda i: i.get("monthly_searches") or 0) if said else None
-    chosen = exact or max(priced, key=lambda i: i.get("monthly_searches") or 0)
+    said = [i for i in priced if " ".join(str(i.get("keyword") or "").split()) in seeds]
+    if not said:
+        return {"reason": "phrases_not_priced", "ideas": len(ideas), "priced_ideas": len(priced)}
+    chosen = max(said, key=lambda i: i.get("monthly_searches") or 0)
     return {"keyword": chosen["keyword"], "monthly_searches": chosen.get("monthly_searches"), "competition": chosen.get("competition") or "",
             "low_bid": round(chosen["low_bid_micros"] / 1_000_000, 2), "high_bid": round(chosen["high_bid_micros"] / 1_000_000, 2),
-            "currency": currency, "exact": exact is not None, "at": date.today().isoformat()}
+            "currency": currency, "at": date.today().isoformat()}
 
 
 def select_account(client_id: int, customer_id: str, chosen_by: str) -> dict:

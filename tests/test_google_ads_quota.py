@@ -311,14 +311,14 @@ class Real(unittest.TestCase):
 
     # ── The scenario model's read: a shekel bid range for what the client sells, or a named reason ──
 
-    def figures(self, row, ideas, currency="ILS", phrase="ארונות מטבח, שולחנות"):
+    def figures(self, row, ideas, currency="ILS", phrases=("ארונות מטבח", "שולחנות")):
         self.agent._stored_row = lambda client_id: row
         saved = (self.service.generate_keyword_ideas, self.service.search)
         self.addCleanup(lambda: setattr(self.service, "generate_keyword_ideas", saved[0]) or setattr(self.service, "search", saved[1]))
         self.sent = []
         self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": currency}}]
         self.service.generate_keyword_ideas = lambda token, cid, seeds: self.sent.append(seeds) or ideas
-        return self.agent.keyword_planner_figures(27, phrase)
+        return self.agent.keyword_planner_figures(27, list(phrases))
 
     def test_figures_for_the_scenario_model(self):
         row = {"access_token": "refresh-SECRET", "account_id": "1234567890", "status": "active"}
@@ -328,11 +328,13 @@ class Real(unittest.TestCase):
         out = self.figures(row, ideas)
         self.assertEqual(self.sent, [["ארונות מטבח", "שולחנות"]])               # each thing the client sells is one seed
         # the client's own phrase that Google priced — not the biggest idea Google happened to add
-        self.assertEqual((out["keyword"], out["monthly_searches"], out["low_bid"], out["high_bid"], out["currency"], out["exact"]),
-                         ("שולחנות", 5400, 2.1, 6.4, "ILS", True))
+        self.assertEqual((out["keyword"], out["monthly_searches"], out["low_bid"], out["high_bid"], out["currency"]),
+                         ("שולחנות", 5400, 2.1, 6.4, "ILS"))
         self.assertNotIn("refresh-SECRET", str(out))
+        # NEVER A PHRASE THE CLIENT DID NOT GIVE: Google priced a big retailer's name and none of the client's own
         other = self.figures(row, ideas[:1])
-        self.assertEqual((other["keyword"], other["exact"]), ("איקאה", False))    # none of the phrases was priced: the idea used is named
+        self.assertEqual(other, {"reason": "phrases_not_priced", "ideas": 1, "priced_ideas": 1})
+        self.assertNotIn("איקאה", str(other))
 
     def test_no_figures_is_a_reason_never_a_guess(self):
         row = {"access_token": "refresh", "account_id": "1234567890", "status": "active"}
@@ -340,15 +342,15 @@ class Real(unittest.TestCase):
         self.assertEqual(self.figures(row, priced, currency="USD")["reason"], "account_currency:USD")   # bids are never converted
         self.assertEqual(self.sent, [])                                          # and Google was not asked
         self.assertEqual(self.figures(row, [{"keyword": "שולחנות", "monthly_searches": 10, "low_bid_micros": None, "high_bid_micros": None}])["reason"],
-                         "no_bid_range")
+                         "phrases_not_priced")
         self.assertEqual(self.figures({}, priced)["reason"], "not_connected")
-        self.assertEqual(self.figures(row, priced, phrase="  ")["reason"], "no_phrase")
+        self.assertEqual(self.figures(row, priced, phrases=("  ",))["reason"], "no_phrase")
 
         def refused(*a):
             raise RuntimeError("403 PERMISSION_DENIED")
         self.agent._stored_row = lambda client_id: row
         self.service.generate_keyword_ideas = refused
-        self.assertEqual(self.agent.keyword_planner_figures(27, "שולחנות")["reason"], "refused:RuntimeError")
+        self.assertEqual(self.agent.keyword_planner_figures(27, ["שולחנות"])["reason"], "refused:RuntimeError")
 
 
 class Wiring(unittest.TestCase):

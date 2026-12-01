@@ -141,7 +141,7 @@ class MarketForOneClient(unittest.TestCase):
         self.assertEqual((m["terms"]["cpc"]["kind"], m["terms"]["cpc"]["keyword"], m["sensitivity"]), ("market", "ארונות מטבח", []))
         self.assertEqual((m["scenarios"]["optimistic"]["cpc"], m["scenarios"]["central"]["cpc"], m["scenarios"]["cautious"]["cpc"]), (5, 8, 11))
         sm.for_client(27); sm.text_for_client(27, "he")
-        self.assertEqual(self.asked, [(27, "ארונות מטבח")])                      # the read costs Google Ads operations: cached
+        self.assertEqual(self.asked, [(27, ["ארונות מטבח"])])                    # the read costs Google Ads operations: cached
 
     def test_what_google_cannot_answer_falls_back_to_the_assumption_and_the_table(self):
         for answer in ({"reason": "not_connected"}, {"reason": "no_bid_range"}, {"reason": "account_currency:USD"}, None):
@@ -156,6 +156,30 @@ class MarketForOneClient(unittest.TestCase):
         sm._planner_cache.clear()
         sm._planner_read = broken
         self.assertEqual(sm.for_client(27)["terms"]["cpc"]["kind"], "estimate")  # never breaks the page
+
+    def test_a_phrase_the_client_did_not_give_is_never_substituted(self):
+        self.answer = {"reason": "phrases_not_priced", "priced_ideas": 7}
+        m = sm.for_client(27)
+        self.assertEqual(m["terms"]["cpc"], {"kind": "estimate", "note": "phrases_not_priced"})
+        text = sm.render(m, "he")["text"]
+        self.assertIn("עלות לקליק: לא קיבלנו הערכת מחיר לביטויים שלכם, אז זו הנחה שלנו ולא מדד מהשוק.", text)
+        self.assertIn("מה קורה אם קליק עולה יותר או פחות", text)                 # back to the honest table
+        self.assertNotIn("Google Keyword Planner", text)
+
+    def test_what_is_sold_becomes_search_phrases_or_the_client_is_told_the_format(self):
+        self.assertEqual(sm.search_phrases("ארונות מטבח, נגר לבית / שולחנות אוכל;  ארונות מטבח"), ["ארונות מטבח", "נגר לבית", "שולחנות אוכל"])
+        sentence = "אנחנו בונים ארונות ומטבחים בהתאמה אישית לבתים פרטיים באזור השרון"
+        self.assertEqual(sm.search_phrases(sentence), [])                        # a sentence is not a search phrase, and it is not cut into one
+        self.assertEqual(sm.search_phrases(sentence + ", ארונות מטבח"), ["ארונות מטבח"])
+        self.assertEqual(len(sm.search_phrases(", ".join(f"מוצר {i}" for i in range(9)))), sm.MAX_PHRASES)
+        self.inputs["sells"] = sentence
+        m = sm.for_client(27)
+        self.assertEqual((m["terms"]["cpc"], self.asked), ({"kind": "estimate", "note": "phrase_format"}, []))   # Google is not asked a sentence
+        text = sm.render(m, "he")["text"]
+        self.assertIn("כמה ביטויים מופרדים בפסיקים (למשל: ארונות מטבח, נגר לבית)", text)
+        self.assertIn("SHORT items separated by commas", _read("core", "quarter_goals_actions.py"))
+        for lang in sm.LANGS:
+            self.assertNotIn("{", sm.render(m, lang)["text"])
 
     def test_nothing_is_asked_without_a_phrase_or_before_a_model_can_be_built(self):
         self.inputs.pop("sells")
@@ -173,11 +197,40 @@ class MarketForOneClient(unittest.TestCase):
 class ThreeNeverOne(unittest.TestCase):
     def test_the_chain(self):
         row = carpenter()["scenarios"]["central"]
-        self.assertEqual((round(row["clicks"]), round(row["enquiries"], 2), round(row["customers"], 2)), (250, 20.45, 4.09))
-        self.assertEqual((round(row["gross_profit"]), round(row["net"])), (13088, 9388))
+        # 8.18% x 0.35 (an 8,000-shekel job is a considered purchase) = 2.863% of clicks enquire
+        self.assertEqual((round(row["clicks"]), round(row["enquiries"], 2), round(row["customers"], 2)), (250, 7.16, 1.43))
+        self.assertEqual((round(row["gross_profit"]), round(row["net"])), (4581, 881))
         low = carpenter()["scenarios"]["cautious"]
         self.assertLess(low["net"], 0)                                           # the cautious row is allowed to lose money, and says so
-        self.assertIn("הפסד של כ-₪1,700", sm.render(carpenter(), "he")["text"])
+        self.assertIn("הפסד של כ-₪3,000", sm.render(carpenter(), "he")["text"])
+
+    def test_the_rate_steps_down_with_the_size_of_the_deal(self):
+        """A rule for any business, in the data file: a cheap fast purchase keeps the benchmark, a considered one does not."""
+        self.assertEqual([(b["key"], b["up_to_ils"], b["share"]) for b in ab.DEAL_BANDS],
+                         [("fast", 500, 1.0), ("considered", 3000, 0.6), ("high_value", None, 0.35)])
+        for value, band, rate in ((300, "fast", 0.0818), (500, "fast", 0.0818), (501, "considered", 0.04908), (3000, "considered", 0.04908),
+                                  (8000, "high_value", 0.02863), (250000, "high_value", 0.02863)):
+            m = sm.build(value, 40, 3000)
+            basis = m["terms"]["conversion"]
+            self.assertEqual((basis["band"], round(m["scenarios"]["central"]["conversion"], 5)), (band, rate), value)
+            self.assertEqual(basis["value"], 0.0818)                               # the source's own figure is still what is cited
+            self.assertEqual(round(m["scenarios"]["cautious"]["conversion"], 6), round(rate / 2, 6))
+        for band in ab.DEAL_BANDS:
+            self.assertTrue(band["why"])                                         # the reasoning lives with the data
+            self.assertEqual(set(ab.BAND_NOTE[band["key"]]), set(sm.LANGS))
+
+    def test_the_band_is_said_in_the_basis_line(self):
+        text = sm.render(carpenter(), "he")["text"]
+        self.assertIn("8.18%, ממוצע של חשבונות בארצות הברית, לא נתון מהשוק הישראלי (WordStream by LocaliQ, Google Ads benchmarks, 2026 edition, all industries). "
+                      "עסקה בגודל הזה נשקלת לאורך זמן, אז הנחנו שיעור נמוך יותר מהממוצע: 2.86%.", text)
+        self.assertIn("מרכזי: עלות לקליק ₪12, 2.86% מהקליקים הופכים לפנייה", text)
+        self.assertIn("זהיר: עלות לקליק ₪20, 1.43% מהקליקים הופכים לפנייה (חצי מהשיעור שבתרחיש המרכזי)", text)
+        cheap = sm.render(sm.build(300, 50, 2000, direct=True), "he")["text"]
+        self.assertIn("עסקה בגודל הזה היא החלטה מהירה, אז השארנו את הממוצע כמו שהוא", cheap)
+        measured = sm.render(carpenter(history={"cost": 3000, "clicks": 300, "conversions": 9}), "he")["text"]
+        self.assertNotIn("עסקה בגודל הזה", measured)                             # the client's own measured rate needs no band
+        for lang in sm.LANGS:
+            self.assertNotIn("{", sm.render(carpenter(), lang)["text"])
 
     def test_one_scenario_is_refused(self):
         m = carpenter()

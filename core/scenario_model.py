@@ -110,20 +110,45 @@ def _cpc(history: dict, planner: dict) -> dict:
                 "basis": {"kind": "market", "source": PLANNER_SOURCE, "market": "IL", "low_bid": round(low, 1), "high_bid": round(high, 1),
                           "monthly_searches": _num((planner or {}).get("monthly_searches")),
                           "keyword": str((planner or {}).get("keyword") or "")[:80], "at": str((planner or {}).get("at") or "")[:10]}}
-    return {"values": dict(CPC_LADDER_ILS), "basis": {"kind": "estimate"}}
+    # why Google's market figure is not here, when that is worth telling the client (never a substitute phrase)
+    note = str((planner or {}).get("reason") or "")
+    return {"values": dict(CPC_LADDER_ILS), "basis": {"kind": "estimate", **({"note": note} if note in CPC_NOTES else {})}}
 
 
-def _conversion(history: dict, trade: str) -> dict:
+CPC_NOTES = ("phrases_not_priced", "phrase_format")
+MAX_PHRASES = 5
+MAX_PHRASE_WORDS = 4                # a longer "phrase" is a sentence, and a sentence is a bad search query
+
+
+def search_phrases(sells: str) -> list:
+    """What the client says it sells -> the search phrases we may ask Google
+    about: the items the client separated (comma, semicolon, slash, new line),
+    each kept only when it is short enough to be a search. NEVER a phrase the
+    client did not give: nothing is rewritten, shortened or guessed. [] when
+    the text holds no usable phrase — the client is then told what format helps."""
+    import re
+    out = []
+    for part in re.split(r"[,;·|\n/،]+", str(sells or "")):
+        phrase = " ".join(part.split()).strip(" .:-")
+        if 2 <= len(phrase) <= 60 and len(phrase.split()) <= MAX_PHRASE_WORDS and phrase not in out:
+            out.append(phrase)
+    return out[:MAX_PHRASES]
+
+
+def _conversion(history: dict, trade: str, order_value=None) -> dict:
     clicks, results = _num((history or {}).get("clicks")), _num((history or {}).get("conversions"))
     if clicks and results and clicks >= MIN_HISTORY_CLICKS and results >= MIN_HISTORY_RESULTS:
         one = results / clicks
         return {"values": {s: one for s in SCENARIOS},
                 "basis": {"kind": "history", "period_days": HISTORY_DAYS, "clicks": int(clicks), "results": round(results, 1)}}
     found = ads_benchmarks.figure("conversion_rate", trade)
-    rate = found["value"]
+    # the benchmark is an average over every kind of purchase: stepped down by the size of the deal (ads_benchmarks.DEAL_BANDS)
+    band = ads_benchmarks.deal_band(order_value)
+    rate = found["value"] * band["share"]
     return {"values": {"cautious": rate * CAUTIOUS_CONVERSION_SHARE, "central": rate, "optimistic": rate},
             "basis": {"kind": "benchmark", "source": found["source"], "country": found["country"], "row": found["row"],
-                      "row_label": found["row_label"], "value": rate, "verify_by": found["verify_by"], "stale": found["stale"]}}
+                      "row_label": found["row_label"], "value": found["value"], "band": band["key"], "band_share": band["share"],
+                      "assumed": rate, "verify_by": found["verify_by"], "stale": found["stale"]}}
 
 
 def _close(close_rate_pct) -> dict:
@@ -150,7 +175,7 @@ def build(order_value, margin_pct, budget, fee=0, close_rate_pct=None, history: 
     even = break_even(order_value, margin_pct, budget, fee)
     if not even:
         return None
-    cpc, conversion = _cpc(history, planner), _conversion(history, trade)
+    cpc, conversion = _cpc(history, planner), _conversion(history, trade, even["order_value"])
     close = {"values": {s: 1.0 for s in SCENARIOS}, "basis": {"kind": "client"}} if direct else _close(close_rate_pct)
     rows = {s: _chain(even["budget"], even["fee"], even["profit_per_sale"], cpc["values"][s], conversion["values"][s],
                       close["values"][s]) for s in SCENARIOS}
@@ -271,6 +296,16 @@ T = {
     "b_estimate_cpc": _five("הנחה שלנו, לא מדד מהשוק: אין עדיין נתונים מהחשבון שלכם", "our own assumption, not a market figure: there is no data from your account yet",
                             "notre propre hypothèse, pas un chiffre du marché : il n'y a pas encore de données de votre compte",
                             "افتراضنا نحن، لا مؤشر من السوق: لا توجد بيانات من حسابكم بعد", "наше допущение, а не рыночный показатель: данных из вашего аккаунта пока нет"),
+    "b_phrases_not_priced": _five("לא קיבלנו הערכת מחיר לביטויים שלכם, אז זו הנחה שלנו ולא מדד מהשוק",
+                                  "we did not get a price estimate for your phrases, so this is our own assumption and not a market figure",
+                                  "nous n'avons pas obtenu d'estimation de prix pour vos expressions : c'est donc notre hypothèse, pas un chiffre du marché",
+                                  "لم نحصل على تقدير سعر لعباراتكم، لذا هذا افتراضنا نحن لا مؤشر من السوق",
+                                  "мы не получили оценки цены по вашим фразам, поэтому это наше допущение, а не рыночный показатель"),
+    "b_phrase_format": _five("הנחה שלנו, לא מדד מהשוק. כדי לקבל מחיר שוק צריך ביטויי חיפוש קצרים: כתבו לנו מה אתם מוכרים כמו שמחפשים את זה, כמה ביטויים מופרדים בפסיקים (למשל: ארונות מטבח, נגר לבית)",
+                             "our own assumption, not a market figure. A market price needs short search phrases: tell us what you sell the way people search for it, a few phrases separated by commas (for example: kitchen cabinets, home carpenter)",
+                             "notre propre hypothèse, pas un chiffre du marché. Un prix de marché demande des expressions de recherche courtes : dites-nous ce que vous vendez comme on le cherche, quelques expressions séparées par des virgules (par exemple : meubles de cuisine, menuisier à domicile)",
+                             "افتراضنا نحن، لا مؤشر من السوق. سعر السوق يحتاج عبارات بحث قصيرة: اكتبوا لنا ما تبيعونه كما يُبحث عنه، بضع عبارات مفصولة بفواصل (مثلًا: خزائن مطبخ، نجار منزلي)",
+                             "наше допущение, а не рыночный показатель. Для рыночной цены нужны короткие поисковые фразы: напишите, что вы продаёте, так, как это ищут, — несколько фраз через запятую (например: кухонные шкафы, столяр на дом)"),
     "b_estimate_close": _five("הנחה שלנו, עד שתגידו לנו כמה מכל עשר פניות נסגרות אצלכם", "our own assumption, until you tell us how many of every ten enquiries close for you",
                               "notre propre hypothèse, jusqu'à ce que vous nous disiez combien de demandes sur dix se concluent chez vous",
                               "افتراضنا نحن، إلى أن تخبرونا كم من كل عشرة استفسارات تنتهي بصفقة لديكم",
@@ -286,8 +321,8 @@ T = {
     "assume_direct": _five("{name}: עלות לקליק {cpc}, {conv} מהקליקים הופכים למכירה{half}.", "{name}: cost per click {cpc}, {conv} of clicks become a sale{half}.",
                            "{name} : coût par clic {cpc}, {conv} des clics deviennent une vente{half}.", "{name}: تكلفة النقرة {cpc}، {conv} من النقرات تصبح بيعًا{half}.",
                            "{name}: стоимость клика {cpc}, {conv} кликов становятся продажей{half}."),
-    "half": _five(" (חצי מהממוצע האמריקאי)", " (half the United States average)", " (la moitié de la moyenne des États-Unis)",
-                  " (نصف المتوسط الأمريكي)", " (половина среднего по США)"),
+    "half": _five(" (חצי מהשיעור שבתרחיש המרכזי)", " (half the central scenario's rate)", " (la moitié du taux du scénario central)",
+                  " (نصف نسبة السيناريو الوسطي)", " (половина доли из среднего сценария)"),
     "result": _five("{clicks} קליקים, {enquiries} פניות, {customers} עסקאות, רווח גולמי {gross}. אחרי התקציב ודמי הניהול: {net}.",
                     "{clicks} clicks, {enquiries} enquiries, {customers} sales, gross profit {gross}. After the budget and the fee: {net}.",
                     "{clicks} clics, {enquiries} demandes, {customers} ventes, marge brute {gross}. Après le budget et les frais : {net}.",
@@ -349,9 +384,13 @@ def _basis_text(term: str, basis: dict, lang: str, direct: bool) -> str:
         text = (_pick(T["b_benchmark"], lang).replace("{rate}", _pct(basis["value"], lang))
                 .replace("{note}", _pick(ads_benchmarks.MARKET_NOTE, lang)).replace("{source}", basis["source"])
                 .replace("{row}", basis.get("row_label") or ""))
+        if basis.get("band") in ads_benchmarks.BAND_NOTE:
+            text += ". " + _pick(ads_benchmarks.BAND_NOTE[basis["band"]], lang).replace("{rate}", _pct(basis["assumed"], lang))
         if basis.get("stale"):
             text += ". " + _pick(T["b_stale"], lang).replace("{date}", client_language.fmt_date(basis.get("verify_by"), lang))
         return text
+    if term == "cpc" and basis.get("note") in CPC_NOTES:
+        return _pick(T["b_" + basis["note"]], lang)
     return _pick(T["b_estimate_cpc" if term == "cpc" else "b_estimate_close"], lang)
 
 
@@ -475,30 +514,34 @@ PLANNER_CACHE_S = 24 * 3600
 PLANNER_RETRY_S = 3600              # a refusal or an empty answer is not asked again for an hour
 
 
-def _planner_read(client_id: int, phrase: str) -> dict:
+def _planner_read(client_id: int, phrases: list) -> dict:
     from agents.google_ads_agent import keyword_planner_figures
-    return keyword_planner_figures(client_id, phrase)
+    return keyword_planner_figures(client_id, phrases)
 
 
-def _planner(client_id: int, phrase: str = "") -> dict:
+def _planner(client_id: int, sells: str = "") -> dict:
     """Google's market figures for what this client sells (Keyword Planner,
-    Israel, Hebrew) — the phrase is the client's OWN words for what is sold,
-    as recorded. {} when there is no phrase, no connected shekel account, or
-    Google gave no bid range: the model then says the cost per click is our
-    assumption and shows the sensitivity table."""
+    Israel, Hebrew), for the client's OWN phrases only (`search_phrases`).
+    Figures, or {"reason": ...} — "phrase_format" when the recorded text holds
+    no usable search phrase, "phrases_not_priced" when Google priced none of
+    them. A reason is never replaced by another phrase's price: the model then
+    says the cost per click is our assumption and shows the sensitivity table.
+    {} when nothing is recorded at all."""
     import time
-    phrase = " ".join(str(phrase or "").split())[:80]
-    if not phrase:
+    if not " ".join(str(sells or "").split()):
         return {}
-    key = (int(client_id), phrase)
+    phrases = search_phrases(sells)
+    if not phrases:
+        return {"reason": "phrase_format"}
+    key = (int(client_id), "|".join(phrases))
     hit = _planner_cache.get(key)
     if hit and hit[0] > time.time():
         return hit[1]
-    found = _planner_read(client_id, phrase) or {}
-    figures = found if found.get("low_bid") and found.get("high_bid") else {}
-    if not figures:
-        print(f"[{SERVICE_NAME}] client {client_id}: no market cost per click ({found.get('reason') or 'no figures'})")
-    _planner_cache[key] = (time.time() + (PLANNER_CACHE_S if figures else PLANNER_RETRY_S), figures)
+    found = _planner_read(client_id, phrases) or {}
+    figures = found if found.get("low_bid") and found.get("high_bid") else {"reason": str(found.get("reason") or "no_figures")}
+    if "reason" in figures:
+        print(f"[{SERVICE_NAME}] client {client_id}: no market cost per click ({figures['reason']})")
+    _planner_cache[key] = (time.time() + (PLANNER_RETRY_S if "reason" in figures else PLANNER_CACHE_S), figures)
     return figures
 
 

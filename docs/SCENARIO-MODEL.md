@@ -31,6 +31,23 @@ Order value, margin and budget are always `client`. They are recorded on the
 target). While the order value, the margin or the budget is missing there is **no** scenario:
 nothing is assumed in their place.
 
+## The deal-value scale (`ads_benchmarks.DEAL_BANDS`)
+
+The benchmark's 8.18% is an average over every kind of purchase. The share of clicks that enquire
+is stepped down by the client's average deal value — a rule for any business, stored as data with
+its reasoning:
+
+| Average deal | Band | Share of the benchmark | Central rate |
+|---|---|---|---|
+| up to 500 ILS | `fast` | 1.0 | 8.18% |
+| up to 3,000 ILS | `considered` | 0.6 | 4.91% |
+| above | `high_value` | 0.35 | 2.86% |
+
+The cautious scenario takes half the central rate. **The steps are our assumption** — no
+publication gives them — and the basis line the client reads names the band ("עסקה בגודל הזה
+נשקלת לאורך זמן, אז הנחנו שיעור נמוך יותר מהממוצע"). The client's own measured rate replaces all
+of it from 5 results.
+
 ## The benchmark table (`core/ads_benchmarks.py`)
 
 ONE source: WordStream by LocaliQ, Google Ads benchmarks, 2026 edition — 23 industries, search
@@ -58,10 +75,14 @@ empty answer).
 is then our exposed assumption again:
 - no connected Google Ads account (so: every prospect before purchase), or no `sells` on record;
 - an account that is not in shekels (bids come in the account's currency and are never converted);
-- Google refused, or returned no idea with a bid range for those phrases.
+- Google refused, or priced none of the client's own phrases.
 
-When none of the client's own phrases was priced, the priced idea with the most searches is used
-and NAMED — it may be a broader phrase than the client's. Worth a look on the first real client.
+**Never a phrase the client did not give.** Google is asked only about the client's own phrases
+(`search_phrases`: the items the client separated, each at most 4 words; a sentence is not cut
+into a phrase). When Google prices none of them the answer is `phrases_not_priced`, however many
+other ideas came back priced: the client reads "לא קיבלנו הערכת מחיר לביטויים שלכם" and gets the
+sensitivity table. When the recorded text holds no usable phrase (`phrase_format`) Google is not
+asked at all, and the client is told what format helps.
 
 ## Where it appears
 
