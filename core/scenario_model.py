@@ -115,24 +115,37 @@ def _cpc(history: dict, planner: dict) -> dict:
     return {"values": dict(CPC_LADDER_ILS), "basis": {"kind": "estimate", **({"note": note} if note in CPC_NOTES else {})}}
 
 
-CPC_NOTES = ("phrases_not_priced", "phrase_format")
+CPC_NOTES = ("phrases_not_priced",)
 MAX_PHRASES = 5
 MAX_PHRASE_WORDS = 4                # a longer "phrase" is a sentence, and a sentence is a bad search query
 
 
 def search_phrases(sells: str) -> list:
     """What the client says it sells -> the search phrases we may ask Google
-    about: the items the client separated (comma, semicolon, slash, new line),
-    each kept only when it is short enough to be a search. NEVER a phrase the
-    client did not give: nothing is rewritten, shortened or guessed. [] when
-    the text holds no usable phrase — the client is then told what format helps."""
+    about. THE CLIENT WRITES HOWEVER THEY LIKE; the splitting is our job:
+    any punctuation, a line break, a bullet, a standalone "and / or" word
+    separates items, and a lead-in ("we sell", "אנחנו מוכרים") is dropped. An
+    item is kept only when it is short enough to be a search. NEVER a phrase
+    the client did not give: every item is the client's own consecutive
+    words — nothing is reworded, a word is never cut (so a Hebrew "ו" prefix
+    is not split on) and a long sentence is not trimmed into a phrase. [] when
+    nothing usable is left: the client is told NOTHING about format — the
+    manager asks one question in conversation (target_inputs.prompt_block)."""
     import re
     out = []
-    for part in re.split(r"[,;·|\n/،]+", str(sells or "")):
-        phrase = " ".join(part.split()).strip(" .:-")
+    for part in re.split(_ITEM_BREAK, str(sells or "")):
+        phrase = _LEAD_IN.sub("", " ".join(part.split()).strip(" -'\u05f3")).strip()
         if 2 <= len(phrase) <= 60 and len(phrase.split()) <= MAX_PHRASE_WORDS and phrase not in out:
             out.append(phrase)
     return out[:MAX_PHRASES]
+
+
+_ITEM_BREAK = (r"[,;·|\n\r/،؛.!?:()\[\]{}\"״“”«»•*+&]+|\s[-–—]\s"
+               r"|\s(?:וגם|או|גם|כמו|כגון|בעיקר|לרבות|כולל|and|or|also|plus|such as|including|et|ou|и|или|و|أو)\s")
+_LEAD_IN = __import__("re").compile(
+    r"^(?:(?:אנחנו|אנו|אני|אצלנו|העסק|החברה|הסטודיו|שלנו)\s+)*(?:(?:מוכרים|מוכרת|מוכר|מוכרות|מציעים|מציעה|מציע|מייצרים|מייצרת|בונים|בונה|"
+    r"עושים|עושה|נותנים|נותנת|מספקים|מספקת|מתמחים ב|מתמחה ב|we sell|we offer|we make|we build|we do|we provide|i sell|i offer|i make|"
+    r"nous vendons|nous proposons|мы продаём|мы предлагаем|نبيع|نقدم)\s*)?", __import__("re").IGNORECASE)
 
 
 def _conversion(history: dict, trade: str, order_value=None) -> dict:
@@ -316,11 +329,6 @@ T = {
                                   "nous n'avons pas obtenu d'estimation de prix pour vos expressions : c'est donc notre hypothèse, pas un chiffre du marché",
                                   "لم نحصل على تقدير سعر لعباراتكم، لذا هذا افتراضنا نحن لا مؤشر من السوق",
                                   "мы не получили оценки цены по вашим фразам, поэтому это наше допущение, а не рыночный показатель"),
-    "b_phrase_format": _five("הנחה שלנו, לא מדד מהשוק. כדי לקבל מחיר שוק צריך ביטויי חיפוש קצרים: כתבו לנו מה אתם מוכרים כמו שמחפשים את זה, כמה ביטויים מופרדים בפסיקים (למשל: ארונות מטבח, נגר לבית)",
-                             "our own assumption, not a market figure. A market price needs short search phrases: tell us what you sell the way people search for it, a few phrases separated by commas (for example: kitchen cabinets, home carpenter)",
-                             "notre propre hypothèse, pas un chiffre du marché. Un prix de marché demande des expressions de recherche courtes : dites-nous ce que vous vendez comme on le cherche, quelques expressions séparées par des virgules (par exemple : meubles de cuisine, menuisier à domicile)",
-                             "افتراضنا نحن، لا مؤشر من السوق. سعر السوق يحتاج عبارات بحث قصيرة: اكتبوا لنا ما تبيعونه كما يُبحث عنه، بضع عبارات مفصولة بفواصل (مثلًا: خزائن مطبخ، نجار منزلي)",
-                             "наше допущение, а не рыночный показатель. Для рыночной цены нужны короткие поисковые фразы: напишите, что вы продаёте, так, как это ищут, — несколько фраз через запятую (например: кухонные шкафы, столяр на дом)"),
     "b_estimate_close": _five("הנחה שלנו, עד שתגידו לנו כמה מכל עשר פניות נסגרות אצלכם", "our own assumption, until you tell us how many of every ten enquiries close for you",
                               "notre propre hypothèse, jusqu'à ce que vous nous disiez combien de demandes sur dix se concluent chez vous",
                               "افتراضنا نحن، إلى أن تخبرونا كم من كل عشرة استفسارات تنتهي بصفقة لديكم",
@@ -568,8 +576,9 @@ def _planner_read(client_id: int, phrases: list) -> dict:
 def _planner(client_id: int, sells: str = "") -> dict:
     """Google's market figures for what this client sells (Keyword Planner,
     Israel, Hebrew), for the client's OWN phrases only (`search_phrases`).
-    Figures, or {"reason": ...} — "phrase_format" when the recorded text holds
-    no usable search phrase, "phrases_not_priced" when Google priced none of
+    Figures, or {"reason": ...} — "phrases_unclear" when the recorded text holds
+    no usable search phrase (Google is not asked; the manager asks the client
+    one question in conversation), "phrases_not_priced" when Google priced none of
     them. A reason is never replaced by another phrase's price: the model then
     says the cost per click is our assumption and shows the sensitivity table.
     {} when nothing is recorded at all."""
@@ -578,7 +587,7 @@ def _planner(client_id: int, sells: str = "") -> dict:
         return {}
     phrases = search_phrases(sells)
     if not phrases:
-        return {"reason": "phrase_format"}
+        return {"reason": "phrases_unclear"}
     key = (int(client_id), "|".join(phrases))
     hit = _planner_cache.get(key)
     if hit and hit[0] > time.time():

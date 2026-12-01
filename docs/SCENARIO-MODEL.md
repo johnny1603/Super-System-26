@@ -78,11 +78,18 @@ is then our exposed assumption again:
 - Google refused, or priced none of the client's own phrases.
 
 **Never a phrase the client did not give.** Google is asked only about the client's own phrases
-(`search_phrases`: the items the client separated, each at most 4 words; a sentence is not cut
-into a phrase). When Google prices none of them the answer is `phrases_not_priced`, however many
+(`search_phrases`: the client writes however they like and the splitting is ours — any punctuation,
+a line break, a bullet or a standalone "and / or" word separates items, a lead-in such as "we sell" is
+dropped, each item at most 4 words; a word is never cut and a sentence is not trimmed into a phrase). When Google prices none of them the answer is `phrases_not_priced`, however many
 other ideas came back priced: the client reads "לא קיבלנו הערכת מחיר לביטויים שלכם" and gets the
-sensitivity table. When the recorded text holds no usable phrase (`phrase_format`) Google is not
-asked at all, and the client is told what format helps.
+sensitivity table. When the recorded text holds no usable phrase (`phrases_unclear`) Google is not
+asked at all and **the client is told nothing about format** (2026-12-02: teaching a client a comma
+format is making them do our job). The cost per click is then simply our labelled assumption, and the
+manager asks ONE question in conversation — "איזה שלושה דברים אנשים הכי מחפשים אצלכם?"
+(`target_inputs.phrases_question`: in the manager's data for 30 minutes from its first appearance, then
+not again for 30 days; the answer is recorded into `sells` with the commas written by the manager).
+That the manager actually asks it, and asks once, is a PROMPT rule: the code only limits when the
+question is offered.
 
 ## Before purchase: the break-even and the labelled table, nothing else
 

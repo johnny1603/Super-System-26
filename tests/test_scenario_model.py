@@ -166,20 +166,29 @@ class MarketForOneClient(unittest.TestCase):
         self.assertIn("מה קורה אם קליק עולה יותר או פחות", text)                 # back to the honest table
         self.assertNotIn("Google Keyword Planner", text)
 
-    def test_what_is_sold_becomes_search_phrases_or_the_client_is_told_the_format(self):
+    def test_the_client_writes_however_they_like_and_the_splitting_is_ours(self):
         self.assertEqual(sm.search_phrases("ארונות מטבח, נגר לבית / שולחנות אוכל;  ארונות מטבח"), ["ארונות מטבח", "נגר לבית", "שולחנות אוכל"])
+        for written, phrases in (("אנחנו מוכרים נעלי כלה. גם נעלי ערב", ["נעלי כלה", "נעלי ערב"]),
+                                 ("ארונות מטבח\n• נגר לבית\n• שולחנות אוכל", ["ארונות מטבח", "נגר לבית", "שולחנות אוכל"]),
+                                 ("נעלי כלה או נעלי ערב וגם תיקים", ["נעלי כלה", "נעלי ערב", "תיקים"]),
+                                 ("We sell wedding shoes and evening bags", ["wedding shoes", "evening bags"]),
+                                 ("מתמחים בעיצוב גינות - גינון - השקיה", ["עיצוב גינות", "גינון", "השקיה"]),
+                                 ("זר ורדים וחבצלות", ["זר ורדים וחבצלות"])):               # a word is never cut at a Hebrew vav
+            self.assertEqual(sm.search_phrases(written), phrases, written)
         sentence = "אנחנו בונים ארונות ומטבחים בהתאמה אישית לבתים פרטיים באזור השרון"
         self.assertEqual(sm.search_phrases(sentence), [])                        # a sentence is not a search phrase, and it is not cut into one
         self.assertEqual(sm.search_phrases(sentence + ", ארונות מטבח"), ["ארונות מטבח"])
         self.assertEqual(len(sm.search_phrases(", ".join(f"מוצר {i}" for i in range(9)))), sm.MAX_PHRASES)
         self.inputs["sells"] = sentence
         m = sm.for_client(27)
-        self.assertEqual((m["terms"]["cpc"], self.asked), ({"kind": "estimate", "note": "phrase_format"}, []))   # Google is not asked a sentence
-        text = sm.render(m, "he")["text"]
-        self.assertIn("כמה ביטויים מופרדים בפסיקים (למשל: ארונות מטבח, נגר לבית)", text)
-        self.assertIn("SHORT items separated by commas", _read("core", "quarter_goals_actions.py"))
+        self.assertEqual((m["terms"]["cpc"], self.asked), ({"kind": "estimate"}, []))     # Google is not asked a sentence
         for lang in sm.LANGS:
-            self.assertNotIn("{", sm.render(m, lang)["text"])
+            text = sm.render(m, lang)["text"]
+            self.assertNotIn("{", text)
+            for word in ("פסיק", "comma", "virgule", "запят", "فواصل"):          # no format rules on a screen, in any language
+                self.assertNotIn(word, text)
+        self.assertNotIn("phrase_format", _read("core", "scenario_model.py"))
+        self.assertIn("NEVER ask the client to format anything", _read("core", "quarter_goals_actions.py"))
 
     def test_nothing_is_asked_without_a_phrase_or_before_a_model_can_be_built(self):
         self.inputs.pop("sells")

@@ -392,8 +392,8 @@ def build(aa) -> dict:
             "params": {
                 "budget_ils": {"required": False, "validate": v_budget,
                                "hint": "the monthly marketing budget in ILS, a number, exactly as the client said it"},
-                "sells": {"required": False, "validate": v_input_text(200), "hint": "what is sold, in the client's words, as SHORT items separated by commas the way people search for them "
-                                  "(\"kitchen cabinets, home carpenter\") - never one long sentence: each item is also asked of Google as a search phrase"},
+                "sells": {"required": False, "validate": v_input_text(200), "hint": "what is sold, in the client's own words. NEVER ask the client to format anything: when they name several "
+                                  "things, YOU write them here as items separated by commas (each item is also asked of Google as a search phrase)"},
                 "margin_pct": {"required": False, "validate": v_margin, "hint": "the margin in percent (a number between 0 and 100)"},
                 "order_value_ils": {"required": False, "validate": v_order_value,
                                     "hint": "the average sale / job in ILS, a number, exactly as the client said it (it feeds the break-even)"},

@@ -284,9 +284,47 @@ def record(client_id: int, fields: dict, by: str = "client") -> dict:
     value = _read(client_id)
     inputs = {**(value.get("inputs") or {}), **new}
     history = (value.get("history") or [])[-29:] + [{"at": _now().isoformat(), "by": str(by)[:40], "fields": sorted(new)}]
-    _write(client_id, {"inputs": inputs, "history": history})
+    _write(client_id, {**{k: v for k, v in value.items() if k in KEPT_BESIDE}, "inputs": inputs, "history": history})
     _block_cache.pop(int(client_id), None)
     return inputs
+
+
+# ─── One question in conversation, never rules on a screen ───────────────────
+# What the client wrote about what they sell is a fact about their business and is accepted as written. When WE
+# cannot find a search phrase in it (scenario_model.search_phrases), the manager asks ONE question, in talk.
+KEPT_BESIDE = ("phrases_asked_at",)
+PHRASES_ASK_WINDOW_S = 1800       # the question stays in the manager's data this long after it first appears...
+PHRASES_ASK_AGAIN_DAYS = 30       # ...and then not again for this long: one question, not a refrain
+PHRASES_QUESTION = _five("איזה שלושה דברים אנשים הכי מחפשים אצלכם?", "What are the three things people most look for at your business?",
+                         "Quelles sont les trois choses que les gens cherchent le plus chez vous ?", "ما أكثر ثلاثة أشياء يبحث عنها الناس عندكم؟",
+                         "Какие три вещи у вас ищут чаще всего?")
+
+
+def phrases_question(client_id: int, now: datetime = None) -> dict:
+    """{} or {"ask": {lang: the question}, "rule": ...} for the manager: only
+    when what is sold IS on record and no search phrase could be read from it,
+    and only inside the asking window. The first appearance is stamped in the
+    store, so the question is asked once and not on every turn. Never raises."""
+    try:
+        from core import scenario_model
+        value = _read(client_id) or {}
+        sells = (value.get("inputs") or {}).get("sells") or ""
+        if not sells or scenario_model.search_phrases(sells):
+            return {}
+        now = now or _now()
+        first = value.get("phrases_asked_at") or ""
+        if not first or first < (now - timedelta(days=PHRASES_ASK_AGAIN_DAYS)).isoformat():
+            _write(client_id, {**value, "phrases_asked_at": now.isoformat()})
+        elif first < (now - timedelta(seconds=PHRASES_ASK_WINDOW_S)).isoformat():
+            return {}
+        return {"ask": dict(zip(LANGS, (PHRASES_QUESTION[lang] for lang in LANGS))),
+                "rule": "We could not read a search phrase from what the client wrote about what they sell. Ask this ONE "
+                        "question once, in conversation, in the client's language, in these words. Never explain a format, "
+                        "never ask them to rewrite or to use commas. When they answer, propose record_target_inputs with "
+                        "`sells` = their own items, separated by commas BY YOU. If they do not answer, do not ask again."}
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: phrases question not built ({type(e).__name__})")
+        return {}
 
 
 _block_cache = {}
@@ -305,6 +343,9 @@ def prompt_block(client_id: int) -> dict:
         print(f"[{SERVICE_NAME}] client {client_id}: state unreadable ({type(e).__name__})")
         return {}
     out = _block(now)
+    ask = phrases_question(client_id)
+    if ask:
+        out = {**out, "ask_once_about_search": ask}
     _block_cache[int(client_id)] = (time.time(), out)
     return out
 

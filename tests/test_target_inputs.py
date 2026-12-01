@@ -95,6 +95,37 @@ class RequiredInputs(Doors):
         self.assertIn("do NOT propose", block["rule"])
 
 
+class OneQuestionNotRulesOnAScreen(Doors):
+    SENTENCE = "אנחנו בונים ארונות ומטבחים בהתאמה אישית לבתים פרטיים באזור השרון"
+
+    def test_the_manager_asks_once_when_no_search_phrase_can_be_read(self):
+        from datetime import datetime, timedelta, timezone
+        self.assertEqual(ti.phrases_question(27), {})                    # nothing on record: nothing to ask about
+        ti.record(27, {"sells": "ארונות מטבח, נגר לבית"})
+        self.assertNotIn("ask_once_about_search", ti.prompt_block(27))   # we could read it: the client is not bothered
+        ti.record(27, {"sells": self.SENTENCE})
+        block = ti.prompt_block(27)["ask_once_about_search"]
+        self.assertEqual(block["ask"]["he"], "איזה שלושה דברים אנשים הכי מחפשים אצלכם?")
+        self.assertEqual(sorted(block["ask"]), sorted(ti.LANGS))
+        self.assertIn("Never explain a format", block["rule"])
+        start = datetime.fromisoformat(self.store[27]["phrases_asked_at"])
+        self.assertTrue(ti.phrases_question(27, start + timedelta(minutes=10)))            # the same conversation
+        self.assertEqual(ti.phrases_question(27, start + timedelta(hours=2)), {})          # then silence: one question, not a refrain
+        self.assertEqual(ti.phrases_question(27, start + timedelta(days=20)), {})
+        self.assertTrue(ti.phrases_question(27, start + timedelta(days=31)))
+        ti.record(27, {"margin_pct": 30})
+        self.assertIn("phrases_asked_at", self.store[27])                # recording something else does not reset the question
+        ti.record(27, {"sells": "ארונות מטבח, נגר לבית"})
+        self.assertEqual(ti.phrases_question(27, start + timedelta(days=40)), {})          # answered
+        self.assertEqual(self.store[27]["inputs"]["sells"], "ארונות מטבח, נגר לבית")
+
+    def test_what_the_client_wrote_is_kept_as_written(self):
+        ti.record(27, {"sells": self.SENTENCE})
+        self.assertEqual(self.store[27]["inputs"]["sells"], self.SENTENCE)
+        ti._write = lambda cid, value: (_ for _ in ()).throw(RuntimeError("db down"))
+        self.assertEqual(ti.phrases_question(27), {})                    # never raises
+
+
 class ThinBaseline(unittest.TestCase):
     def test_the_threshold_is_code(self):
         self.assertEqual(ti.MIN_BASELINE_RESULTS, 5)
