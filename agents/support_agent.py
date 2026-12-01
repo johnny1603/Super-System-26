@@ -1129,6 +1129,23 @@ def _account_context(client_id: int, client: dict, payload: dict, message: str =
             organic_block = organic_plan.prompt_block(client_id)
             if organic_block:
                 payload["organic_plan"] = organic_block
+            # Google Keyword Planner: a dated reading of Google's last answer + this client's own account, never an assertion
+            try:
+                from core import google_ads_quota
+                from agents import google_ads_agent
+                probe = google_ads_quota.planner_probe()
+                ads_row = google_ads_agent._stored_row(client_id)
+                payload["keyword_planner"] = {
+                    "google_answered": probe.get("state"), "last_checked": str(probe.get("at") or "")[:16],
+                    "client_account_connected": bool(ads_row.get("access_token") and ads_row.get("account_id")
+                                                     and ads_row.get("status") != google_ads_agent.PENDING_STATUS),
+                    "rule": ("Google Keyword Planner (real monthly searches in Israel, Hebrew) is reachable for THIS client only when "
+                             "google_answered is 'answered' AND client_account_connected is true: then say yes, with the date of "
+                             "last_checked. It feeds the organic keyword research (organic_plan.real_data_on after a new research) "
+                             "and the campaign scenario's cost per click. 'refused' or 'never_asked' = not confirmed: say so. "
+                             "There is no on-demand keyword-ideas lookup in this chat yet; never invent a volume.")}
+            except Exception as e:
+                log_step(AGENT_NAME, "account_context", f"client {client_id}: keyword planner block left out: {type(e).__name__}")
             from core import competitor_watch
             watch_block = competitor_watch.prompt_block(client_id)
             if watch_block:
