@@ -119,7 +119,7 @@ class Sources(unittest.TestCase):
             self.assertTrue(carpenter(planner=bad)["sensitivity"])               # and the table is back
 
 
-class ForOneClient(unittest.TestCase):
+class MarketForOneClient(unittest.TestCase):
     """for_client reads Google's market figures itself, for what the client says it sells."""
 
     def setUp(self):
