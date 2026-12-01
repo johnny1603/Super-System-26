@@ -310,13 +310,24 @@ class Workspace(Store):
             os.environ[ac.KEY_ENV] = self.old_key
         super().tearDown()
 
+    slow_first = False
+
     def run_test_poses(self, instruction="", count=3):
-        sent = []
+        # run_test generates the poses IN PARALLEL (POSE_PARALLEL threads), so the vendor is reached in whatever
+        # order the threads get there. `sent` is in ARRIVAL order, never pose order (the 2026-12-01 failure under
+        # load: this test zipped the two), and the fake numbers its answers under a lock so two threads never
+        # share a url or a request id.
+        import threading
+        sent, lock = [], threading.Lock()
 
         def fake_gen(key, prompt, refs, aspect):
-            sent.append((prompt, refs, aspect))
-            return {"url": f"https://cdn.example/test-{len(sent)}.png", "credits": 2.5, "model": "xai/grok-imagine-image-2.0",
-                    "aspect_ratio": aspect, "request_id": f"req-{len(sent)}"}
+            if self.slow_first and prompt == ac.pose_prompt("maya", ac.DEFAULT_TEST_POSES[0], framing="full body"):
+                __import__("time").sleep(0.2)                              # the first pose answers last
+            with lock:
+                sent.append((prompt, refs, aspect))
+                n = len(sent)
+            return {"url": f"https://cdn.example/test-{n}.png", "credits": 2.5, "model": "xai/grok-imagine-image-2.0",
+                    "aspect_ratio": aspect, "request_id": f"req-{n}"}
         poses = ac.start_test("maya", instruction, count)["poses"]
         job = ac.run_test("maya", poses, _gen=fake_gen)
         return poses, job, sent
@@ -325,8 +336,9 @@ class Workspace(Store):
         poses, job, sent = self.run_test_poses()
         self.assertEqual(poses, list(ac.DEFAULT_TEST_POSES))
         self.assertEqual((job["state"], job["made"], job["credits"]), ("done", 3, 7.5))
-        for (prompt, refs, aspect), pose in zip(sent, poses):
-            self.assertEqual(prompt, ac.pose_prompt("maya", pose, framing="full body"))   # the composite path
+        self.assertEqual(sorted(p for p, _, _ in sent),
+                         sorted(ac.pose_prompt("maya", pose, framing="full body") for pose in poses))   # the composite path, each pose once
+        for prompt, refs, aspect in sent:
             self.assertIn(ac.STYLE_CLAUSE, prompt)
             self.assertEqual(refs, ac.reference_urls(["maya"]))
             self.assertEqual(aspect, ac.POSE_ASPECT)
@@ -335,6 +347,18 @@ class Workspace(Store):
         self.assertEqual(row["job"]["credits"], 7.5)
         self.assertEqual(row["pose_counts"]["total"], 0)                 # nothing saved by itself
         self.assertEqual(ac.references()["agents"]["maya"]["images"][0]["url"], REF["maya"])   # nor promoted
+
+    def test_a_slow_first_generation_changes_no_result(self):
+        # the order the vendor answers in is not the order asked: every result still belongs to its own pose
+        self.slow_first = True
+        poses, job, sent = self.run_test_poses()
+        self.assertNotEqual(sent[0][0], ac.pose_prompt("maya", poses[0], framing="full body"))    # it really arrived out of order
+        self.assertEqual((job["state"], job["made"], job["credits"]), ("done", 3, 7.5))
+        cands = _row(ac.view(), "maya")["candidates"]
+        self.assertEqual(sorted(c["pose"] for c in cands), sorted(poses))
+        self.assertEqual(len({c["url"] for c in cands}), 3)
+        for c in cands:
+            self.assertIn(c["pose"], c["prompt"])                         # a picture is never filed under another pose
 
     def test_an_instruction_and_a_count(self):
         poses, job, sent = self.run_test_poses("sitting at a desk, typing", 2)
