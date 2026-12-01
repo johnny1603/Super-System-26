@@ -56,6 +56,9 @@ SYNC_HOUR = 18                       # "evening": not presented before this hour
 # from spring to autumn. A summary posted then reaches a client on Shabbat. So Friday's goes out in the
 # morning, before Shabbat, and Saturday's at an hour that is after Shabbat on every week of the year.
 # The scheduler ticks at 09:05, 18:05 and 21:05 Israel time (scripts/schedule_jobs.sh).
+# KNOWN OPEN ITEM (owner, 2026-12-02 — logged, deliberately not solved): a holiday eve that is not a
+# Friday, and a holiday itself, are not handled. A client whose day is Thursday still gets the 18:00
+# summary when that Thursday evening is erev chag or chag. core/israel_calendar.day_info knows the day.
 SYNC_HOURS = {"thu": SYNC_HOUR, "fri": 9, "sat": 21}
 LIVE_STATES = ("waiting", "approved")  # a sync the client is shown; anything else is a record, not a card
 ESCALATE_AFTER_HOURS = 24            # a presented week still unanswered after this → the owner

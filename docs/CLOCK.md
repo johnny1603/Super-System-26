@@ -32,8 +32,15 @@ What is deployed is whatever the last run of that script created: check with
 The weekly summary used to go out at 18:05 on the client's Thursday, Friday or Saturday. Friday
 18:05 is Shabbat most of the year and Saturday 18:05 is Shabbat from spring to autumn. Now
 (`governance.SYNC_HOURS`): Thursday 18:00, Friday 09:00, Saturday 21:00; the job ticks at 09:05,
-18:05 and 21:05. **The script must be re-run for the 21:05 tick to exist.** A holiday eve that is
-not a Friday is not handled by this job.
+18:05 and 21:05. **The script must be re-run for the 21:05 tick to exist.**
+
+## Known open item: erev chag
+
+Logged 2026-12-02 by the owner's decision, not solved. The weekly summary knows Shabbat only by the
+weekday. A holiday eve that is not a Friday, and a holiday itself, are not handled: a client whose
+day is Thursday still gets the 18:00 summary when that evening is erev chag or chag.
+`core/israel_calendar.day_info` already knows the day (the morning briefing uses it); the summary
+does not read it yet.
 
 ## Not done
 
