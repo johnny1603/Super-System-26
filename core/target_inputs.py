@@ -65,7 +65,9 @@ MIN_BASELINE_RESULTS = 5          # fewer measured enquiries in 30 days than thi
 MIN_BASELINE_SPEND_ILS = 1        # "no spend history": less than this spent on advertising in 30 days
 LEARNING_DAYS = 30                # the learning period: we come back with what we learned by then
 BASES = ("own_output", "history", "plan")
-FIELDS = ("budget_ils", "sells", "margin_pct", "lead_time", "capacity", "seasonality")
+FIELDS = ("budget_ils", "sells", "margin_pct", "order_value_ils", "close_rate_pct", "lead_time", "capacity", "seasonality")
+# order_value_ils and close_rate_pct are NOT required for a target: they feed core/scenario_model (the break-even
+# and the three scenarios), which shows nothing while the order value is not on record.
 
 # A line of the brief that STATES the thing. The matched line is quoted as it is.
 BRIEF_PATTERNS = {
@@ -257,6 +259,16 @@ def clean(fields: dict) -> dict:
         if not 0 < pct < 100:
             raise ValueError("margin must be a percentage between 0 and 100")
         out["margin_pct"] = round(pct, 1)
+    if fields.get("order_value_ils") not in (None, ""):
+        amount = float(fields["order_value_ils"])
+        if not 1 <= amount <= 10_000_000:
+            raise ValueError("order value out of range")
+        out["order_value_ils"] = round(amount, 2)
+    if fields.get("close_rate_pct") not in (None, ""):
+        pct = float(fields["close_rate_pct"])
+        if not 0 < pct <= 100:
+            raise ValueError("close rate must be a percentage between 0 and 100")
+        out["close_rate_pct"] = round(pct, 1)
     for key, limit in (("sells", 200), ("lead_time", 120), ("capacity", 160), ("seasonality", 160)):
         text = " ".join(str(fields.get(key) or "").split())[:limit]
         if text:

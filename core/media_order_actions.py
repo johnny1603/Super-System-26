@@ -408,6 +408,14 @@ def build(aa) -> dict:
         except campaign_presentation.PresentationIncomplete as e:
             print(f"[{SERVICE_NAME}] client {client_id}: {e}")
             presentation = ""                           # validate_stored refuses such a card before it is shown
+        if presentation:
+            # BEFORE the budget is committed: the break-even and three scenarios (core/scenario_model), on a
+            # month of this campaign's budget. "" while the order value or the margin is not on record.
+            from core import scenario_model
+            days = float(params.get("days") or campaign_presentation.DEFAULT_DAYS)
+            scenario = scenario_model.text_for_client(client_id, lang, budget=float(params.get("budget_total") or 0) * 30 / days)
+            if scenario:
+                presentation += "\n\n" + scenario
         return {"presentation": presentation, "basis_type": params.get("basis_type", ""),
                 "type": _pick(types.get(campaign_type) or {"he": campaign_type}, lang),
                 "objective": _pick(objectives.get(params.get("objective")) or {"he": ""}, lang),

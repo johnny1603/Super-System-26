@@ -251,6 +251,38 @@ def own_figures(answers, lang: str) -> dict:
     return {"title": pick("own_title", lang), "items": items} if items else {}
 
 
+# The prospect's own figures a scenario is built on. The sales chat does not ask the first two yet:
+# until it does, a proposal carries no scenario (nothing is assumed in their place).
+SCENARIO_KEYS = ("average_order_value", "margin_pct", "marketing_budget")
+
+
+def _first_number(value):
+    found = numbers(value)
+    return float(found[0]) if found else None
+
+
+def scenario(answers, packages, lang: str) -> dict:
+    """The break-even and the three scenarios (core/scenario_model) for a
+    prospect: PERMITTED before purchase because every term carries its basis
+    and its assumption in the text itself — it is a structured block built in
+    code, never a sentence a model wrote. {} unless the prospect gave the
+    order value, the margin and the budget. `basis` on the block records the
+    kind of each term (client | benchmark | estimate)."""
+    answers = answers if isinstance(answers, dict) else {}
+    value, margin, budget = (_first_number(answers.get(k)) for k in SCENARIO_KEYS)
+    if not value or not margin or not budget:
+        return {}
+    from core import scenario_model
+    fee = next((float(p.get("monthly_fee") or 0) for p in packages or [] if isinstance(p, dict)), 0)
+    try:
+        model = scenario_model.build(value, margin, budget, fee=fee, close_rate_pct=_first_number(answers.get("close_rate_pct")))
+        shown = scenario_model.render(model, lang) if model else None
+    except Exception as e:
+        print(f"[sales_truth] scenario not shown ({type(e).__name__}: {e})")
+        return {}
+    return {"title": shown["title"], "text": shown["text"], "basis": shown["basis"]} if shown else {}
+
+
 def fixed_actions(packages, lang: str, min_setup_fee=None) -> list:
     """What the packages contain, in fixed words — used when too little of the
     model's own list survived."""
@@ -304,6 +336,13 @@ def enforce(proposal: dict, answers=None, lang: str = None, prospect: bool = Tru
         proposal["first_period"] = first_period(lang)
         proposal["measured"] = measured(packages, lang)
         proposal["your_figures"] = own_figures(answers, lang)
+        block = scenario(answers, packages, lang)       # code-built, with its bases: a model-written `scenario` never survives
+        if block:
+            proposal["scenario"] = block
+        else:
+            proposal.pop("scenario", None)
+    else:
+        proposal.pop("scenario", None)
     proposal["figures"] = log["figures"]
     if log["removed"]:
         print(f"[sales_truth] removed {len(log['removed'])} sentence(s) with no basis: "

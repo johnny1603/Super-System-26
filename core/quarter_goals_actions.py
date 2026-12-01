@@ -246,6 +246,9 @@ def build(aa) -> dict:
                            "Месячный бюджет на маркетинг"),
         "sells": _txt("מה נמכר", "What is sold", "Ce qui est vendu", "ما الذي يُباع", "Что продаётся"),
         "margin_pct": _txt("מרווח", "Margin", "Marge", "الهامش", "Наценка"),
+        "order_value_ils": _txt("עסקה ממוצעת", "Average sale", "Vente moyenne", "متوسط الصفقة", "Средняя сделка"),
+        "close_rate_pct": _txt("כמה מהפניות נסגרות", "How many enquiries close", "Part des demandes conclues", "نسبة الاستفسارات التي تُغلق",
+                               "Доля закрытых заявок"),
         "lead_time": _txt("זמן אספקה", "Lead time", "Délai", "مهلة التسليم", "Срок"),
         "capacity": _txt("כמה אפשר לספק", "How much you can supply", "Capacité", "القدرة على التوريد", "Сколько вы можете выполнить"),
         "seasonality": _txt("עונתיות", "Seasonality", "Saisonnalité", "الموسمية", "Сезонность"),
@@ -268,6 +271,12 @@ def build(aa) -> dict:
 
     def v_margin(value, client_id):
         return target_inputs.clean({"margin_pct": value})["margin_pct"]
+
+    def v_order_value(value, client_id):
+        return target_inputs.clean({"order_value_ils": value})["order_value_ils"]
+
+    def v_close_rate(value, client_id):
+        return target_inputs.clean({"close_rate_pct": value})["close_rate_pct"]
 
     def prepare_inputs(client_id, params, context, rows):
         lang = (context or {}).get("language") or "he"
@@ -293,8 +302,8 @@ def build(aa) -> dict:
         for key in target_inputs.FIELDS:
             if params.get(key) in (None, ""):
                 continue
-            value = (target_inputs._money(params[key], lang) if key == "budget_ils"
-                     else f"{params[key]:g}%" if key == "margin_pct" else str(params[key]))
+            value = (target_inputs._money(params[key], lang) if key in ("budget_ils", "order_value_ils")
+                     else f"{params[key]:g}%" if key in ("margin_pct", "close_rate_pct") else str(params[key]))
             lines.append(f"• {aa._pick(input_labels[key], lang)}: {value}")
         return {"lines": "\n".join(lines)}
 
@@ -385,6 +394,10 @@ def build(aa) -> dict:
                                "hint": "the monthly marketing budget in ILS, a number, exactly as the client said it"},
                 "sells": {"required": False, "validate": v_input_text(200), "hint": "what is sold, the client's words"},
                 "margin_pct": {"required": False, "validate": v_margin, "hint": "the margin in percent (a number between 0 and 100)"},
+                "order_value_ils": {"required": False, "validate": v_order_value,
+                                    "hint": "the average sale / job in ILS, a number, exactly as the client said it (it feeds the break-even)"},
+                "close_rate_pct": {"required": False, "validate": v_close_rate,
+                                   "hint": "how many enquiries become a sale, in percent, ONLY as the client said it (3 of 10 = 30)"},
                 "lead_time": {"required": False, "validate": v_input_text(120), "hint": "e.g. 15-25 business days"},
                 "capacity": {"required": False, "validate": v_input_text(160), "hint": "how many orders / clients they can handle"},
                 "seasonality": {"required": False, "validate": v_input_text(160), "hint": "strong and weak months"},

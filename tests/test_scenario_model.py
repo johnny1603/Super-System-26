@@ -1,0 +1,219 @@
+"""The scenario model (2026-12-01, docs/SCENARIO-MODEL.md).
+
+- break-even is arithmetic on the client's own four figures and comes first;
+- every other term carries its basis: the client's account, ONE named
+  benchmark said to be American, or our own exposed assumption;
+- three scenarios, never one; a sensitivity table when the cost per click is
+  only assumed; a scenario is said not to be a target;
+- before purchase the sales guard keeps a code-built scenario and still
+  removes a bare number or a market norm a model wrote.
+"""
+import os
+import re
+import sys
+import unittest
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+from core import ads_benchmarks as ab, sales_truth as st, scenario_model as sm  # noqa: E402
+
+
+def _read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def carpenter(**extra):
+    return sm.build(8000, 40, 3000, fee=700, trade="carpentry", **extra)
+
+
+class BreakEven(unittest.TestCase):
+    def test_the_owners_example(self):
+        even = sm.break_even(8000, 40, 3000, 700)
+        self.assertEqual((even["profit_per_sale"], even["monthly_cost"], even["sales_needed"], even["whole_sales"]), (3200, 3700, 1.16, 2))
+        self.assertEqual(even["basis"], {"kind": "client"})                      # the client's own figures: no benchmark, no assumption
+        text = sm.render(carpenter(), "he")["break_even"]
+        self.assertIn("חשבון על המספרים שלכם, לא הערכה", text[0])
+        self.assertIn("₪3,000", text[1]); self.assertIn("₪700", text[1]); self.assertIn("₪8,000", text[1]); self.assertIn("40%", text[1])
+        self.assertIn("1.2 עסקאות", text[1])
+        self.assertIn("1 לא מכסה את ההוצאה, 2 כן", text[2])
+
+    def test_a_missing_figure_is_no_model_at_all(self):
+        for args in ((None, 40, 3000), (8000, None, 3000), (8000, 40, None), (8000, 0, 3000), (8000, 100, 3000), (-1, 40, 3000)):
+            self.assertIsNone(sm.build(*args), args)
+        self.assertEqual(sm.problems({}), ["break_even_missing"])
+
+
+class Sources(unittest.TestCase):
+    def test_no_history_the_click_cost_is_an_assumption_and_the_table_carries_it(self):
+        m = carpenter()
+        self.assertEqual({k: v["kind"] for k, v in m["terms"].items()}, {"cpc": "estimate", "conversion": "benchmark", "close": "estimate"})
+        self.assertEqual([round(r["clicks"]) for r in m["sensitivity"]], [375, 250, 150])            # 8, 12, 20 a click
+        text = sm.render(m, "he")["text"]
+        self.assertIn("ב-₪8 לקליק: 375 קליקים בחודש", text)
+        self.assertIn("השבועיים הראשונים של הקמפיין מחליפים את הטבלה הזו", text)
+        self.assertIn("הנחה שלנו, לא מדד מהשוק", text)
+
+    def test_the_benchmark_is_named_and_said_to_be_american(self):
+        basis = carpenter()["terms"]["conversion"]
+        self.assertEqual((basis["source"], basis["country"], basis["value"]), (ab.SOURCE, "US", 0.0818))
+        for lang in sm.LANGS:
+            text = sm.render(carpenter(), lang)["text"]
+            self.assertIn(ab.SOURCE, text)
+            self.assertIn(ab.MARKET_NOTE[lang], text)
+        self.assertNotIn("$", sm.render(carpenter(), "he")["text"])               # a dollar price is never shown as a price here
+
+    def test_one_source_and_only_the_cells_that_were_given(self):
+        self.assertEqual(ab.ROWS[ab.ALL], {"label": "all industries", "ctr": 0.0664, "cpc": 5.42, "conversion_rate": 0.0818, "cpl": 66.69})
+        self.assertEqual((ab.ROWS["home_improvement"]["ctr"], ab.ROWS["furniture"]["cpl"]), (0.0647, 121.51))
+        self.assertIsNone(ab.ROWS["home_improvement"]["conversion_rate"])         # not given: never filled in
+        self.assertEqual(ab.figure("conversion_rate", "carpentry")["row"], ab.ALL)
+        self.assertEqual(ab.figure("ctr", "carpentry")["row"], "home_improvement")
+        self.assertEqual((ab.VERIFY_BY, ab.COUNTRY, ab.CURRENCY), ("2027-06-30", "US", "USD"))
+        self.assertEqual(len(re.findall(r"^SOURCE\s*=", _read("core", "ads_benchmarks.py"), re.M)), 1)
+        for name in sorted(os.listdir(os.path.join(ROOT, "core"))):               # no second benchmark anywhere
+            if name.endswith(".py") and name != "ads_benchmarks.py":
+                self.assertNotIn("WordStream", _read("core", name), name)
+
+    def test_a_stale_table_says_so(self):
+        from datetime import date
+        self.assertFalse(ab.stale(date(2027, 6, 30)))
+        self.assertTrue(ab.stale(date(2027, 7, 1)))
+        m = carpenter()
+        m["terms"]["conversion"]["stale"] = True
+        self.assertIn("עבר את תאריך הבדיקה", sm.render(m, "he")["text"])
+
+    def test_the_accounts_own_history_wins(self):
+        m = carpenter(history={"cost": 2400, "clicks": 300, "conversions": 15})
+        self.assertEqual((m["terms"]["cpc"]["kind"], m["terms"]["conversion"]["kind"], m["sensitivity"]), ("history", "history", []))
+        self.assertEqual({round(r["cpc"], 2) for r in m["scenarios"].values()}, {8.0})
+        text = sm.render(m, "he")["text"]
+        self.assertIn("מהחשבון שלכם: ₪2,400 על 300 קליקים ב-30 הימים האחרונים", text)
+        self.assertNotIn("ארצות הברית", text)
+        thin = carpenter(history={"cost": 90, "clicks": 12, "conversions": 1})   # too little to be a basis
+        self.assertEqual(thin["terms"]["cpc"]["kind"], "estimate")
+
+    def test_keyword_planner_makes_the_click_cost_market_data(self):
+        m = carpenter(planner={"low_bid": 6, "high_bid": 14, "keyword": "נגר", "at": "2026-12-01"})
+        self.assertEqual(m["terms"]["cpc"], {"kind": "benchmark", "source": "Google Keyword Planner", "market": "IL", "keyword": "נגר", "at": "2026-12-01"})
+        self.assertEqual((m["scenarios"]["optimistic"]["cpc"], m["scenarios"]["central"]["cpc"], m["scenarios"]["cautious"]["cpc"]), (6, 10, 14))
+        self.assertEqual(m["sensitivity"], [])
+        self.assertIn("חיפושים בישראל", sm.render(m, "he")["text"])
+
+    def test_the_clients_own_close_rate_replaces_ours(self):
+        m = carpenter(close_rate_pct=25)
+        self.assertEqual((m["terms"]["close"], {r["close"] for r in m["scenarios"].values()}), ({"kind": "client"}, {0.25}))
+        self.assertIn("המספר שמסרתם לנו", sm.render(m, "he")["text"])
+
+
+class ThreeNeverOne(unittest.TestCase):
+    def test_the_chain(self):
+        row = carpenter()["scenarios"]["central"]
+        self.assertEqual((round(row["clicks"]), round(row["enquiries"], 2), round(row["customers"], 2)), (250, 20.45, 4.09))
+        self.assertEqual((round(row["gross_profit"]), round(row["net"])), (13088, 9388))
+        low = carpenter()["scenarios"]["cautious"]
+        self.assertLess(low["net"], 0)                                           # the cautious row is allowed to lose money, and says so
+        self.assertIn("הפסד של כ-₪1,700", sm.render(carpenter(), "he")["text"])
+
+    def test_one_scenario_is_refused(self):
+        m = carpenter()
+        m["scenarios"] = {"central": m["scenarios"]["central"]}
+        self.assertEqual(sm.problems(m), ["three_scenarios_required"])
+        with self.assertRaises(sm.ScenarioIncomplete):
+            sm.render(m, "he")
+        m = carpenter()
+        m["terms"]["cpc"] = {}
+        self.assertEqual(sm.problems(m), ["basis_missing:cpc"])
+        m = carpenter()
+        m["sensitivity"] = []
+        self.assertEqual(sm.problems(m), ["sensitivity_missing"])
+
+    def test_every_row_says_its_assumptions_and_it_is_not_a_target(self):
+        for lang in sm.LANGS:
+            shown = sm.render(carpenter(), lang)
+            for s in sm.SCENARIOS:
+                self.assertIn(sm.T["name"][s][lang] + (" :" if lang == "fr" else ":"), shown["text"])
+            self.assertIn(sm.T["not_target"][lang], shown["text"])
+            self.assertIn(sm.T["cpc_name"][lang], shown["text"])
+        self.assertNotRegex(sm.render(carpenter(), "he")["text"], r"\bCPC\b|\bCTR\b|\bROAS\b")     # governance §9
+        self.assertEqual(sm.render(carpenter(), "he")["basis"], {"cpc": "estimate", "conversion": "benchmark", "close": "estimate"})
+
+    def test_a_store_has_no_closing_step(self):
+        m = sm.build(300, 50, 2000, direct=True)
+        text = sm.render(m, "he")["text"]
+        self.assertNotIn("נסגרות", text)
+        self.assertIn("הופכים למכירה", text)
+
+
+class ForOneClient(unittest.TestCase):
+    def setUp(self):
+        self.saved = (sm._inputs, sm._history, sm._fee, sm._trade, sm._direct)
+        sm._history, sm._fee, sm._trade, sm._direct = (lambda c: {}), (lambda c: 700), (lambda c: "carpentry"), (lambda c: False)
+
+    def tearDown(self):
+        sm._inputs, sm._history, sm._fee, sm._trade, sm._direct = self.saved
+
+    def test_nothing_is_assumed_in_place_of_the_clients_figures(self):
+        sm._inputs = lambda c: {"budget_ils": 3000, "margin_pct": 40}             # no order value on record
+        self.assertIsNone(sm.for_client(41))
+        self.assertEqual(sm.text_for_client(41, "he"), "")
+        sm._inputs = lambda c: {"budget_ils": 3000, "margin_pct": 40, "order_value_ils": 8000}
+        self.assertIn("1.2 עסקאות", sm.text_for_client(41, "he"))
+        self.assertIn("₪6,000", sm.text_for_client(41, "he", budget=6000))        # the campaign's own budget
+
+    def test_recorded_through_the_inputs_card(self):
+        from core import target_inputs
+        self.assertEqual(target_inputs.clean({"order_value_ils": "8000", "close_rate_pct": 30}), {"order_value_ils": 8000.0, "close_rate_pct": 30.0})
+        with self.assertRaises(ValueError):
+            target_inputs.clean({"close_rate_pct": 140})
+        self.assertNotIn("order_value", " ".join(target_inputs.REQUIRED))         # it feeds the scenario, it does not gate a target
+        actions = _read("core", "quarter_goals_actions.py")
+        self.assertIn('"order_value_ils": {"required": False', actions)
+        self.assertIn('"close_rate_pct": {"required": False', actions)
+
+
+class BeforePurchase(unittest.TestCase):
+    """core/sales_truth still governs the proposal: a based scenario stays, a bare number goes."""
+
+    ANSWERS = {"marketing_budget": "3000", "average_order_value": "8000", "margin_pct": "40", "main_goal": "more jobs"}
+
+    def proposal(self):
+        return {"approved": True, "business_summary": "נגרייה בחיפה.", "honest_note": "עלות לקליק בתחום היא בדרך כלל 12 שקלים. נתחיל בהקמה.",
+                "goals_90_days": ["40 פניות בחודש", "הקמת דף נחיתה"], "packages": [{"monthly_fee": 700, "recommended_services": ["google"]}],
+                "scenario": {"title": "x", "text": "תקבלו 50 פניות בחודש"}}
+
+    def setUp(self):
+        self.saved = st._price_list
+        st._price_list = lambda: {"min_setup_fee": 700}
+
+    def tearDown(self):
+        st._price_list = self.saved
+
+    def test_a_based_scenario_survives_and_a_bare_number_does_not(self):
+        out = st.enforce(self.proposal(), self.ANSWERS, "he")
+        self.assertIn("1.2 עסקאות", out["scenario"]["text"])                     # the code-built block, with its figures
+        self.assertNotIn("תקבלו 50 פניות", out["scenario"]["text"])              # a scenario a model wrote was replaced, not kept
+        self.assertEqual(out["scenario"]["basis"], {"cpc": "estimate", "conversion": "benchmark", "close": "estimate"})
+        self.assertIn("ממוצע של חשבונות בארצות הברית", out["scenario"]["text"])
+        self.assertNotIn("12 שקלים", out["honest_note"])                         # the model's market norm is still stripped
+        self.assertNotIn("40 פניות בחודש", out["goals_90_days"])                 # and so is its result target
+        self.assertEqual(st.problems(out, self.ANSWERS), [])
+
+    def test_no_figures_no_scenario(self):
+        out = st.enforce(self.proposal(), {"marketing_budget": "3000"}, "he")
+        self.assertNotIn("scenario", out)                                        # nothing assumed, and the model's own block is gone
+        self.assertEqual(st.scenario({"average_order_value": "8000", "margin_pct": "40"}, [], "he"), {})
+        upgrade = st.enforce(self.proposal(), self.ANSWERS, "he", prospect=False)
+        self.assertNotIn("scenario", upgrade)
+
+
+class Wiring(unittest.TestCase):
+    def test_where_it_appears(self):
+        self.assertIn("scenario_model.text_for_client(client_id, lang, budget=", _read("core", "media_order_actions.py"))
+        self.assertIn('"scenario": _scenario(client_id, lang)', _read("core", "google_page.py"))
+        self.assertIn("s.scenario.text", _read("dashboard", "client", "index.html"))
+        self.assertIn("block(p.scenario)", _read("dashboard", "onboarding", "index.html"))
+
+
+if __name__ == "__main__":
+    unittest.main()

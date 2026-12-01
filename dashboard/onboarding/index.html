@@ -862,7 +862,7 @@ function displayProposal(data) {
   const disclaimers = (p.cost_disclaimers || []).length
     ? `\n\n${t('proposal_disclaimers')}\n${bullets(p.cost_disclaimers)}` : '';
   const terms = `\n\n${t('proposal_terms_title')}\n${bullets([t('proposal_term_third_party'), t('proposal_term_organic_tool'), t('proposal_term_allowance'), t('proposal_term_ownership')])}`;
-  const msg = `${t('proposal_ready')}\n\n${t('proposal_summary')} ${p.business_summary}${block(p.your_figures)}\n\n${t('proposal_risk')} ${risk}\n\n${t('proposal_goals')}\n${bullets(p.goals_90_days)}${block(p.measured)}${block(p.first_period)}\n\n💡 ${p.honest_note}${disclaimers}${terms}`;
+  const msg = `${t('proposal_ready')}\n\n${t('proposal_summary')} ${p.business_summary}${block(p.your_figures)}\n\n${t('proposal_risk')} ${risk}\n\n${t('proposal_goals')}\n${bullets(p.goals_90_days)}${block(p.measured)}${block(p.scenario)}${block(p.first_period)}\n\n💡 ${p.honest_note}${disclaimers}${terms}`;
   addMessage(msg, 'bot');
   setTimeout(() => {
     if (p.scarcity_note) addMessage(`🔥 ${p.scarcity_note}`, 'bot');

@@ -13718,8 +13718,11 @@ function ggVersion(v, L) {
     <h4>${esc(L.change)}</h4>${v.change_course.map(x => `<div class="gg-change"><div>${esc(x.if)}</div><div class="gg-by">${esc(x.by)}</div><div><b>${esc(L.then)}</b> ${esc(x.then)}</div></div>`).join('')}`;
 }
 function ggStrategy(s) {
-  if (!s.current) return `<p class="gg-muted">${esc(s.empty)}</p>`;
-  return `<p class="gg-muted">${esc(s.by)}</p>` + ggVersion(s.current, s.labels) + (s.previous.length
+  // The break-even and the three scenarios: server-built text (core/scenario_model), shown with or without a written strategy
+  const scenario = s.scenario && s.scenario.text
+    ? `<div class="gg-old"><strong>${esc(s.scenario.title)}</strong><div style="white-space:pre-line;margin-top:6px;">${esc(s.scenario.text)}</div></div>` : '';
+  if (!s.current) return `<p class="gg-muted">${esc(s.empty)}</p>` + scenario;
+  return `<p class="gg-muted">${esc(s.by)}</p>` + ggVersion(s.current, s.labels) + scenario + (s.previous.length
     ? `<details><summary>${esc(s.labels.previous)}</summary>${s.previous.map(v => `<div class="gg-old">${ggVersion(v, s.labels)}</div>`).join('')}</details>` : '');
 }
 function renderGooglePage() {

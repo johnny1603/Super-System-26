@@ -1147,4 +1147,18 @@ def view(client_id: int, lang: str = "he", today: date = None, remember=True) ->
     return {"language": lang, "direction": client_language.direction(lang),
             "ads": ads_view(found, lang), "numbers": numbers, "measurement": _measurement(client_id, lang, numbers["state"]),
             "terms": terms_view(found, kept, lang, seen), "search_terms": seen.get("terms") or {}, "demand_share": seen.get("share") or {},
-            "reports": reports_view(client_id, kept, lang, numbers["state"] == "live"), "strategy": strategy_view(kept, lang)}
+            "reports": reports_view(client_id, kept, lang, numbers["state"] == "live"),
+            "strategy": {**strategy_view(kept, lang), "scenario": _scenario(client_id, lang)}}
+
+
+def _scenario(client_id: int, lang: str) -> dict:
+    """The break-even and the three scenarios (core/scenario_model), built in
+    code from what is on record; {} while the order value, the margin or the
+    budget is missing. Shown whether or not a strategy was written."""
+    from core import scenario_model
+    try:
+        model = scenario_model.for_client(client_id)
+        return {k: v for k, v in scenario_model.render(model, lang).items() if k in ("title", "text")} if model else {}
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: scenario not shown ({type(e).__name__}: {e})")
+        return {}
