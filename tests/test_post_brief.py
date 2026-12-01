@@ -417,6 +417,10 @@ class Pipeline(unittest.TestCase):
 
     def test_lead_time_warning_on_the_card(self):
         post = _post(occasion="חנוכה", occasion_date="2026-12-31", publish_date="2026-11-27")
+        from datetime import date
+        saved = sq._today                                                 # the queue refuses a date that is long past
+        sq._today = lambda: date(2026, 11, 27)
+        self.addCleanup(setattr, sq, "_today", saved)
         out = pp.submit(27, post, "", "he")
         self.assertEqual(out["queued"]["post"]["warnings"][0]["level"], "late")
         self.assertIn("2026-11-26", out["line"])

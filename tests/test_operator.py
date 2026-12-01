@@ -76,7 +76,9 @@ class _Q:
             raise RuntimeError("db down")
         rows = self.db.tables.setdefault(self.table, [])
         if self.op == "insert":
-            row = {"id": len(rows) + 1, "created_at": "2026-11-01T10:00:00", **self.payload}
+            # stamped NOW: a fixed date ages past operator_agent.HISTORY_DAYS and the history cleanup deletes the row
+            import datetime as _dt
+            row = {"id": len(rows) + 1, "created_at": _dt.datetime.now(_dt.timezone.utc).isoformat(), **self.payload}
             rows.append(row)
             return types.SimpleNamespace(data=[row])
         if self.op == "upsert":
