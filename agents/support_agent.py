@@ -75,6 +75,7 @@ from core import manager_identity
 from core import model_routing
 from core.agent_base import agent_alert, log_step, timed_step
 from core import chat_fallback
+from core import clock, keyword_ideas
 from core.claude_json import (CHAT_TURN_EFFORT, CHAT_TURN_MAX_TOKENS, CHAT_TURN_MODEL, cached_system,
                                claude_web_search_call, safe_claude_json_call)
 
@@ -765,7 +766,9 @@ General conversation and marketing advice don't need data; answer those directly
 
 Platform data: if the user message includes a "google_ads_performance" or
 "meta_ads_performance" field, that is REAL live data from the client's own ad account
-(last 30 days; "cost" values are in the account's currency, ILS for our clients;
+(last 30 days; "cost" values are in the currency named in that block's "currency" field: say that
+currency with every amount, never convert it, and if "currency" is empty give the amount as "in the
+account's currency" and never with a shekel sign;
 meta_ads_performance covers Facebook + Instagram combined) - use it to answer campaign
 questions concretely, citing the actual numbers. If a platform's field says "connected": false
 and the question needs that platform's data, that account isn't connected yet - say so plainly
@@ -866,7 +869,7 @@ Return JSON only:
  "upgrade_request": "", "proposed_action": {"name": "", "params": {}, "summary": ""},
  "card_decision": {"verdict": "none", "card_id": 0}}""" + HANDOFF_RULE + KNOWLEDGE_RULE \
     + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + _AUTOMATION_RULE + STUDIO_RULE + NO_SECRETS_RULE + CONNECTION_HELP_RULE \
-    + chat_approval.SUPPORT_RULE
+    + chat_approval.SUPPORT_RULE + clock.PROMPT_RULE
 
 SEARCH_SYSTEM = """You are uallak's professional support assistant, chatting with an existing,
 already-paying client inside their private dashboard. You are a person on the uallak team —
@@ -1136,14 +1139,15 @@ def _account_context(client_id: int, client: dict, payload: dict, message: str =
                 probe = google_ads_quota.planner_probe()
                 ads_row = google_ads_agent._stored_row(client_id)
                 payload["keyword_planner"] = {
-                    "google_answered": probe.get("state"), "last_checked": str(probe.get("at") or "")[:16],
+                    "google_answered": probe.get("state"), "last_checked": str(probe.get("at") or ""),   # UTC as stored; _model_data converts it to the client's zone
                     "client_account_connected": bool(ads_row.get("access_token") and ads_row.get("account_id")
                                                      and ads_row.get("status") != google_ads_agent.PENDING_STATUS),
                     "rule": ("Google Keyword Planner (real monthly searches in Israel, Hebrew) is reachable for THIS client only when "
                              "google_answered is 'answered' AND client_account_connected is true: then say yes, with the date of "
-                             "last_checked. It feeds the organic keyword research (organic_plan.real_data_on after a new research) "
-                             "and the campaign scenario's cost per click. 'refused' or 'never_asked' = not confirmed: say so. "
-                             "There is no on-demand keyword-ideas lookup in this chat yet; never invent a volume.")}
+                             "last_checked. It is a data service of the paid-search specialist: it gives the campaign scenario its "
+                             "cost per click, and it gives Uri (the website specialist) the volumes for HIS organic keyword research. "
+                             "Who owns what does not change: organic is Uri's. 'refused' or 'never_asked' = not confirmed: say so. "
+                             "Never invent a volume or a cost.")}
             except Exception as e:
                 log_step(AGENT_NAME, "account_context", f"client {client_id}: keyword planner block left out: {type(e).__name__}")
             from core import competitor_watch
@@ -1234,6 +1238,19 @@ def _reply_guards(client_id: int, persona_id: str, message: str, reply: str, res
     connected dropped. Never raises: on a bug the reply passes unchanged."""
     from core import reply_guards
     try:
+        # Lanes: a card that is not this chat's to offer is dropped, and the paid-search specialist's
+        # organic plan / package talk is removed with the one line that says whose it is
+        if _proposed_name(result) and not reply_guards.card_allowed(persona_id, _proposed_name(result)):
+            log_step(AGENT_NAME, "card_outside_lane", f"client {client_id} ({persona_id}): {_proposed_name(result)} dropped")
+            result["proposed_action"] = None
+        if persona_id in reply_guards.NO_ORGANIC:
+            if reply_guards._any(reply_guards.ORGANIC_WORD, str(result.get("upgrade_request") or "")):
+                log_step(AGENT_NAME, "upgrade_outside_lane", f"client {client_id} ({persona_id}): organic upgrade request dropped")
+                result["upgrade_request"] = ""
+                reply = reply_guards.ORGANIC_LANE_LINE.get(_client_language(client_id, message)) or reply_guards.ORGANIC_LANE_LINE["he"]
+            reply, dropped = reply_guards.drop_organic_pitch(persona_id, reply, _client_language(client_id, message))
+            if dropped:
+                log_step(AGENT_NAME, "organic_pitch_dropped", f"client {client_id} ({persona_id}): {dropped} sentence(s)")
         if reply_guards.plan_card_off_request(persona_id, _proposed_name(result), message):
             log_step(AGENT_NAME, "plan_card_off_request",
                      f"client {client_id} ({persona_id}): {_proposed_name(result)} dropped — not asked for")
@@ -1245,6 +1262,7 @@ def _reply_guards(client_id: int, persona_id: str, message: str, reply: str, res
         reply, dropped = reply_guards.dedupe_sentences(reply)
         if dropped:
             log_step(AGENT_NAME, "repeat_dropped", f"client {client_id} ({persona_id}): {dropped} sentence(s)")
+        reply = _zone_labelled(client_id, message, reply)
         reply, keys = reply_guards.drop_connected_offers(client_id, reply)
         if keys:
             log_step(AGENT_NAME, "connected_offer_dropped", f"client {client_id} ({persona_id}): {', '.join(keys)}")
@@ -1254,6 +1272,22 @@ def _reply_guards(client_id: int, persona_id: str, message: str, reply: str, res
     except Exception as e:
         log_step(AGENT_NAME, "reply_guards_failed", f"client {client_id}: {type(e).__name__}: {e}")
     return reply
+
+
+def _zone_labelled(client_id: int, message: str, text: str) -> str:
+    """ONE CLOCK RULE on what the client reads: an hour written with no zone
+    beside it gains the client's zone label (the model only read times in
+    that zone — _model_data). Never raises."""
+    try:
+        if not text or not clock._BARE.search(text):
+            return text
+        out, labelled = clock.label_bare_times(text, _client_language(client_id, message), clock.zone_of(get_client(client_id)))
+        if labelled:
+            log_step(AGENT_NAME, "bare_time_labelled", f"client {client_id}: {labelled} hour(s)")
+        return out
+    except Exception as e:
+        log_step(AGENT_NAME, "bare_time_label_failed", f"client {client_id}: {type(e).__name__}")
+        return text
 
 
 def _proposed_name(result: dict) -> str:
@@ -1508,6 +1542,15 @@ def _decide_turn(client_id: int, message: str, history: list, force_work: bool =
     return decision
 
 
+def _model_data(payload: dict, client: dict) -> str:
+    """The turn's data AS THE MODEL READS IT — ONE CLOCK RULE (core/clock):
+    every stored (UTC) timestamp is converted to the client's zone, offset
+    written on it, and `clock` says which zone and what time it is there.
+    The payload itself is not changed: code keeps reading UTC."""
+    zone = clock.zone_of(client)
+    return json.dumps({**clock.localize_tree(payload, zone), "clock": clock.block(zone)}, ensure_ascii=False, default=str)
+
+
 def _light_payload(payload: dict, message: str, history: list) -> None:
     """A SIMPLE turn: the message and the last few turns, no account reads
     (the waiting cards are added by _cards_payload: "סבבה" may be a yes)."""
@@ -1598,6 +1641,12 @@ def _load_context(client_id: int, client: dict, message: str, persona_id: str, r
             # a card for one chat only (delete_social_items: the manager's)
             from core import agent_actions
             part["available_actions"] = agent_actions.for_persona(part["available_actions"], persona_id)
+        # Lanes (core/reply_guards §4): the paid-search specialist is not handed the organic plan,
+        # and a package offer is the account manager's card only
+        from core import reply_guards
+        reply_guards.lane_payload(persona_id, part)
+        part["available_actions"] = [a for a in part.get("available_actions") or []
+                                     if reply_guards.card_allowed(persona_id, a.get("name"))]
         return state, part
 
     def store_part():
@@ -1720,7 +1769,7 @@ def _answer_support_question(client_id: int, message: str, help_connection: str 
     if not dry_run and not help_connection:
         _cards_payload(client_id, "general", payload, message)
 
-    user_message = json.dumps(payload, ensure_ascii=False, default=str)
+    user_message = _model_data(payload, client)
     # The name the client chose for their manager — the only per-client part of
     # the concierge's identity (core/manager_identity); voice and rules are SYSTEM's
     manager_line = manager_identity.prompt_line(manager_identity.for_client(client))
@@ -2068,7 +2117,9 @@ PERSONAS = {
 - Sounds nothing like: a cheerleader, or a social-media person.""",
         "reads": _google_reads,
         "data_notes": ("'google_ads_performance' is REAL live data from the client's own "
-                       "Google Ads account (last 30 days, cost in ILS). If 'connected' is "
+                       "Google Ads account (last 30 days; every cost is in the currency its 'currency' field names "
+                       "- say it with the amount, never convert, no shekel sign when it is empty or "
+                       "not ILS). If 'connected' is "
                        "false, the account isn't connected — say so and offer the "
                        "connect_google_ads action. If 'needs_reconnect' is true, Google no longer "
                        "accepts our access to their account (it was revoked or expired), so no "
@@ -2084,7 +2135,11 @@ PERSONAS = {
                        "(Admin → Access and security); (2) it isn't active yet — finish its "
                        "setup and billing in Google Ads, or it was suspended/canceled there; "
                        "(3) they're looking at a manager (MCC) account — pick the ad account "
-                       "under it. Manager accounts can't run campaigns themselves."),
+                       "under it. Manager accounts can't run campaigns themselves. "
+                       "ORGANIC IS NOT YOURS ('organic_lane' in your data): the organic plan, the organic "
+                       "keyword choice and the organic service are Uri's. Asked about them, say in one "
+                       "sentence that Uri leads organic and answer only your own part (paid search). Never "
+                       "present an organic plan, never offer or price the organic service."),
     },
     "meta": {
         "name": "מאיה",
@@ -2715,6 +2770,35 @@ def _article_revision(client_id: int, message: str, revision: dict) -> dict:
     return {"reply": chat_fallback.technical_reply("website", lang), "needs_human_followup": True}
 
 
+KEYWORD_IDEAS_EXCEPTION = " — with ONE exception, KEYWORD IDEAS ON REQUEST (a read-only lookup), described just below"
+
+
+def _keyword_ideas_turn(client_id: int, message: str, seeds: list, client: dict = None) -> dict:
+    """The client asked the paid-search specialist for search words: Google
+    Keyword Planner is asked LIVE through the client's own account and CODE
+    writes the whole answer (core/keyword_ideas) — the model's holding line
+    is dropped, so no figure in it can come from anywhere but Google, a
+    phrase with no data is said to have none, and a failed call is said as
+    failed. Read-only: nothing is created in the account. Never raises."""
+    lang = _client_language(client_id, message)
+    log_step(AGENT_NAME, "keyword_ideas", f"client {client_id}: {len(seeds)} seed(s)")
+    try:
+        from agents import google_ads_agent
+        answer = timed_step(AGENT_NAME, "keyword_ideas_read", lambda: google_ads_agent.keyword_ideas(client_id, seeds))
+    except Exception as e:
+        log_step(AGENT_NAME, "keyword_ideas_failed", f"client {client_id}: {type(e).__name__}: {e}")
+        answer = {"state": "refused", "error": f"{type(e).__name__}"}
+    state = str((answer or {}).get("state") or "refused")
+    if state not in ("answered", "not_connected"):
+        # visible on our side too: a lookup the client asked for gave nothing
+        chat_fallback.alert_handoff(
+            chat_fallback.KIND_TECHNICAL, AGENT_NAME,
+            f'keyword ideas for the chat gave no data ({state}): {str((answer or {}).get("error") or "")[:300]}. Asked: "{message[:200]}"',
+            client_id=client_id, persona="google", issue_key=f"technical:keyword_ideas:{state}")
+    reply = keyword_ideas.render(answer, lang, clock.zone_of(client or {}))
+    return {"reply": reply, "needs_human_followup": False}
+
+
 PERSONA_SYSTEM_TEMPLATE = """You are {name}, uallak's {domain} specialist, chatting with an
 existing, already-paying client inside their private dashboard. You are one member of the
 uallak team wrapped around this client — never say you are an AI or a bot.
@@ -2746,7 +2830,9 @@ never "the team will do it". Never say you did, will do, or scheduled a change.{
 YOU ANSWER THE REQUEST YOU WERE ASKED — A SPECIALIST, NOT THE ORCHESTRATOR. Read the client's
 actual words first and answer exactly that, plus your professional opinion on it. Do NOT add a
 weekly content plan, other tasks, upsells or unrelated next steps they did not ask for (planning
-the whole account is the manager's job, not yours). A request that RESEMBLES an existing flow is
+the whole account is the manager's job, not yours). PACKAGES ARE THE ACCOUNT MANAGER'S: you never
+raise a package, a service to add or a price on your own, and you never present another
+specialist's work as yours (the organic plan and everything about organic search is Uri's). A request that RESEMBLES an existing flow is
 not that flow: "3 posts, one reason each" is those 3 posts, not the weekly plan. One proposal per
 reply, and only for what they asked.
 
@@ -2771,7 +2857,8 @@ Return JSON only:
  "card_decision": {{"verdict": "none", "card_id": 0}}{extra_fields}}}""" \
     + HANDOFF_RULE + KNOWLEDGE_RULE + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + STUDIO_RULE + NO_SECRETS_RULE \
     + _AUTOMATION_RULE.replace("{", "{{").replace("}", "}}") \
-    + chat_approval.SUPPORT_RULE.replace("{", "{{").replace("}", "}}")   # personas can set upgrade_request too
+    + chat_approval.SUPPORT_RULE.replace("{", "{{").replace("}", "}}") \
+    + clock.PROMPT_RULE                                                  # personas can set upgrade_request too
 
 
 def answer_persona_question(client_id: int, persona_id: str, message: str,
@@ -2942,12 +3029,13 @@ def _answer_persona_question(client_id: int, persona_id: str, persona: dict, mes
         _cards_payload(client_id, persona_id, payload, message)
 
     drafts = persona_id == "website"
+    ideas = persona_id == "google"       # the one lookup this specialist can start (core/keyword_ideas)
     system = PERSONA_SYSTEM_TEMPLATE.format(
         name=persona["name"], domain=persona["domain"],
         voice=persona["voice"], data_notes=persona["data_notes"],
-        action_exception=ARTICLE_EXCEPTION if drafts else "",
-        action_rule=ARTICLE_DRAFT_RULE if drafts else "",
-        extra_fields=ARTICLE_FIELD if drafts else "")
+        action_exception=ARTICLE_EXCEPTION if drafts else KEYWORD_IDEAS_EXCEPTION if ideas else "",
+        action_rule=ARTICLE_DRAFT_RULE if drafts else keyword_ideas.RULE if ideas else "",
+        extra_fields=ARTICLE_FIELD if drafts else keyword_ideas.FIELD if ideas else "")
     if persona_id in CONTENT_PERSONAS and not light:
         system = _with_content_context(client_id, system, payload)
     system = _with_governance(system, light)
@@ -2964,7 +3052,7 @@ def _answer_persona_question(client_id: int, persona_id: str, persona: dict, mes
             lambda: model_routing.routed_turn(
                 "specialist",
                 lambda model, last_try: safe_claude_json_call(
-                    cached_system(system), json.dumps(payload, ensure_ascii=False, default=str),
+                    cached_system(system), _model_data(payload, client),
                     max_tokens=CHAT_TURN_MAX_TOKENS, model=model, effort=CHAT_TURN_EFFORT,
                     client_id=client_id, cost_category="claude_support", retry_empty=last_try),
                 message=message, recent=history, client_id=client_id, decision=decision))
@@ -2992,6 +3080,10 @@ def _answer_persona_question(client_id: int, persona_id: str, persona: dict, mes
             return unavailable
         # The one action label (website persona only — see module docstring).
         # The model's reply is a holding line; code writes what the client sees.
+        if ideas:
+            seeds = keyword_ideas.seeds_of(result.get("keyword_ideas"))
+            if seeds:
+                return _keyword_ideas_turn(client_id, message, seeds, client)
         if drafts:
             brief = _article_brief(result.get("article_request"))
             if brief:

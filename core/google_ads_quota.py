@@ -35,6 +35,14 @@ is not read anywhere, so near midnight the two can disagree.
                     asked BEFORE anything is produced or sent.
 - `spend(n)`        counts n operations, alerts the owner at half, and raises
                     QuotaExceeded instead of letting the call go out.
+- `spend_planner(client_id)`  ONE CLIENT CANNOT EMPTY THE DAY FOR EVERYONE
+                    (2026-12-02): Keyword Planner is now called for the
+                    scenario, the Google page, the organic research and on
+                    request in chat. Each call made FOR a client is also
+                    counted on that client's own row and refused past
+                    PLANNER_PER_CLIENT_PER_DAY. The shared ceiling still
+                    counts every one of them (google_ads_service counts each
+                    request before it goes out).
 
 The counter FAILS OPEN (api_call_counters returns 0 when the database is
 down): on such a day nothing is counted, the alert does not fire and the
@@ -46,6 +54,8 @@ SERVICE_NAME = "google_ads_quota"
 PLATFORM = "google_ads"                 # the api_call_counters row
 OPERATIONS_PER_DAY = 15000              # our own guard on Operations a day, set by the owner on 2026-12-01 — change it HERE only.
 PROBE_KEY = "google_ads_planner_probe"  # app_settings: the last real Keyword Planner answer (one row, not per client)
+PLANNER_PER_CLIENT_PER_DAY = 100        # our own guard: Keyword Planner calls a day made for ONE client — change it HERE only.
+PLANNER_PLATFORM = "google_ads_planner:{client_id}"   # the api_call_counters row of one client's planner calls
 ALERT_SHARE = 0.5
 
 
@@ -57,6 +67,18 @@ class QuotaExceeded(RuntimeError):
         self.status, self.needed = status, needed
         super().__init__(f"Google Ads operations today: {status.get('used')} of {status.get('limit')} used, "
                          f"{status.get('remaining')} left, {needed} needed (the daily limit is shared by all clients)")
+
+
+class ClientPlannerLimit(QuotaExceeded):
+    """ONE client used its own share of Keyword Planner calls today. A
+    QuotaExceeded, so it is never recorded or reported as Google refusing."""
+
+    def __init__(self, client_id: int, used: int):
+        self.client_id = int(client_id)
+        RuntimeError.__init__(self, f"Keyword Planner calls for client {client_id} today: {used} of {PLANNER_PER_CLIENT_PER_DAY} "
+                                    f"(our own guard for one client; the shared daily ceiling is untouched)")
+        self.status, self.needed = {"known": True, "used": used, "limit": PLANNER_PER_CLIENT_PER_DAY,
+                                    "remaining": max(0, PLANNER_PER_CLIENT_PER_DAY - used)}, 1
 
 
 def day() -> str:
@@ -101,25 +123,36 @@ def _probe_db():
     return db()
 
 
-def record_planner(state: str, detail: str = "", by: str = ""):
+def record_planner(state: str, detail: str = "", by: str = "", call: dict = None):
     """Called by every real Keyword Planner call (the admin button, the
-    scenario model's read, the Google page's prices): `answered` or `refused`,
-    with Google's own message on a refusal. Never raises."""
+    scenario model's read, the Google page's prices, the volumes service, the
+    chat's keyword ideas): `answered` or `refused`, with Google's own message
+    on a refusal and the call's own facts (`call` = google_ads_service.
+    last_planner_call: when it was made, whether a developer-token header
+    went with it, the OAuth project number, Google's exact words).
+    THIS IS HISTORY: it is shown as the last recorded answer with its own
+    date, never in place of a live check. Never raises."""
     if state not in ("answered", "refused"):
         return
     try:
         from datetime import datetime, timezone
-        _probe_db().table("app_settings").upsert(
-            {"key": PROBE_KEY, "value": {"state": state, "at": datetime.now(timezone.utc).isoformat(),
-                                         "detail": str(detail or "")[:400], "by": str(by or "")[:60]},
-             "updated_at": datetime.now(timezone.utc).isoformat()}, on_conflict="key").execute()
+        call = call if isinstance(call, dict) else {}
+        now = datetime.now(timezone.utc).isoformat()
+        value = {"state": state, "at": str(call.get("called_at") or now), "detail": str(detail or "")[:400], "by": str(by or "")[:60],
+                 "method": str(call.get("method") or "")[:60], "google_said": str(call.get("google_said") or detail or "")[:600]}
+        for fact in ("developer_token_header_sent", "oauth_project_number"):
+            if fact in call:
+                value[fact] = call[fact]
+        _probe_db().table("app_settings").upsert({"key": PROBE_KEY, "value": value, "updated_at": now}, on_conflict="key").execute()
     except Exception as e:
         print(f"[{SERVICE_NAME}] planner answer not recorded ({type(e).__name__})")
 
 
 def planner_probe() -> dict:
     """{"state": "answered" | "refused" | "never_asked" | "unreadable", "at",
-    "detail", "by"} — a reading with its date, never an assertion."""
+    "detail", "by", + the call's facts when they were recorded} — THE LAST
+    RECORDED ANSWER, with its own date: history, never a live reading and
+    never an assertion."""
     try:
         rows = _probe_db().table("app_settings").select("value").eq("key", PROBE_KEY).limit(1).execute().data or []
     except Exception as e:
@@ -128,7 +161,12 @@ def planner_probe() -> dict:
     value = rows[0].get("value") if rows else None
     if not isinstance(value, dict) or value.get("state") not in ("answered", "refused"):
         return {"state": "never_asked"}
-    return {"state": value["state"], "at": value.get("at") or "", "detail": value.get("detail") or "", "by": value.get("by") or ""}
+    out = {"state": value["state"], "at": value.get("at") or "", "detail": value.get("detail") or "", "by": value.get("by") or "",
+           "history": True}
+    for fact in ("method", "google_said", "developer_token_header_sent", "oauth_project_number"):
+        if fact in value:
+            out[fact] = value[fact]
+    return out
 
 
 def require(needed: int = 1, count=_count) -> dict:
@@ -164,6 +202,35 @@ def after_call(count: int, alert=None):
               f"count: /admin/connections/.")
     except Exception as e:
         print(f"[{SERVICE_NAME}] alert not sent ({type(e).__name__})")
+
+
+def planner_used(client_id: int):
+    """Keyword Planner calls made for this client today, or None when the
+    tally cannot be read."""
+    try:
+        from core import api_call_counters
+        rows = (api_call_counters._db().table("api_call_counters").select("count")
+                .eq("platform", PLANNER_PLATFORM.format(client_id=int(client_id))).eq("call_date", day()).limit(1).execute().data or [])
+        return int(rows[0].get("count") or 0) if rows else 0
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] planner tally of client {client_id} unreadable ({type(e).__name__})")
+        return None
+
+
+def spend_planner(client_id: int, increment=None) -> int:
+    """Count ONE Keyword Planner call made for this client and return the
+    client's total today. ClientPlannerLimit INSTEAD of letting the call go
+    out when the client's own share is used. Called BEFORE the request; the
+    shared ceiling counts the same request separately. A counter that could
+    not be written returns 0 and the call goes out (it fails open, like the
+    shared tally)."""
+    if increment is None:
+        from core.api_call_counters import increment_call_counter
+        increment = lambda: increment_call_counter(PLANNER_PLATFORM.format(client_id=int(client_id)), window_days=1, day=day())   # noqa: E731
+    total = int(increment() or 0)
+    if total > PLANNER_PER_CLIENT_PER_DAY:
+        raise ClientPlannerLimit(client_id, total - 1)
+    return total
 
 
 def spend(operations: int = 1, count=_count, increment=None, alert=None) -> int:

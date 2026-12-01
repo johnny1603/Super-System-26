@@ -88,8 +88,10 @@ button { font-family:inherit; font-size:13px; background:var(--panel-2); color:v
     <div id="ytQuotaOut" class="muted" style="margin-top:10px;">טוען…</div>
   </div>
   <!-- Google Ads operations today: READ-ONLY (GET /api/admin/google-ads/quota, core/google_ads_quota).
-       One daily ceiling for the whole Cloud project, shared by every client. OUR count, on the server's date.
-       The check button asks Google once (one operation) what a client's connection really is. -->
+       One daily ceiling for the whole Cloud project, shared by every client. OUR count, on the server's date (UTC).
+       The check button asks Google once (one operation) what a client's connection really is.
+       The Keyword Planner button ALWAYS makes a live call; the stored last answer is HISTORY, shown below the
+       live answer with its own date. Every time on this card names its zone. -->
   <div class="card" id="gaQuota">
     <h2>Google Ads — פעולות היום (תקרה אחת לכל הלקוחות)</h2>
     <div class="muted">ספירה שלנו, לא נתון מגוגל. רמת הגישה שייכת לפרויקט בענן, לא למפתח מפתחים. קריאה = פעולה אחת; שינוי = פעולה לכל פריט בבקשה.</div>
@@ -105,7 +107,8 @@ button { font-family:inherit; font-size:13px; background:var(--panel-2); color:v
       <label class="muted" style="margin:0;">שאילתה <input type="text" id="gaKpQuery" value="נעלי כלה" style="width:200px;"></label>
       <button id="gaKpBtn">האם Keyword Planner פתוח? (פעולה אחת)</button>
     </div>
-    <div id="gaConnOut" class="muted" style="margin-top:10px;"></div>
+    <div id="gaConnOut" class="muted" style="margin-top:10px;">בדיקה חיה: עוד לא נעשתה בטעינה הזאת של הדף. הכפתור שואל את גוגל עכשיו.</div>
+    <div id="gaHistoryOut" class="muted" style="margin-top:14px;border-top:1px dashed currentColor;padding-top:8px;opacity:.8;"></div>
   </div>
   <!-- How long the intake really takes (core/intake_sla): READ-ONLY, measured in production. -->
   <div class="card" id="intakeTimes">
@@ -324,13 +327,33 @@ async function ytQuota() {
 ytQuota();
 // No access level is named here: what Google grants the project is not readable through the API.
 // What IS shown is the last time Keyword Planner was really asked, and what it answered.
-function gaPlannerLine(p) {
+// ONE CLOCK RULE: stored times are UTC; on screen every time names its zone, never a bare hour.
+function gaStamp(iso) {
+  const d = iso ? new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : iso + "Z") : null;
+  if (!d || isNaN(d.getTime())) return "זמן לא ידוע";
+  const il = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(d);
+  // the admin may sit in a third zone: their own clock is shown too, named
+  const mine = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  const here = mine && mine !== "Asia/Jerusalem" && mine !== "UTC"
+    ? ` · ${new Intl.DateTimeFormat("en-GB", { timeZone: mine, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d)} (${mine})` : "";
+  return `${il} (שעון ישראל) · ${d.toISOString().slice(0, 19).replace("T", " ")} UTC${here}`;
+}
+// The four facts of ONE Keyword Planner call: when, developer-token header yes/no (never the value),
+// the OAuth project number, Google's exact words.
+function gaCallFacts(c) {
+  c = c || {};
+  const header = c.developer_token_header_sent === true ? "כן" : c.developer_token_header_sent === false ? "לא" : "לא נרשם";
+  return `<div>שעת הקריאה: <bdi dir="ltr">${esc(gaStamp(c.called_at || c.at))}</bdi></div>
+    <div>כותרת developer-token נשלחה: <b>${header}</b> · מספר הפרויקט של אישורי ה-OAuth: <bdi dir="ltr">${esc(c.oauth_project_number || "לא נרשם")}</bdi>${c.method ? ` · <bdi dir="ltr">${esc(c.method)}</bdi>` : ""}</div>
+    <div>המילים של גוגל: <code dir="ltr">${esc(c.google_said || c.detail || "לא נרשמו")}</code></div>`;
+}
+// HISTORY, never a live reading: the last recorded answer, labelled as such, with its own date.
+function gaPlannerHistory(p) {
   p = p || {};
-  const when = p.at ? new Date(p.at).toLocaleString("he-IL") : "";
-  if (p.state === "answered") return `Keyword Planner: Google ענתה לאחרונה ב-${esc(when)}`;
-  if (p.state === "refused") return `Keyword Planner: Google סירבה לאחרונה ב-${esc(when)}`;
-  if (p.state === "unreadable") return "Keyword Planner: התיעוד של הבדיקה האחרונה לא נקרא";
-  return "Keyword Planner: עוד לא נשאלה אף פעם מהמערכת הזו";
+  const head = "<b>היסטוריה, לא בדיקה חיה</b> — התשובה האחרונה של Keyword Planner שנרשמה אצלנו";
+  if (p.state === "unreadable") return `${head}: התיעוד לא נקרא.`;
+  if (p.state !== "answered" && p.state !== "refused") return `${head}: אין. המערכת הזאת עוד לא שאלה את Keyword Planner.`;
+  return `${head}: ${p.state === "answered" ? "Google ענתה" : "Google סירבה"}${p.by ? ` · מי שאל: <bdi dir="ltr">${esc(p.by)}</bdi>` : ""}${gaCallFacts(p)}`;
 }
 async function gaQuota() {
   const out = document.getElementById("gaQuotaOut");
@@ -338,9 +361,11 @@ async function gaQuota() {
     const d = await api("/api/admin/google-ads/quota");
     if (!d.known) { out.textContent = "לא הצלחתי לקרוא את הספירה של היום — אין מספר להציג."; return; }
     out.innerHTML = `<div style="margin-top:6px;"><span style="font-size:1.2em;">פעולות: נשארו <b>${esc(d.remaining)}</b></span>
-      · נוצלו ${esc(d.used)} מתוך ${esc(d.limit)} ביום (התקרה היא מגבלה שלנו, לא קריאה מגוגל) · ${gaPlannerLine(d.planner)} · ${esc(Math.round((d.share || 0) * 100))}%
+      · נוצלו ${esc(d.used)} מתוך ${esc(d.limit)} ביום (התקרה היא מגבלה שלנו, לא קריאה מגוגל) · ${esc(Math.round((d.share || 0) * 100))}%
       ${d.used >= d.alert_at ? '<span class="badge">עברנו חצי — נשלחה התראה</span>' : ""}</div>
-      <div style="margin-top:6px;">יום הספירה: <span dir="ltr">${esc(d.day)}</span> (שעון השרת)</div>`;
+      <div style="margin-top:6px;">יום הספירה: <span dir="ltr">${esc(d.day)}</span> (UTC, שעון השרת) · ללקוח אחד: עד ${esc(d.planner_per_client_per_day)} קריאות Keyword Planner ביום (מגבלה שלנו)</div>
+      <div style="margin-top:6px;">מה נשלח עכשיו מהשירות הזה: כותרת developer-token — <b>${d.now && d.now.developer_token_header_sent ? "כן" : "לא"}</b> · מספר הפרויקט של אישורי ה-OAuth: <bdi dir="ltr">${esc((d.now || {}).oauth_project_number || "לא ידוע")}</bdi></div>`;
+    document.getElementById("gaHistoryOut").innerHTML = gaPlannerHistory(d.planner);
   } catch (e) { out.textContent = e.message === "auth" ? "" : "הטעינה נכשלה — לנסות שוב"; }
 }
 gaQuota();
@@ -368,6 +393,7 @@ async function gaConnection() {
     const s = GA_STATE[d.state] || ["warn", d.state];
     out.innerHTML = `<div>לקוח ${esc(d.client_id)}: <span class="badge ${s[0]}">${esc(s[1])}</span></div>
       ${d.customer_id ? `<div>חשבון שמור: <bdi dir="ltr">${esc(d.customer_id)}</bdi>${d.account_name ? " · " + esc(d.account_name) : ""}${d.account_status ? ` · <span dir="ltr">${esc(d.account_status)}</span>` : ""}</div>` : ""}
+      ${d.state === "authorised_readable" ? `<div>המטבע שהחשבון מדווח בו (נקרא מגוגל עכשיו): <b dir="ltr">${esc(d.currency || "לא חזר")}</b></div>` : ""}
       ${d.error ? `<div dir="ltr" style="text-align:left;">error: <code>${esc(d.error)}</code></div>` : ""}
       ${GA_NEXT[d.state] ? `<div style="margin-top:6px;">מה צריך: ${esc(GA_NEXT[d.state])}</div>` : ""}`;
     gaQuota();
@@ -384,12 +410,17 @@ async function gaKeywordPlanner() {
   try {
     const d = await api("/api/admin/google-ads/keyword-planner?client_id=" + cid + "&q=" + encodeURIComponent(q));
     const n = v => v === null || v === undefined ? "—" : esc(v);
+    const live = `<div><b>בדיקה חיה</b> — הקריאה נעשתה עכשיו, לא נקראה מתיעוד${d.customer_id ? ` · חשבון <bdi dir="ltr">${esc(d.customer_id)}</bdi>` : ""}</div>`;
     if (d.state === "answered") {
-      const rows = (d.ideas || []).map(i => `<tr><td>${esc(i.keyword)}</td><td>${n(i.monthly_searches)}</td><td dir="ltr">${esc(i.competition || "—")}</td><td>${n(i.low_bid)}</td><td>${n(i.high_bid)}</td></tr>`).join("");
-      out.innerHTML = `<div><span class="badge ok">Google ענתה — Keyword Planner פתוח לפרויקט</span> · ישראל, עברית${d.exact ? "" : " · השאילתה עצמה לא חזרה ברשימה"}</div>
-        ${rows ? `<table style="margin-top:8px;"><tr><th>ביטוי</th><th>חיפושים בחודש</th><th>תחרות</th><th>הצעה נמוכה</th><th>הצעה גבוהה</th></tr>${rows}</table><div>ההצעות במטבע של החשבון.</div>` : "<div>Google ענתה בלי אף ביטוי לשאילתה הזאת.</div>"}`;
+      const cur = d.currency ? esc(d.currency) : "";
+      const rows = (d.ideas || []).map(i => `<tr><td>${esc(i.keyword)}</td><td>${n(i.monthly_searches)}</td><td dir="ltr">${esc(i.competition || "—")}</td><td dir="ltr">${n(i.low_bid)}${i.low_bid != null && cur ? " " + cur : ""}</td><td dir="ltr">${n(i.high_bid)}${i.high_bid != null && cur ? " " + cur : ""}</td></tr>`).join("");
+      out.innerHTML = `${live}<div><span class="badge ok">Google ענתה — Keyword Planner פתוח לפרויקט</span> · ישראל, עברית${d.exact ? "" : " · השאילתה עצמה לא חזרה ברשימה (אין לה נתונים)"}</div>
+        ${gaCallFacts(d.call)}
+        ${rows ? `<table style="margin-top:8px;"><tr><th>ביטוי</th><th>חיפושים בחודש</th><th>תחרות</th><th>הצעה נמוכה</th><th>הצעה גבוהה</th></tr>${rows}</table><div>${cur ? `ההצעות ב-<b dir="ltr">${cur}</b>, המטבע שהחשבון מדווח בו (נקרא מגוגל). שום דבר לא הומר.` : "<b>המטבע של החשבון לא נקרא</b>, אז המספרים בעמודות ההצעה בלי מטבע ידוע. לא להשתמש בהם כשקלים."}</div>` : "<div>Google ענתה בלי אף ביטוי לשאילתה הזאת.</div>"}`;
     } else if (d.state === "refused") {
-      out.innerHTML = `<div><span class="badge warn">Google סירבה</span> · זו התשובה שלה, מילה במילה:</div><div dir="ltr" style="text-align:left;"><code>${esc(d.error)}</code></div>`;
+      out.innerHTML = `${live}<div><span class="badge warn">Google סירבה או שהקריאה לא הושלמה</span></div>${gaCallFacts(d.call)}<div dir="ltr" style="text-align:left;"><code>${esc(d.error)}</code></div>`;
+    } else if (d.state === "not_sent") {
+      out.innerHTML = `<div><span class="badge warn">הקריאה לא יצאה לגוגל</span> · המגבלה היומית שלנו עצרה אותה. גוגל לא סירבה לכלום.</div><div dir="ltr" style="text-align:left;"><code>${esc(d.error)}</code></div>`;
     } else {
       out.textContent = d.state === "not_connected" ? "ללקוח הזה אין חיבור Google Ads עם חשבון נבחר — אי אפשר לשאול דרכו." : "לא הצלחתי לקרוא את החיבור השמור" + (d.error ? " (" + d.error + ")" : "");
     }

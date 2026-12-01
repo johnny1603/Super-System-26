@@ -16,6 +16,9 @@ never writes new claims into the reply.
    already have an account?" while TikTok IS connected (client 27, nine times):
    a sentence offering to connect a channel whose LIVE state is connected is
    dropped (core/connection_catalog.live_state).
+4. lanes (`lane_payload`, `card_allowed`, `drop_organic_pitch`) — the
+   paid-search specialist never presents the organic plan and never offers
+   the organic package (2026-12-02); a package is the account manager's.
 
 Patterns live in per-language tables (he, en, fr, ar, ru) and are matched in
 every language at once: a client may write in one language and be answered in
@@ -203,3 +206,79 @@ def drop_connected_offers(client_id: int, reply: str, is_live=None) -> tuple:
         return drop
     out, dropped = _drop(reply, kill)
     return (out, sorted(hit)) if dropped and out.strip() else (reply, [])
+
+
+# ─── 4. lanes: who owns organic, and who sells a package (2026-12-02) ────────
+# The paid-search specialist (יואב, persona "google") supplies keyword volumes
+# as a SERVICE. The organic plan, the choice of phrases and everything the
+# client reads about organic belong to the website specialist (אורי). A package
+# or a price is offered by the account manager, never by a channel specialist.
+# On 2026-12-02 יואב presented the organic plan and pitched the organic package
+# at its monthly price: he runs neither.
+ORGANIC_OWNER = "website"
+ORGANIC_BLOCKS = ("organic_plan", "seo_report")                 # data the paid-search specialist is not handed
+ORGANIC_CARDS = ("advance_organic_plan", "approve_organic_keywords", "build_seo_report", "upgrade_to_organic")
+PACKAGE_CARDS = ("upgrade_to_organic",)                         # the account manager's ("general") only
+NO_ORGANIC = ("google",)                                        # personas that never present organic
+ORGANIC_WORD = {
+    "he": r"אורגני|קידום אתרים|\bSEO\b",
+    "en": r"\borganic\b|\bSEO\b",
+    "fr": r"organique|référencement naturel|\bSEO\b",
+    "ar": r"عضوي|تحسين محركات البحث|التحسين المجاني",
+    "ru": r"органическ|\bSEO\b",
+}
+# A plan, a package or a price in the same sentence as the organic word
+ORGANIC_OFFER = {
+    "he": r"חביל|תוכני(?:ת|ות)|תכני(?:ת|ות)|אסטרטגי|₪|ש\"ח|שקל|לחודש|שדרוג|לשדרג|להוסיף|נוסיף|מציע|השלב|שלבים",
+    "en": r"\bpackage|\bplan\b|strategy|₪|shekel|\bILS\b|a month|per month|monthly|upgrade|\badd\b|\boffer|\bstep",
+    "fr": r"forfait|formule|\bplan\b|stratégie|₪|par mois|mensuel|ajouter|\boffre|étape",
+    "ar": r"باقة|خطة|استراتيجي|₪|شهري|ترقية|إضافة|عرض|مرحلة",
+    "ru": r"пакет|план|стратеги|₪|в месяц|ежемесячн|расшир|добав|предлож|этап",
+}
+ORGANIC_LANE_LINE = {
+    "he": "קידום אורגני הוא התחום של אורי, והוא זה שמציג אותו. שינוי בחבילה סוגרים מול מנהל הלקוח שלכם.",
+    "en": "Organic search is Uri's area, and he is the one who presents it. A change to your package is settled with your account manager.",
+    "fr": "Le référencement naturel est le domaine d'Uri, et c'est lui qui le présente. Un changement de formule se règle avec votre responsable de compte.",
+    "ar": "الظهور في نتائج البحث غير المدفوعة هو مجال أوري، وهو من يعرضه. أي تغيير في الباقة يُتفق عليه مع مدير حسابكم.",
+    "ru": "Органическое продвижение ведёт Ури, и представляет его он. Изменение пакета согласуется с вашим менеджером.",
+}
+
+
+def lane_payload(persona_id: str, part: dict) -> dict:
+    """The account data without what belongs to another specialist's lane:
+    the paid-search specialist is not handed the organic plan or the organic
+    report, so he has nothing of them to present. Changes `part` in place."""
+    if persona_id in NO_ORGANIC:
+        for key in ORGANIC_BLOCKS:
+            part.pop(key, None)
+        part["organic_lane"] = ("Organic search (the organic plan, the keyword choice, the organic report, anything the client "
+                                "reads about organic) is Uri's, the website specialist. You do not present it, summarise it or "
+                                "offer it. Keyword Planner volumes are a service you supply to him, nothing more.")
+    return part
+
+
+def card_allowed(persona_id: str, card: str) -> bool:
+    """May this chat propose this card? Organic cards: not the paid-search
+    specialist. A package offer: the account manager only."""
+    persona_id = persona_id or "general"
+    if card in PACKAGE_CARDS and persona_id != "general":
+        return False
+    return not (card in ORGANIC_CARDS and persona_id in NO_ORGANIC)
+
+
+def is_organic_offer(text: str) -> bool:
+    return _any(ORGANIC_WORD, text) and _any(ORGANIC_OFFER, text)
+
+
+def drop_organic_pitch(persona_id: str, reply: str, lang: str = "he") -> tuple:
+    """(reply, dropped). From a persona that does not own organic: every
+    sentence that presents an organic plan, package or price is removed, and
+    ONE fixed line says whose it is (the only text this module ever adds: it
+    states a lane, not a fact about the account)."""
+    if persona_id not in NO_ORGANIC or not reply:
+        return reply, 0
+    out, dropped = _drop(reply, is_organic_offer)
+    if not dropped:
+        return reply, 0
+    line = ORGANIC_LANE_LINE.get(lang) or ORGANIC_LANE_LINE["he"]
+    return (f"{out}\n\n{line}" if out.strip() else line), dropped

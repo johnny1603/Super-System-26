@@ -273,23 +273,59 @@ def research_keywords(client_id: int, lang: str = None) -> dict:
             candidates = clean_candidates((raw or {}).get("candidates"), words, real)
         except Exception as e:
             print(f"[{SERVICE_NAME}] client {client_id}: real volumes unavailable ({type(e).__name__})")
+    volumes = {}
     if not real and lang == "he":
-        # Google Keyword Planner through the client's OWN connected Google Ads account (Israel, Hebrew)
-        try:
-            from agents import google_ads_agent
-            real = google_ads_agent.keyword_volumes(client_id, [c["keyword"] for c in candidates])
-            if real:
-                candidates = clean_candidates((raw or {}).get("candidates"), words, real)
-        except Exception as e:
-            print(f"[{SERVICE_NAME}] client {client_id}: planner volumes unavailable ({type(e).__name__})")
-            real = {}
+        # THIS RESEARCH IS OURS (the organic plan, the website specialist's). The volumes are a SERVICE of
+        # the Google Ads agent: Keyword Planner through the client's OWN connected account (Israel, Hebrew).
+        # What the call did is kept beside the research — a refusal is never a silent "no volumes".
+        real, volumes = _planner_volumes(client_id, [c["keyword"] for c in candidates])
+        if real:
+            candidates = clean_candidates((raw or {}).get("candidates"), words, real)
     if not candidates:
         raise PlanError("no_candidates")
     value["research"] = {"built_at": _now().isoformat(), "candidates": candidates,
                          "basis": "measured" if real else "judgment"}
+    if volumes:
+        value["research"]["volumes"] = volumes
     value.pop("approved", None)          # a new research = a new choice
     value.pop("strategy", None)
     return _store(client_id, value)
+
+
+VOLUME_STATES_FAILED = ("refused", "not_sent", "unknown", "error")
+
+
+def _volumes_alert(lines: list):
+    from core.agent_base import agent_alert
+    agent_alert(SERVICE_NAME, lines)
+
+
+def _planner_volumes(client_id: int, keywords: list) -> tuple:
+    """({phrase: {"volume", "competition"}}, the record of what the call did).
+    The record: {"source", "state", "asked", "measured", "no_data": [phrases
+    Google gave no count for — they stay an estimate, marked as one],
+    "error": Google's exact words, "at"}. A call that failed is stored as
+    failed, said to the owner, and leaves every volume an estimate."""
+    record = {"source": "google_keyword_planner", "at": _now().isoformat(), "asked": len(keywords), "measured": 0, "no_data": []}
+    try:
+        from agents import google_ads_agent
+        got = google_ads_agent.keyword_volumes(client_id, keywords)
+    except Exception as e:
+        got = {"state": "error", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    if not isinstance(got, dict):
+        got = {"state": "error", "error": "unexpected answer"}
+    rows = got.get("rows") if isinstance(got.get("rows"), dict) else {}
+    record.update(state=str(got.get("state") or "error"), measured=len(rows), no_data=list(got.get("no_data") or [])[:MAX_CANDIDATES])
+    if got.get("error"):
+        record["error"] = str(got["error"])[:400]
+    if record["state"] in VOLUME_STATES_FAILED:
+        print(f"[{SERVICE_NAME}] client {client_id}: planner volumes NOT read ({record['state']}): {record.get('error', '')}")
+        try:
+            _volumes_alert([f"client {client_id}: the organic keyword research asked Google Keyword Planner for volumes and got none "
+                            f"({record['state']}): {record.get('error', '')[:300]} — every volume in this research is an estimate"])
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] client {client_id}: volumes alert not sent ({type(e).__name__})")
+    return rows, record
 
 
 def approve(client_id: int, keywords: list) -> dict:
@@ -486,6 +522,14 @@ def prompt_block(client_id: int) -> dict:
            "research_done": bool(value.get("research")),
            "approved_keywords": approved_keywords(client_id) if (value.get("approved") or {}) else [],
            "real_data_on": (value.get("research") or {}).get("basis") == "measured"}
+    volumes = (value.get("research") or {}).get("volumes") or {}
+    if volumes:
+        # what the volumes call really did: a refusal or a phrase with no data is SAID, never filled with an estimate
+        out["volumes_read"] = {"state": volumes.get("state"), "asked": volumes.get("asked"), "measured": volumes.get("measured"),
+                               "no_data_phrases": volumes.get("no_data") or [], "at": str(volumes.get("at") or "")[:19],
+                               "rule": ("state 'answered': monthly_searches on a candidate is Google's figure; a phrase in "
+                                        "no_data_phrases has NO figure from Google — say 'אין נתונים' for it and never give a number. "
+                                        "Any other state: the call failed, every volume is our estimate, and you say so.")}
     if value.get("research") and step == "approve":
         out["candidates"] = [{k: c.get(k) for k in ("keyword", "source", "intent", "volume", "competition", "monthly_searches")}
                              for c in value["research"]["candidates"]]

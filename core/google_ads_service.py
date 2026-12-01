@@ -17,8 +17,11 @@ Auth model (deliberate — see .claude/skills/google-ads/SKILL.md):
 
 Business logic lives in agents/google_ads_agent.py — this module only talks HTTP.
 """
+import json
 import os
+import threading
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 import httpx
@@ -330,6 +333,66 @@ ISRAEL = "geoTargetConstants/2376"
 KEYWORD_IDEAS_MAX = 20
 
 
+# ─── Every Keyword Planner call is dated, described and logged (2026-12-02) ──
+# A refusal could not be dated: 48-72 hours of logs held no line for
+# generateKeywordIdeas or PERMISSION_DENIED, and the admin page showed a stored
+# answer where a live one was expected. So each call, success or failure,
+# leaves ONE log line and one record with the same four facts: when it was
+# made, whether a developer-token header went with it (yes / no, never the
+# value), the project number the OAuth credentials belong to, and Google's
+# exact words.
+
+_planner_local = threading.local()
+
+
+def call_facts() -> dict:
+    """What a Google Ads call of this process carries. No secret and no value
+    of one: the project number is the public prefix of the OAuth client id
+    (it is in every consent URL)."""
+    try:
+        prefix = str(get_key("GOOGLE_OAUTH_CLIENT_ID") or "").split("-")[0]
+    except Exception:
+        prefix = ""
+    return {"developer_token_header_sent": bool(os.environ.get("GOOGLE_ADS_DEVELOPER_TOKEN", "").strip()),
+            "oauth_project_number": prefix if prefix.isdigit() else "unknown"}
+
+
+def last_planner_call() -> dict:
+    """The Keyword Planner call THIS thread made last: {"method", "called_at"
+    (UTC), "ok", "google_said", "developer_token_header_sent",
+    "oauth_project_number"}; {} when it made none."""
+    return dict(getattr(_planner_local, "call", None) or {})
+
+
+def _planner_call(method: str, refresh_token: str, customer_id: str, body: dict) -> dict:
+    """ONE Keyword Planner request. Counted before it goes out (our own guard
+    may refuse it: then nothing is sent and nothing is logged as a call).
+    Returns the parsed body; a refusal is raised with Google's own message."""
+    _planner_local.call = {}
+    _count_operation()
+    call = {"method": method, "called_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "ok": False,
+            "google_said": "", **call_facts()}
+    try:
+        response = httpx.post(f"{ADS_BASE_URL}/customers/{customer_id}:{method}", headers=_headers(refresh_token),
+                              json=body, timeout=TIMEOUT)
+        if response.status_code == 200:
+            data = response.json()
+            call.update(ok=True, google_said=f"200 OK, {len(data.get('results') or [])} result(s)")
+            return data
+        call["google_said"] = _ads_error_message(response)
+        return _check(response, method)
+    except Exception as e:
+        if not call["google_said"]:
+            # the call did not complete (network, timeout, token refresh): said as that, never as an answer of Google's
+            call["google_said"] = f"no answer from Google: {type(e).__name__}: {str(e)[:300]}"
+        raise
+    finally:
+        _planner_local.call = call
+        print(f"[google_ads_service] keyword_planner call={method} at={call['called_at']} ok={'yes' if call['ok'] else 'no'} "
+              f"developer_token_header={'yes' if call['developer_token_header_sent'] else 'no'} "
+              f"oauth_project={call['oauth_project_number']} google_said={json.dumps(call['google_said'], ensure_ascii=False)}")
+
+
 def generate_keyword_ideas(refresh_token: str, customer_id: str, keywords: list,
                            language: str = HEBREW, geo: str = ISRAEL) -> list:
     """Keyword Planner (KeywordPlanIdeaService.GenerateKeywordIdeas): Google
@@ -338,17 +401,12 @@ def generate_keyword_ideas(refresh_token: str, customer_id: str, keywords: list,
     answers it is known only by asking: a refusal is raised with Google's own
     message like any other Ads error (never a guessed zero).
     Read-only: nothing is created in the account."""
-    _count_operation()
-    response = httpx.post(
-        f"{ADS_BASE_URL}/customers/{customer_id}:generateKeywordIdeas",
-        headers=_headers(refresh_token),
-        json={"language": language, "geoTargetConstants": [geo], "keywordPlanNetwork": "GOOGLE_SEARCH",
-              "keywordSeed": {"keywords": [str(k)[:80] for k in list(keywords)[:KEYWORD_IDEAS_MAX]]},
-              "pageSize": KEYWORD_IDEAS_MAX},
-        timeout=TIMEOUT,
-    )
+    data = _planner_call("generateKeywordIdeas", refresh_token, customer_id,
+                         {"language": language, "geoTargetConstants": [geo], "keywordPlanNetwork": "GOOGLE_SEARCH",
+                          "keywordSeed": {"keywords": [str(k)[:80] for k in list(keywords)[:KEYWORD_IDEAS_MAX]]},
+                          "pageSize": KEYWORD_IDEAS_MAX})
     ideas = []
-    for item in _check(response, "generateKeywordIdeas").get("results", [])[:KEYWORD_IDEAS_MAX]:
+    for item in data.get("results", [])[:KEYWORD_IDEAS_MAX]:
         m = item.get("keywordIdeaMetrics") or {}
         number = lambda key: int(m[key]) if str(m.get(key) or "").lstrip("-").isdigit() else None   # noqa: E731
         ideas.append({"keyword": item.get("text", ""), "monthly_searches": number("avgMonthlySearches"),
@@ -379,15 +437,10 @@ def keyword_metrics(refresh_token: str, customer_id: str, keywords: list,
     asked = asked[:KEYWORD_METRICS_MAX]
     if not asked:
         return {}
-    _count_operation()
-    response = httpx.post(
-        f"{ADS_BASE_URL}/customers/{customer_id}:generateKeywordHistoricalMetrics",
-        headers=_headers(refresh_token),
-        json={"keywords": asked, "language": language, "geoTargetConstants": [geo], "keywordPlanNetwork": "GOOGLE_SEARCH"},
-        timeout=TIMEOUT,
-    )
+    data = _planner_call("generateKeywordHistoricalMetrics", refresh_token, customer_id,
+                         {"keywords": asked, "language": language, "geoTargetConstants": [geo], "keywordPlanNetwork": "GOOGLE_SEARCH"})
     out = {}
-    for item in _check(response, "generateKeywordHistoricalMetrics").get("results", []):
+    for item in data.get("results", []):
         m = item.get("keywordMetrics") or {}
         number = lambda key: int(m[key]) if str(m.get(key) or "").lstrip("-").isdigit() else None   # noqa: E731
         row = {"monthly_searches": number("avgMonthlySearches"), "competition": m.get("competition") or "",

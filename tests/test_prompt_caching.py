@@ -145,7 +145,7 @@ class CallSites(unittest.TestCase):
         s = " ".join(_src("agents", "support_agent.py").split())
         self.assertIn("safe_claude_json_call( cached_system(_with_governance(SYSTEM + manager_line, light)), user_message", s)
         self.assertIn("claude_web_search_call(cached_system(SEARCH_SYSTEM + manager_line), search_payload", s)
-        self.assertIn("safe_claude_json_call( cached_system(system), json.dumps(payload", s)
+        self.assertIn("safe_claude_json_call( cached_system(system), _model_data(payload", s)
 
     def test_interview_client_data_is_outside_the_cached_part(self):
         s = _src("agents", "interview_agent.py")

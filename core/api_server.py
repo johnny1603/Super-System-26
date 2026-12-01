@@ -3139,8 +3139,12 @@ def admin_google_ads_quota(request: Request):
     # (our own tally, core/google_ads_quota) — what is left for ALL clients. No Google call.
     _require_admin(request)
     from core import google_ads_quota
-    # + the last time Keyword Planner was really asked and what it answered (a dated reading, not a claimed access level)
-    return {"success": True, "data": {**google_ads_quota.status(), "planner": google_ads_quota.planner_probe()}}
+    # + HISTORY: the last recorded Keyword Planner answer with its own date and call facts. Never a live reading:
+    # the page shows it below the live answer and labels it as history.
+    from core import google_ads_service
+    return {"success": True, "data": {**google_ads_quota.status(), "planner": google_ads_quota.planner_probe(),
+                                      "planner_per_client_per_day": google_ads_quota.PLANNER_PER_CLIENT_PER_DAY,
+                                      "now": google_ads_service.call_facts()}}
 
 @app.get("/api/admin/google-ads/connection")
 def admin_google_ads_connection(request: Request, client_id: int = 27):
@@ -3153,9 +3157,9 @@ def admin_google_ads_connection(request: Request, client_id: int = 27):
 
 @app.get("/api/admin/google-ads/keyword-planner")
 def admin_google_ads_keyword_planner(request: Request, client_id: int = 27, q: str = ""):
-    # Does Google answer Keyword Planner for our project today? Known only by asking. ONE operation with
-    # this client's stored consent: the ideas for one query, or Google's refusal verbatim
-    # (google_ads_agent.keyword_planner_probe). Read-only. Never returns a token. Plain `def`: a Google call.
+    # Does Google answer Keyword Planner NOW? ALWAYS a live call with this client's stored consent, never a stored
+    # result: the ideas, or Google's refusal verbatim, with the call's time, developer-token header yes/no, the OAuth
+    # project number and Google's words (google_ads_agent.keyword_planner_probe). Read-only. Never returns a token.
     _require_admin(request)
     from agents.google_ads_agent import keyword_planner_probe
     return {"success": True, "data": keyword_planner_probe(client_id, q)}

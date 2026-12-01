@@ -319,7 +319,7 @@ class Persona(unittest.TestCase):
         template = template[:template.index("\ndef ")]
         self.assertNotRegex(template, r"\{model|haiku|sonnet|opus")
         self.assertIn('lambda model, last_try: safe_claude_json_call(\n'
-                      '                    cached_system(system), json.dumps(payload', body)
+                      '                    cached_system(system), _model_data(payload', body)
 
     def test_same_prompt_on_escalation(self):
         seen = []

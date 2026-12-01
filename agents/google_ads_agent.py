@@ -298,7 +298,7 @@ def connection_info(client_id: int) -> dict:
     return info
 
 
-_PROBE_GAQL = "SELECT customer.id, customer.descriptive_name, customer.status FROM customer"
+_PROBE_GAQL = "SELECT customer.id, customer.descriptive_name, customer.status, customer.currency_code FROM customer"
 # What the CLIENT has to do, per state (admin reads it; plain English, no token, no secret)
 _PROBE_NEXT = {
     "never_authorised": "The client signs in to their dashboard, opens the connections page and presses "
@@ -346,55 +346,117 @@ def connection_probe(client_id: int) -> dict:
         return answer("authorised_errors", error=str(e)[:400], error_type=type(e).__name__, **stored)
     google_ads_health.record_ok(client_id, grant)
     customer = (rows[0] if rows else {}).get("customer", {})
+    # the currency the account reports in, as Google just said it (never assumed)
     return answer("authorised_readable", account_name=customer.get("descriptiveName", ""),
-                  account_status=customer.get("status", "UNKNOWN"), **stored)
+                  account_status=customer.get("status", "UNKNOWN"), currency=customer.get("currencyCode", ""), **stored)
 
 
-def keyword_planner_probe(client_id: int, query: str) -> dict:
-    """Does Google answer Keyword Planner for us today? Known only by asking:
-    ONE live operation with one client's stored consent: `answered` (with the
-    ideas — searches a month in Israel, Hebrew, and the bid range in the
-    account's currency), `refused` (Google's own message, verbatim; nothing
-    is concluded from it here) or `not_connected`. The answer is recorded
-    with its date (google_ads_quota.record_planner). Never returns a token.
-    Never raises."""
-    query = " ".join(str(query or "").split())[:80]
-    base = {"client_id": int(client_id), "query": query, "market": "Israel, Hebrew, Google Search"}
-    if not query:
-        return {**base, "state": "no_query"}
+def _planner_ready(client_id: int):
+    """(row, customer_id, None) when a Keyword Planner call can be made through
+    this client's own stored consent, else (None, "", why): `not_connected`,
+    or `unknown:<error type>` when the stored connection could not be read."""
     try:
         row = _stored_row(client_id)
     except Exception as e:
-        return {**base, "state": "unknown", "error": f"the stored connection could not be read ({type(e).__name__})"}
+        return None, "", f"unknown:{type(e).__name__}"
     customer_id = str(row.get("account_id") or "")
     if not row.get("access_token") or not customer_id or row.get("status") == PENDING_STATUS:
-        return {**base, "state": "not_connected"}
-    try:
-        ideas = gads.generate_keyword_ideas(row["access_token"], customer_id, [query])
-    except Exception as e:
-        # Google's own message (or ours, e.g. the daily operations limit): no token is ever in it
-        _planner_answered(False, e, "admin probe")
-        return {**base, "state": "refused", "error": str(e)[:600], "error_type": type(e).__name__}
-    _planner_answered(True, None, "admin probe")
-    money = lambda micros: round(micros / 1_000_000, 2) if isinstance(micros, int) else None   # noqa: E731
-    return {**base, "state": "answered", "bids_in": "the account's own currency",
-            "exact": next((i for i in ideas if i["keyword"].strip() == query), None) is not None,
-            "ideas": [{"keyword": i["keyword"], "monthly_searches": i["monthly_searches"],
-                       "competition": i["competition"], "low_bid": money(i["low_bid_micros"]),
-                       "high_bid": money(i["high_bid_micros"])} for i in ideas]}
+        return None, "", "not_connected"
+    return row, customer_id, None
+
+
+def _planner_failure(error) -> dict:
+    """A Keyword Planner call that gave no figures, said as what it was:
+    `not_sent` = OUR daily guard stopped it before Google was asked (Google
+    refused nothing); `refused` = Google answered with an error, or the call
+    did not complete. `error` is the exact text; `call` the four facts."""
+    from core import google_ads_quota
+    if isinstance(error, google_ads_quota.QuotaExceeded):
+        return {"state": "not_sent", "error": str(error)[:600], "error_type": type(error).__name__}
+    return {"state": "refused", "error": str(error)[:600], "error_type": type(error).__name__, "call": gads.last_planner_call()}
 
 
 def _planner_answered(ok: bool, error, by: str):
-    """Record what Keyword Planner really did, with its date. Our own daily
-    guard refusing is not Google refusing, and is not recorded as one."""
+    """Record what Keyword Planner really did, with the call's own time and
+    facts. Our own daily guard refusing is not Google refusing, and is not
+    recorded as one."""
     from core import google_ads_quota
     if error is not None and isinstance(error, google_ads_quota.QuotaExceeded):
         return
-    google_ads_quota.record_planner("answered" if ok else "refused", "" if ok else str(error), by)
+    google_ads_quota.record_planner("answered" if ok else "refused", "" if ok else str(error), by, gads.last_planner_call())
 
 
 _CURRENCY_GAQL = "SELECT customer.currency_code FROM customer"
 PLANNER_CURRENCY = "ILS"
+CURRENCY_CACHE_SECONDS = 86400
+_currency_cache = {}     # customer_id -> (read_at, code)
+
+
+def _currency(row: dict, customer_id: str) -> str:
+    """The currency the account reports in, READ from the account (never
+    assumed, never converted). One operation, remembered for a day per
+    account. Raises when Google does not answer."""
+    hit = _currency_cache.get(customer_id)
+    if hit and hit[0] > time.time() - CURRENCY_CACHE_SECONDS:
+        return hit[1]
+    found = gads.search(row["access_token"], customer_id, _CURRENCY_GAQL)
+    code = str(((found[0] if found else {}).get("customer") or {}).get("currencyCode") or "")
+    if code:
+        _currency_cache[customer_id] = (time.time(), code)
+    return code
+
+
+def account_currency(client_id: int) -> dict:
+    """{"currency": "ILS" | ..., "customer_id"} read from the client's own
+    account, or {"currency": "", "reason"}. Never raises."""
+    row, customer_id, why = _planner_ready(client_id)
+    if why:
+        return {"currency": "", "reason": why}
+    try:
+        return {"currency": _currency(row, customer_id), "customer_id": gads.format_customer_id(customer_id)}
+    except Exception as e:
+        return {"currency": "", "reason": f"unreadable:{type(e).__name__}", "customer_id": gads.format_customer_id(customer_id)}
+
+
+def keyword_planner_probe(client_id: int, query: str) -> dict:
+    """Does Google answer Keyword Planner for us NOW? Known only by asking:
+    ALWAYS a live call with one client's stored consent, never a stored
+    result. `answered` (with the ideas — searches a month in Israel, Hebrew,
+    and the bid range, labelled with the currency READ from the account),
+    `refused` (Google's own message, verbatim; nothing is concluded from it
+    here), `not_sent` (our own daily guard stopped it) or `not_connected`.
+    Every answer carries `call`: when the call was made, whether a
+    developer-token header went with it, the OAuth project number and
+    Google's exact words. Never returns a token. Never raises."""
+    from core import google_ads_quota
+    query = " ".join(str(query or "").split())[:80]
+    base = {"client_id": int(client_id), "query": query, "market": "Israel, Hebrew, Google Search", "live": True}
+    if not query:
+        return {**base, "state": "no_query"}
+    row, customer_id, why = _planner_ready(client_id)
+    if why:
+        return {**base, "state": why.split(":")[0], "error": why.partition(":")[2]}
+    base["customer_id"] = gads.format_customer_id(customer_id)
+    try:
+        google_ads_quota.spend_planner(client_id)
+        ideas = gads.generate_keyword_ideas(row["access_token"], customer_id, [query])
+    except Exception as e:
+        # Google's own message (or ours, e.g. the daily operations limit): no token is ever in it
+        _planner_answered(False, e, "admin probe")
+        return {**base, **_planner_failure(e)}
+    _planner_answered(True, None, "admin probe")
+    call = gads.last_planner_call()
+    try:
+        currency = _currency(row, customer_id)
+    except Exception as e:
+        print(f"[google_ads_agent] client {client_id}: account currency unreadable ({type(e).__name__}: {str(e)[:200]})")
+        currency = ""
+    money = lambda micros: round(micros / 1_000_000, 2) if isinstance(micros, int) else None   # noqa: E731
+    return {**base, "state": "answered", "call": call, "currency": currency,
+            "exact": next((i for i in ideas if i["keyword"].strip() == query), None) is not None,
+            "ideas": [{"keyword": i["keyword"], "monthly_searches": i["monthly_searches"],
+                       "competition": i["competition"], "low_bid": money(i["low_bid_micros"]),
+                       "high_bid": money(i["high_bid_micros"])} for i in ideas]}
 
 
 def keyword_planner_figures(client_id: int, phrases: list) -> dict:
@@ -407,33 +469,31 @@ def keyword_planner_figures(client_id: int, phrases: list) -> dict:
     ideas came back with a price (a broader idea's price is not theirs).
     {"reason": ...} also for: no connected account, an account not in shekels
     (the bids come in the account's currency and are never converted), Google
-    refused. TWO operations. Never raises, never returns a token."""
+    refused. TWO operations (one when the currency is remembered). Never
+    raises, never returns a token."""
     from datetime import date
+    from core import google_ads_quota
     seeds = [" ".join(str(p).split())[:80] for p in (phrases if isinstance(phrases, (list, tuple)) else [phrases])]
     seeds = [s for s in seeds if s][:5]
     if not seeds:
         return {"reason": "no_phrase"}
+    row, customer_id, why = _planner_ready(client_id)
+    if why:
+        return {"reason": why if why == "not_connected" else "connection_unreadable:" + why.partition(":")[2]}
     try:
-        row = _stored_row(client_id)
-    except Exception as e:
-        return {"reason": f"connection_unreadable:{type(e).__name__}"}
-    customer_id = str(row.get("account_id") or "")
-    if not row.get("access_token") or not customer_id or row.get("status") == PENDING_STATUS:
-        return {"reason": "not_connected"}
-    try:
-        found = gads.search(row["access_token"], customer_id, _CURRENCY_GAQL)
-        currency = ((found[0] if found else {}).get("customer") or {}).get("currencyCode") or ""
+        currency = _currency(row, customer_id)
         if currency != PLANNER_CURRENCY:
             return {"reason": f"account_currency:{currency or 'unknown'}"}
     except Exception as e:
         print(f"[google_ads_agent] client {client_id}: account currency unreadable ({type(e).__name__}: {str(e)[:200]})")
         return {"reason": f"refused:{type(e).__name__}"}
     try:
+        google_ads_quota.spend_planner(client_id)
         ideas = gads.generate_keyword_ideas(row["access_token"], customer_id, seeds)
     except Exception as e:
         print(f"[google_ads_agent] client {client_id}: keyword planner read failed ({type(e).__name__}: {str(e)[:200]})")
         _planner_answered(False, e, "scenario model")
-        return {"reason": f"refused:{type(e).__name__}"}
+        return {"reason": f"{_planner_failure(e)['state']}:{type(e).__name__}"}
     _planner_answered(True, None, "scenario model")
     priced = [i for i in ideas if i.get("low_bid_micros") and i.get("high_bid_micros")
               and 0 < i["low_bid_micros"] <= i["high_bid_micros"]]
@@ -453,32 +513,29 @@ def keyword_prices(client_id: int, phrases: list) -> dict:
     "monthly_searches", "competition"}}}. A phrase Google gave nothing for is
     absent from `rows`; a missing figure is None, never zero. {"reason": ...}
     when nothing could be read: no connected account, an account not in
-    shekels (bids are never converted), Google refused. TWO operations.
-    Never raises, never returns a token."""
+    shekels (bids are never converted), Google refused. TWO operations (one
+    when the currency is remembered). Never raises, never returns a token."""
     from datetime import date
+    from core import google_ads_quota
     phrases = [p for p in dict.fromkeys(" ".join(str(p).split()) for p in phrases or []) if p]
     if not phrases:
         return {"reason": "no_phrase"}
+    row, customer_id, why = _planner_ready(client_id)
+    if why:
+        return {"reason": why if why == "not_connected" else "connection_unreadable:" + why.partition(":")[2]}
     try:
-        row = _stored_row(client_id)
-    except Exception as e:
-        return {"reason": f"connection_unreadable:{type(e).__name__}"}
-    customer_id = str(row.get("account_id") or "")
-    if not row.get("access_token") or not customer_id or row.get("status") == PENDING_STATUS:
-        return {"reason": "not_connected"}
-    try:
-        found = gads.search(row["access_token"], customer_id, _CURRENCY_GAQL)
-        currency = ((found[0] if found else {}).get("customer") or {}).get("currencyCode") or ""
+        currency = _currency(row, customer_id)
         if currency != PLANNER_CURRENCY:
             return {"reason": f"account_currency:{currency or 'unknown'}"}
     except Exception as e:
         return {"reason": f"refused:{type(e).__name__}"}
     try:
+        google_ads_quota.spend_planner(client_id)
         metrics = gads.keyword_metrics(row["access_token"], customer_id, phrases)
     except Exception as e:
         print(f"[google_ads_agent] client {client_id}: keyword prices read failed ({type(e).__name__}: {str(e)[:200]})")
         _planner_answered(False, e, "google page prices")
-        return {"reason": f"refused:{type(e).__name__}"}
+        return {"reason": f"{_planner_failure(e)['state']}:{type(e).__name__}"}
     _planner_answered(True, None, "google page prices")
     money = lambda micros: round(micros / 1_000_000, 2) if isinstance(micros, int) and micros > 0 else None   # noqa: E731
     return {"at": date.today().isoformat(), "currency": currency,
@@ -488,31 +545,97 @@ def keyword_prices(client_id: int, phrases: list) -> dict:
 
 
 def keyword_volumes(client_id: int, phrases: list) -> dict:
-    """Keyword Planner's monthly searches (Israel, Hebrew) for EXACTLY these
-    phrases, for the organic plan's research: {phrase: {"volume", "competition"}}
-    (the shape of dataforseo_connector.keyword_volumes). Volumes only: no bid is
-    read, so the account's currency does not matter. {} when the client has no
-    connected account or Google refused. ONE operation. Never raises, never
-    returns a token."""
+    """A SERVICE this agent exposes: Keyword Planner's monthly searches
+    (Israel, Hebrew) for EXACTLY these phrases. Whoever asks owns what is done
+    with them. Volumes only: no bid is read, so the account's currency does
+    not matter. ONE operation.
+
+    IT NEVER RAISES, AND IT NEVER HIDES A FAILURE: the outcome is always in
+    the answer. {"state": "answered" | "refused" | "not_sent" |
+    "not_connected" | "unknown" | "no_phrase", "asked": n, "rows": {phrase:
+    {"volume", "competition"}}, "no_data": [the phrases Google gave no count
+    for — never estimated here], "error": Google's exact words on a refusal,
+    "call": the call's facts}. An empty `rows` with state `refused` is a
+    failed call, not "no searches". Never returns a token."""
+    from core import google_ads_quota
     phrases = [p for p in dict.fromkeys(" ".join(str(p).split()) for p in phrases or []) if p]
+    out = {"asked": len(phrases), "rows": {}, "no_data": []}
     if not phrases:
-        return {}
+        return {**out, "state": "no_phrase"}
+    row, customer_id, why = _planner_ready(client_id)
+    if why:
+        return {**out, "state": why.split(":")[0], "error": why.partition(":")[2]}
     try:
-        row = _stored_row(client_id)
-    except Exception:
-        return {}
-    customer_id = str(row.get("account_id") or "")
-    if not row.get("access_token") or not customer_id or row.get("status") == PENDING_STATUS:
-        return {}
-    try:
+        google_ads_quota.spend_planner(client_id)
         metrics = gads.keyword_metrics(row["access_token"], customer_id, phrases)
     except Exception as e:
         print(f"[google_ads_agent] client {client_id}: keyword volumes read failed ({type(e).__name__}: {str(e)[:200]})")
-        _planner_answered(False, e, "organic research")
-        return {}
-    _planner_answered(True, None, "organic research")
-    return {p: {"volume": m.get("monthly_searches"), "competition": m.get("competition") or None}
+        _planner_answered(False, e, "keyword volumes")
+        return {**out, **_planner_failure(e)}
+    _planner_answered(True, None, "keyword volumes")
+    rows = {p: {"volume": m.get("monthly_searches"), "competition": m.get("competition") or None}
             for p, m in metrics.items() if m.get("monthly_searches") is not None}
+    return {**out, "state": "answered", "rows": rows, "no_data": [p for p in phrases if p not in rows],
+            "call": gads.last_planner_call()}
+
+
+KEYWORD_IDEAS_SEEDS = 5
+
+
+def keyword_ideas(client_id: int, seeds: list) -> dict:
+    """On-demand keyword DISCOVERY (the chat: "check me words for a gifts
+    campaign"): Google's own ideas around the seed words, Israel, Hebrew,
+    through the client's OWN connected account. ALWAYS a live call.
+
+    {"state": "answered", "at" (UTC, the call's own time), "seeds", "currency"
+    ("" = not read: then no bid is given at all, never an unlabelled one),
+    "ideas": [{"keyword", "monthly_searches", "low_bid", "high_bid",
+    "competition"}] — a figure Google did not give is None, never zero and
+    never an estimate — "no_data": [phrases, the seeds included, that came
+    back with no figure at all], "call"}. Otherwise {"state": "refused" |
+    "not_sent" | "not_connected" | "unknown" | "no_seed", "error", "call"}.
+    TWO operations (one when the currency is remembered). Never raises,
+    never returns a token."""
+    from core import google_ads_quota
+    seeds = [s for s in dict.fromkeys(" ".join(str(p).split())[:80] for p in (seeds if isinstance(seeds, (list, tuple)) else [seeds])) if s]
+    seeds = seeds[:KEYWORD_IDEAS_SEEDS]
+    base = {"seeds": seeds, "market": "Israel, Hebrew, Google Search"}
+    if not seeds:
+        return {**base, "state": "no_seed"}
+    row, customer_id, why = _planner_ready(client_id)
+    if why:
+        return {**base, "state": why.split(":")[0], "error": why.partition(":")[2]}
+    try:
+        google_ads_quota.spend_planner(client_id)
+        found = gads.generate_keyword_ideas(row["access_token"], customer_id, seeds)
+    except Exception as e:
+        print(f"[google_ads_agent] client {client_id}: keyword ideas read failed ({type(e).__name__}: {str(e)[:200]})")
+        _planner_answered(False, e, "chat keyword ideas")
+        return {**base, **_planner_failure(e)}
+    _planner_answered(True, None, "chat keyword ideas")
+    call = gads.last_planner_call()
+    try:
+        currency = _currency(row, customer_id)
+    except Exception as e:
+        print(f"[google_ads_agent] client {client_id}: account currency unreadable ({type(e).__name__}: {str(e)[:200]})")
+        currency = ""
+    money = lambda micros: round(micros / 1_000_000, 2) if currency and isinstance(micros, int) and micros > 0 else None   # noqa: E731
+    ideas, no_data, seen = [], [], set()
+    for i in found:
+        word = " ".join(str(i.get("keyword") or "").split())
+        if not word or word in seen:
+            continue
+        seen.add(word)
+        searches = i.get("monthly_searches") if isinstance(i.get("monthly_searches"), int) and i["monthly_searches"] > 0 else None
+        low, high = money(i.get("low_bid_micros")), money(i.get("high_bid_micros"))
+        if searches is None and low is None and high is None:
+            no_data.append(word)
+            continue
+        ideas.append({"keyword": word, "monthly_searches": searches, "low_bid": low, "high_bid": high,
+                      "competition": i.get("competition") or ""})
+    no_data += [s for s in seeds if s not in seen]
+    return {**base, "state": "answered", "at": call.get("called_at") or "", "currency": currency,
+            "ideas": ideas, "no_data": no_data, "call": call}
 
 
 def select_account(client_id: int, customer_id: str, chosen_by: str) -> dict:
@@ -608,16 +731,23 @@ def get_campaign_performance(client_id: int, force_refresh: bool = False) -> dic
             "status": campaign.get("status", ""),
             "impressions": int(metrics.get("impressions", 0)),
             "clicks": int(metrics.get("clicks", 0)),
-            # cost is in the ad account's own currency (ILS for our clients)
+            # cost is in the ad account's own currency: READ below ("currency"), never assumed, never converted
             "cost": round(int(metrics.get("costMicros", 0)) / 1_000_000, 2),
             "conversions": round(float(metrics.get("conversions", 0)), 1),
         })
 
     google_ads_health.record_ok(client_id, grant)
+    try:
+        currency = _currency(conn, conn["account_id"])     # remembered a day per account
+    except Exception as e:
+        print(f"[google_ads_agent] client {client_id}: account currency unreadable ({type(e).__name__}: {str(e)[:200]})")
+        currency = ""
     result = {
         "connected": True,
         "period": "last_30_days",
         "customer_id": conn["account_id"],
+        # the currency every "cost" here is in, as the account reports it; "" = it could not be read
+        "currency": currency,
         "campaigns": campaigns,
         "totals": {
             "impressions": sum(c["impressions"] for c in campaigns),

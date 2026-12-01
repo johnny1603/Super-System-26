@@ -372,8 +372,9 @@ class Real(unittest.TestCase):
         saved = (self.service.keyword_metrics, self.service.search, quota.record_planner, self.agent._stored_row)
         self.addCleanup(lambda: (setattr(self.service, "keyword_metrics", saved[0]), setattr(self.service, "search", saved[1]),
                                  setattr(quota, "record_planner", saved[2]), setattr(self.agent, "_stored_row", saved[3])))
-        quota.record_planner = lambda state, detail="", by="": recorded.append((state, by))
+        quota.record_planner = lambda state, detail="", by="", call=None: recorded.append((state, by))
         self.agent._stored_row = lambda client_id: row
+        self.agent._currency_cache.clear()        # the currency is remembered a day per account: each case reads its own
         self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": "ILS"}}]
         self.service.keyword_metrics = lambda token, cid, phrases: {"קפה": {"monthly_searches": 900, "competition": "LOW",
                                                                             "low_bid_micros": 2340000, "high_bid_micros": 0}}
@@ -381,11 +382,13 @@ class Real(unittest.TestCase):
         self.assertEqual(out["rows"], {"קפה": {"low_bid": 2.34, "high_bid": None, "monthly_searches": 900, "competition": "LOW"}})
         self.assertEqual((out["currency"], bool(out["at"])), ("ILS", True))
         self.assertNotIn("refresh-SECRET", str(out))
+        self.agent._currency_cache.clear()
         self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": "USD"}}]
         self.assertEqual(self.agent.keyword_prices(27, ["קפה"])["reason"], "account_currency:USD")     # never converted
 
         def refused(*a):
             raise RuntimeError("403 PERMISSION_DENIED")
+        self.agent._currency_cache.clear()
         self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": "ILS"}}]
         self.service.keyword_metrics = refused
         self.assertEqual(self.agent.keyword_prices(27, ["קפה"])["reason"], "refused:RuntimeError")
@@ -420,6 +423,7 @@ class Real(unittest.TestCase):
         saved = (self.service.generate_keyword_ideas, self.service.search)
         self.addCleanup(lambda: setattr(self.service, "generate_keyword_ideas", saved[0]) or setattr(self.service, "search", saved[1]))
         self.sent = []
+        self.agent._currency_cache.clear()
         self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": currency}}]
         self.service.generate_keyword_ideas = lambda token, cid, seeds: self.sent.append(seeds) or ideas
         return self.agent.keyword_planner_figures(27, list(phrases))
