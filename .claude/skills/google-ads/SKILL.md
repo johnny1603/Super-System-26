@@ -10,8 +10,7 @@ description: How uallak's Google Ads integration works — OAuth client-connect 
 Each client connects THEIR OWN Google Ads account via OAuth2 from the dashboard
 ("Connect Now" → `/api/oauth/google-ads/start` → Google consent →
 `/api/oauth/google-ads/callback`). Every API call then carries two credentials
-(**no developer token is required since 2026-11-28**: from 9 September 2026 the access
-level belongs to the Google Cloud project `super-system-500410`, not to a token;
+(**this code requires no developer token**;
 `GOOGLE_ADS_DEVELOPER_TOKEN` is sent only when it happens to be set, is not in
 `keys_agent`, and its absence must never stop a call or show a client "not connected"):
 
@@ -197,16 +196,17 @@ beyond campaign creation had ever run against a live account when this shipped.
 
 - **Refresh token only arrives with `access_type=offline&prompt=consent`.**
   Without `prompt=consent` Google returns one only on the FIRST authorization ever.
-- **Basic access since 2026-12-01: 15,000 operations a day for the whole project, and the
-  planning services are open** (owner: the Cloud Console shows "Access to all API
-  functionality"). Keyword Planner: `google_ads_service.generate_keyword_ideas` →
-  `google_ads_agent.keyword_planner_figures` feeds the scenario model's cost per click
-  (docs/SCENARIO-MODEL.md). What follows is the Explorer history:
-  Explorer access worked against PRODUCTION accounts at 2,880 operations a day
-  (owner, 2026-11-28). Basic (15,000) waits for brand verification and
-  is an upgrade, NOT a prerequisite — never write "needs Basic" as a blocker. The one
-  real Explorer restriction we hit is Keyword Planner (docs/ORGANIC-PLAN.md). The
-  ceiling is ONE constant, `core/google_ads_quota.OPERATIONS_PER_DAY`: counted per
+- **NEVER WRITE WHAT GOOGLE ALLOWS US (owner, 2026-12-01).** No tier name, no "Google
+  does / does not permit X", in code, comments, docs or prompts: three such lines went
+  stale and sent two agents to wrong conclusions. What Google grants lives in the Cloud
+  Console of the project that owns the OAuth client and is not readable through the API.
+  Whether a service answers is known only by ASKING it: the call's result or Google's
+  refusal verbatim, recorded with its date (`google_ads_quota.record_planner` /
+  `planner_probe`, shown on `/admin/connections/`). `tests/test_google_ads_quota.py`
+  fails on a tier claim anywhere in the repo. Keyword Planner calls that exist:
+  `google_ads_service.generate_keyword_ideas` (scenario model, admin probe) and
+  `keyword_metrics` (the price beside each phrase on the client's Google page). The
+  daily ceiling is OUR guard, ONE constant, `core/google_ads_quota.OPERATIONS_PER_DAY`: counted per
   operation (a mutate = one per operation inside it), shown on `/admin/connections/`,
   refused by name (`QuotaExceeded`) before a call goes out, owner alerted at half.
 - **What is a client's connection REALLY?** `google_ads_agent.connection_probe` /

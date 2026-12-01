@@ -322,14 +322,23 @@ async function ytQuota() {
   } catch (e) { out.textContent = e.message === "auth" ? "" : "הטעינה נכשלה — לנסות שוב"; }
 }
 ytQuota();
-const GA_LEVEL = {explorer: "Explorer", basic: "Basic"};
+// No access level is named here: what Google grants the project is not readable through the API.
+// What IS shown is the last time Keyword Planner was really asked, and what it answered.
+function gaPlannerLine(p) {
+  p = p || {};
+  const when = p.at ? new Date(p.at).toLocaleString("he-IL") : "";
+  if (p.state === "answered") return `Keyword Planner: Google ענתה לאחרונה ב-${esc(when)}`;
+  if (p.state === "refused") return `Keyword Planner: Google סירבה לאחרונה ב-${esc(when)}`;
+  if (p.state === "unreadable") return "Keyword Planner: התיעוד של הבדיקה האחרונה לא נקרא";
+  return "Keyword Planner: עוד לא נשאלה אף פעם מהמערכת הזו";
+}
 async function gaQuota() {
   const out = document.getElementById("gaQuotaOut");
   try {
     const d = await api("/api/admin/google-ads/quota");
     if (!d.known) { out.textContent = "לא הצלחתי לקרוא את הספירה של היום — אין מספר להציג."; return; }
     out.innerHTML = `<div style="margin-top:6px;"><span style="font-size:1.2em;">פעולות: נשארו <b>${esc(d.remaining)}</b></span>
-      · נוצלו ${esc(d.used)} מתוך ${esc(d.limit)} ביום (רמת גישה: <span dir="ltr">${esc(GA_LEVEL[d.access_level] || d.access_level)}</span>) · ${esc(Math.round((d.share || 0) * 100))}%
+      · נוצלו ${esc(d.used)} מתוך ${esc(d.limit)} ביום (התקרה היא מגבלה שלנו, לא קריאה מגוגל) · ${gaPlannerLine(d.planner)} · ${esc(Math.round((d.share || 0) * 100))}%
       ${d.used >= d.alert_at ? '<span class="badge">עברנו חצי — נשלחה התראה</span>' : ""}</div>
       <div style="margin-top:6px;">יום הספירה: <span dir="ltr">${esc(d.day)}</span> (שעון השרת)</div>`;
   } catch (e) { out.textContent = e.message === "auth" ? "" : "הטעינה נכשלה — לנסות שוב"; }
@@ -365,7 +374,7 @@ async function gaConnection() {
   } catch (e) { out.textContent = e.message === "auth" ? "" : "הבדיקה נכשלה — לנסות שוב"; }
 }
 document.getElementById("gaBtn").onclick = gaConnection;
-// Keyword Planner is a planning service: Google answers it only at Basic access. The answer or Google's own refusal, never a guess.
+// Whether Google answers Keyword Planner is known only by asking. The answer or Google's own refusal, never a guess.
 async function gaKeywordPlanner() {
   const out = document.getElementById("gaConnOut");
   const cid = parseInt(document.getElementById("gaClient").value, 10);

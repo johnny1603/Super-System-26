@@ -733,9 +733,7 @@ about $40; I stop and ask before passing it.
   - Home shows the starting point and the estimate.
   - A monthly report is posted once per month against the baseline, on the client's own visit:
     no scheduler job and no Cloud Run change.
-- **Google Ads:** our token is at Explorer access, which Google does not allow to use Keyword
-  Planner. So there are no Google Ads volumes, and no scope was added. Basic access is an
-  application, and the owner's decision.
+- **Google Ads:** this plan reads no Google Ads volumes, and no scope was added. (A line here stated what Google permitted us; removed 2026-12-01: such claims are never written down, they are asked on `/admin/connections/`.)
 - **DataForSEO** is now a setting (`dataforseo_enabled`, OFF) plus the owner's login, and every
   caller checks it first. Off means "judgment-based", said so.
 - **The commitment:** it appears only on the public landing page. The terms of service do not

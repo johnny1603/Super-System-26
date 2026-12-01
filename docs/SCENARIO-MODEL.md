@@ -59,8 +59,8 @@ accounts in the United States, not an Israeli market figure". A test fails on a 
 
 ## Keyword Planner
 
-Basic access was granted on 2026-12-01 (the owner's word: the Cloud Console shows "Access to
-all API functionality"). **Not confirmed by a live call yet** — the admin button "האם Keyword
+Whether Google answers Keyword Planner for us is not stated anywhere in the code; it is asked.
+**Not confirmed by a live call yet** — the admin button "האם Keyword
 Planner פתוח?" is the check, and nobody has seen Israeli Hebrew figures come back.
 
 `for_client` now reads the market itself (`_planner` → `google_ads_agent.keyword_planner_figures`):

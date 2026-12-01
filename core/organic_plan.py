@@ -12,9 +12,10 @@ stored before the next one may start (app_settings `organic_plan:<id>`):
               search + competitor terms, each with intent, volume and
               competition. Volume/competition are REAL only when the paid
               connector is on (core/dataforseo_connector.enabled()); otherwise
-              they are labelled tiers ("estimate", judgment-based). Google
-              Keyword Planner opened with Basic access on 2026-12-01 and
-              feeds core/scenario_model; THIS plan does not read it yet.
+              they are labelled tiers ("estimate", judgment-based). This plan
+              does not read Google Keyword Planner (core/scenario_model and
+              the Google page do); that is a wiring fact about this file,
+              not a statement about what Google permits.
 3. approve    the client approves a SMALL set (≤ MAX_APPROVED) on a card
               (`approve_organic_keywords`); only those are ever measured.
 4. backlinks  the client's earned-link opportunities (seo_report) and, when

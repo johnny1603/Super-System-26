@@ -3139,7 +3139,8 @@ def admin_google_ads_quota(request: Request):
     # (our own tally, core/google_ads_quota) — what is left for ALL clients. No Google call.
     _require_admin(request)
     from core import google_ads_quota
-    return {"success": True, "data": google_ads_quota.status()}
+    # + the last time Keyword Planner was really asked and what it answered (a dated reading, not a claimed access level)
+    return {"success": True, "data": {**google_ads_quota.status(), "planner": google_ads_quota.planner_probe()}}
 
 @app.get("/api/admin/google-ads/connection")
 def admin_google_ads_connection(request: Request, client_id: int = 27):
@@ -3152,7 +3153,7 @@ def admin_google_ads_connection(request: Request, client_id: int = 27):
 
 @app.get("/api/admin/google-ads/keyword-planner")
 def admin_google_ads_keyword_planner(request: Request, client_id: int = 27, q: str = ""):
-    # Does Google let our Cloud project use Keyword Planner today (Basic access)? ONE operation with
+    # Does Google answer Keyword Planner for our project today? Known only by asking. ONE operation with
     # this client's stored consent: the ideas for one query, or Google's refusal verbatim
     # (google_ads_agent.keyword_planner_probe). Read-only. Never returns a token. Plain `def`: a Google call.
     _require_admin(request)

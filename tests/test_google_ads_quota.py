@@ -41,7 +41,8 @@ class Quota(unittest.TestCase):
     def test_remaining_comes_from_the_days_tally(self):
         s = gq.status(lambda: 880)
         self.assertEqual((s["used"], s["limit"], s["remaining"], s["alert_at"]), (880, 15000, 14120, 7500))
-        self.assertEqual(s["access_level"], "basic")
+        self.assertNotIn("access_level", s)                                      # no access level is asserted anywhere
+        self.assertIn("not a reading of Google", s["limit_source"])
         self.assertIn("not a figure from Google", s["source"])
         self.assertEqual(gq.status(lambda: 50000)["remaining"], 0)               # never negative
 
@@ -78,7 +79,7 @@ class Quota(unittest.TestCase):
         gq.spend(25, tally.read, tally.add, sent.append)                         # crosses 7500 inside one mutate
         self.assertEqual(len(sent), 1)
         self.assertIn("7500 of 15000", sent[0])
-        self.assertIn("access level: basic", sent[0])
+        self.assertIn("our own guard", sent[0])
         for _ in range(30):
             gq.spend(1, tally.read, tally.add, sent.append)
         self.assertEqual(len(sent), 1)                                           # not again the same day
@@ -89,7 +90,7 @@ class Quota(unittest.TestCase):
 
     def test_the_ceiling_is_one_constant(self):
         saved = gq.OPERATIONS_PER_DAY
-        gq.OPERATIONS_PER_DAY = 30000                                            # a different access level
+        gq.OPERATIONS_PER_DAY = 30000                                            # the owner moved our guard
         try:
             s = gq.status(lambda: 3000)
             self.assertEqual((s["limit"], s["remaining"], s["alert_at"]), (30000, 27000, 15000))
@@ -103,6 +104,51 @@ class Quota(unittest.TestCase):
                     hits.append(os.path.basename(path))
         self.assertEqual(hits, ["google_ads_quota.py"])
         self.assertNotIn("DAILY_OP_LIMIT", _src("core", "google_ads_service.py"))
+
+    def test_nothing_in_the_repo_asserts_what_google_allows_us(self):
+        # A tier name is a claim about the outside world frozen when it was written (owner, 2026-12-01).
+        claim = re.compile(r"\b(Explorer|Basic|Standard)\s+access\b|ACCESS_LEVEL|access_level|access level:|API Center|"
+                           r"needs Basic|at Explorer|at Basic|GA_LEVEL", re.I)
+        hits = []
+        for folder, pattern in (("core", "*.py"), ("agents", "*.py"), ("docs", "*.md"), ("knowledge", "*.md"), ("scripts", "*"),
+                                (os.path.join(".claude", "skills", "*"), "*.md"), (os.path.join("dashboard", "**"), "*.html"), ("", "CLAUDE.md")):
+            for path in glob.glob(os.path.join(ROOT, folder, pattern), recursive=True):
+                if not os.path.isfile(path):
+                    continue
+                with open(path, encoding="utf-8", errors="ignore") as f:
+                    for n, line in enumerate(f, 1):
+                        if claim.search(line):
+                            hits.append(f"{os.path.relpath(path, ROOT)}:{n}")
+        self.assertEqual(hits, [])
+
+    def test_what_keyword_planner_answered_is_a_dated_record_not_a_claim(self):
+        rows, saved = {}, gq._probe_db
+
+        class Table:
+            def __getattr__(self, name):
+                return lambda *a, **k: self
+
+            def upsert(self, row, **k):
+                rows[row["key"]] = row["value"]
+                return self
+
+            def execute(self):
+                return type("R", (), {"data": [{"value": rows[gq.PROBE_KEY]}] if gq.PROBE_KEY in rows else []})()
+        gq._probe_db = lambda: type("D", (), {"table": lambda self, name: Table()})()
+        try:
+            self.assertEqual(gq.planner_probe(), {"state": "never_asked"})       # never a default answer
+            gq.record_planner("refused", "403 whatever Google says", "admin probe")
+            got = gq.planner_probe()
+            self.assertEqual((got["state"], got["detail"], bool(got["at"])), ("refused", "403 whatever Google says", True))
+            gq.record_planner("answered", "", "scenario model")
+            self.assertEqual(gq.planner_probe()["state"], "answered")
+            gq.record_planner("maybe")                                           # not a state: ignored
+            self.assertEqual(gq.planner_probe()["state"], "answered")
+            gq._probe_db = lambda: (_ for _ in ()).throw(RuntimeError("db down"))
+            self.assertEqual(gq.planner_probe(), {"state": "unreadable"})
+            gq.record_planner("answered")                                        # never raises
+        finally:
+            gq._probe_db = saved
 
 
 # ─── The real service and agent, dependencies stubbed (as tests/test_google_ads_health) ───
@@ -294,6 +340,64 @@ class Real(unittest.TestCase):
         self.assertEqual(self.counted, [1])
         self.assertEqual((ideas[0]["monthly_searches"], ideas[0]["low_bid_micros"]), (2400, 1200000))
         self.assertIsNone(ideas[1]["monthly_searches"])                          # no figure from Google = None, never 0
+
+    def test_the_figures_for_exactly_our_phrases_one_operation_and_no_other_phrase(self):
+        saved = self.service.httpx.post
+        self.addCleanup(setattr, self.service.httpx, "post", saved)
+
+        def post(url, headers=None, json=None, timeout=None):
+            self.posts.append((url, headers, json))
+            return types.SimpleNamespace(status_code=200, text="", json=lambda: {"results": [
+                {"text": "נעלי כלה", "closeVariants": ["נעל כלה"],
+                 "keywordMetrics": {"avgMonthlySearches": "2400", "competition": "HIGH",
+                                    "lowTopOfPageBidMicros": "1200000", "highTopOfPageBidMicros": "4500000"}},
+                {"text": "נעלי ערב"}]})
+        self.service.httpx.post = post
+        got = self.service.keyword_metrics("refresh", "1234567890", ["נעלי כלה", " נעל  כלה ", "נעלי ערב", "לא חזר", "נעלי כלה"])
+        url, _, body = self.posts[0]
+        self.assertTrue(url.endswith("/customers/1234567890:generateKeywordHistoricalMetrics"))
+        self.assertEqual(body["keywords"], ["נעלי כלה", "נעל כלה", "נעלי ערב", "לא חזר"])
+        self.assertEqual((body["language"], body["geoTargetConstants"]), ("languageConstants/1027", ["geoTargetConstants/2376"]))
+        self.assertEqual(self.counted, [1])
+        self.assertEqual(sorted(got), ["נעל כלה", "נעלי כלה", "נעלי ערב"])      # a phrase Google did not return is absent
+        self.assertEqual(got["נעל כלה"]["low_bid_micros"], 1200000)             # folded by Google into its close variant
+        self.assertIsNone(got["נעלי ערב"]["low_bid_micros"])                    # no figure = None, never 0
+        self.assertEqual(self.service.keyword_metrics("refresh", "1", []), {})
+        self.assertEqual(self.counted, [1])                                      # nothing asked, nothing counted
+
+    def test_prices_for_the_google_page_and_every_real_answer_is_recorded(self):
+        from core import google_ads_quota as quota
+        row = {"access_token": "refresh-SECRET", "account_id": "1234567890", "status": "active"}
+        recorded = []
+        saved = (self.service.keyword_metrics, self.service.search, quota.record_planner, self.agent._stored_row)
+        self.addCleanup(lambda: (setattr(self.service, "keyword_metrics", saved[0]), setattr(self.service, "search", saved[1]),
+                                 setattr(quota, "record_planner", saved[2]), setattr(self.agent, "_stored_row", saved[3])))
+        quota.record_planner = lambda state, detail="", by="": recorded.append((state, by))
+        self.agent._stored_row = lambda client_id: row
+        self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": "ILS"}}]
+        self.service.keyword_metrics = lambda token, cid, phrases: {"קפה": {"monthly_searches": 900, "competition": "LOW",
+                                                                            "low_bid_micros": 2340000, "high_bid_micros": 0}}
+        out = self.agent.keyword_prices(27, ["קפה", "אספרסו", "קפה"])
+        self.assertEqual(out["rows"], {"קפה": {"low_bid": 2.34, "high_bid": None, "monthly_searches": 900, "competition": "LOW"}})
+        self.assertEqual((out["currency"], bool(out["at"])), ("ILS", True))
+        self.assertNotIn("refresh-SECRET", str(out))
+        self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": "USD"}}]
+        self.assertEqual(self.agent.keyword_prices(27, ["קפה"])["reason"], "account_currency:USD")     # never converted
+
+        def refused(*a):
+            raise RuntimeError("403 PERMISSION_DENIED")
+        self.service.search = lambda token, cid, gaql: [{"customer": {"currencyCode": "ILS"}}]
+        self.service.keyword_metrics = refused
+        self.assertEqual(self.agent.keyword_prices(27, ["קפה"])["reason"], "refused:RuntimeError")
+
+        def our_guard(*a):
+            raise quota.QuotaExceeded({"used": 15000, "limit": 15000, "remaining": 0}, 1)
+        self.service.keyword_metrics = our_guard
+        self.agent.keyword_prices(27, ["קפה"])
+        self.assertEqual(recorded, [("answered", "google page prices"), ("refused", "google page prices")])   # our own guard is not Google refusing
+        self.agent._stored_row = lambda client_id: {}
+        self.assertEqual(self.agent.keyword_prices(27, ["קפה"])["reason"], "not_connected")
+        self.assertEqual(self.agent.keyword_prices(27, [])["reason"], "no_phrase")
 
     def test_planner_answered_and_refused(self):
         row = {"access_token": "refresh-SECRET", "account_id": "1234567890", "status": "active"}

@@ -7,12 +7,13 @@ Auth model (deliberate — see .claude/skills/google-ads/SKILL.md):
   Workspace domain-wide delegation, which doesn't fit standalone client accounts.
 - The OAuth client (GOOGLE_OAUTH_CLIENT_ID/SECRET) is ours; the refresh token
   is the client's. Both go on every API call.
-- NO DEVELOPER TOKEN IS REQUIRED (2026-11-28). Since 9 September 2026 the
-  access level belongs to the Google Cloud project that owns the OAuth client
-  (super-system-500410, Basic access since 2026-12-01: production accounts,
-  15,000 operations a day - core/google_ads_quota). GOOGLE_ADS_DEVELOPER_TOKEN is
+- NO DEVELOPER TOKEN IS REQUIRED BY THIS CODE. GOOGLE_ADS_DEVELOPER_TOKEN is
   sent when it happens to be set and is never a condition: a missing token
   must not stop a call or turn a client's page into "not connected".
+- NOTHING HERE STATES WHAT GOOGLE ALLOWS THE PROJECT. No access level is
+  named in this code base (core/google_ads_quota says why). Whether a call
+  is permitted is learned by making it: a refusal is raised with Google's
+  own message.
 
 Business logic lives in agents/google_ads_agent.py — this module only talks HTTP.
 """
@@ -48,7 +49,7 @@ REDIRECT_PATH = "/api/oauth/google-ads/callback"
 TIMEOUT = 20
 
 # The daily operations ceiling lives in ONE place: core/google_ads_quota
-# (OPERATIONS_PER_DAY, Basic access). Counted there, shown on
+# (OPERATIONS_PER_DAY, our own guard). Counted there, shown on
 # /admin/connections/, the owner alerted at half.
 
 # refresh_token -> (access_token, expires_at_epoch). Access tokens live ~1h;
@@ -186,8 +187,7 @@ def _headers(refresh_token: str) -> dict:
         "Authorization": f"Bearer {_access_token(refresh_token)}",
         "Content-Type": "application/json",
     }
-    # Optional since 9 September 2026 (the access level is the Cloud project's):
-    # sent when configured, NEVER required - see the module header
+    # Optional: sent when configured, NEVER required - see the module header
     developer_token = os.environ.get("GOOGLE_ADS_DEVELOPER_TOKEN", "").strip()
     if developer_token:
         headers["developer-token"] = developer_token
@@ -334,9 +334,9 @@ def generate_keyword_ideas(refresh_token: str, customer_id: str, keywords: list,
                            language: str = HEBREW, geo: str = ISRAEL) -> list:
     """Keyword Planner (KeywordPlanIdeaService.GenerateKeywordIdeas): Google
     Search ideas for the seed words, each with its monthly searches,
-    competition and top-of-page bid range. ONE operation. A planning service:
-    Google refuses it below Basic access, and that refusal is raised with
-    Google's own message like any other Ads error (never a guessed zero).
+    competition and top-of-page bid range. ONE operation. Whether Google
+    answers it is known only by asking: a refusal is raised with Google's own
+    message like any other Ads error (never a guessed zero).
     Read-only: nothing is created in the account."""
     _count_operation()
     response = httpx.post(
@@ -356,6 +356,47 @@ def generate_keyword_ideas(refresh_token: str, customer_id: str, keywords: list,
                       "low_bid_micros": number("lowTopOfPageBidMicros"),
                       "high_bid_micros": number("highTopOfPageBidMicros")})
     return ideas
+
+
+KEYWORD_METRICS_MAX = 200
+
+
+def keyword_metrics(refresh_token: str, customer_id: str, keywords: list,
+                    language: str = HEBREW, geo: str = ISRAEL) -> dict:
+    """Keyword Planner's figures for EXACTLY these phrases
+    (KeywordPlanIdeaService.GenerateKeywordHistoricalMetrics) — no ideas, no
+    other phrase: {phrase as given: {"monthly_searches", "competition",
+    "low_bid_micros", "high_bid_micros"}}. A phrase Google returned no figures
+    for is absent; a figure Google did not give is None. Google folds close
+    variants into one row (`closeVariants`): each of OUR phrases is matched to
+    the row that names it. ONE operation. Read-only. A refusal is raised with
+    Google's own message."""
+    asked = []
+    for k in keywords or []:
+        k = " ".join(str(k).split())[:80]
+        if k and k not in asked:
+            asked.append(k)
+    asked = asked[:KEYWORD_METRICS_MAX]
+    if not asked:
+        return {}
+    _count_operation()
+    response = httpx.post(
+        f"{ADS_BASE_URL}/customers/{customer_id}:generateKeywordHistoricalMetrics",
+        headers=_headers(refresh_token),
+        json={"keywords": asked, "language": language, "geoTargetConstants": [geo], "keywordPlanNetwork": "GOOGLE_SEARCH"},
+        timeout=TIMEOUT,
+    )
+    out = {}
+    for item in _check(response, "generateKeywordHistoricalMetrics").get("results", []):
+        m = item.get("keywordMetrics") or {}
+        number = lambda key: int(m[key]) if str(m.get(key) or "").lstrip("-").isdigit() else None   # noqa: E731
+        row = {"monthly_searches": number("avgMonthlySearches"), "competition": m.get("competition") or "",
+               "low_bid_micros": number("lowTopOfPageBidMicros"), "high_bid_micros": number("highTopOfPageBidMicros")}
+        names = {" ".join(str(n).split()).lower() for n in [item.get("text", "")] + list(item.get("closeVariants") or [])}
+        for phrase in asked:
+            if phrase.lower() in names and phrase not in out:
+                out[phrase] = row
+    return out
 
 
 def atomic_mutate(refresh_token: str, customer_id: str, mutate_operations: list) -> dict:

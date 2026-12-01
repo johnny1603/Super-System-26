@@ -43,18 +43,18 @@ first visit of the client to home posts ONE report into the manager's chat.
 - **No scheduler job and no Cloud Run change:** a client who never opens home gets the report on
   their next visit.
 
-## What our Google Ads access permits
+## Keyword Planner and this plan
 
-**Basic access since 2026-12-01** (the owner: the Cloud Console shows "Access to all API functionality";
-`google_ads_quota.OPERATIONS_PER_DAY` = 15,000). Until then the project was at Explorer, where Google
-restricts KeywordPlanIdeaService and the other planning services. What is true today:
-- the Keyword Planner call exists (`google_ads_service.generate_keyword_ideas`) and feeds the scenario
-  model's cost per click (docs/SCENARIO-MODEL.md);
-- **the organic plan does not read it yet**: its volume and competition are still judgment-based tiers,
-  and the client still sees that line;
+Nothing here states what Google allows us; that is never written down (see `core/google_ads_quota`).
+What is true of OUR CODE:
+- Keyword Planner calls exist (`google_ads_service.generate_keyword_ideas`, `keyword_metrics`) and feed the
+  scenario model's cost per click and the client's Google page;
+- **the organic plan does not read them**: its volume and competition are judgment-based tiers unless the
+  separate volumes connector is on, and the client sees that line. `organic_plan.real_data_on` is read from
+  the stored research (`basis == "measured"`), never asserted;
 - no live call has confirmed that Israeli Hebrew figures come back.
 
-**Reading the level (2026-12-01):** nothing in the code knows it. `/admin/connections/` → "האם Keyword
+**Asking, not assuming:** `/admin/connections/` → "האם Keyword
 Planner פתוח?" makes ONE `generateKeywordIdeas` call for one query (Israel, Hebrew) with a client's stored
 consent (`google_ads_agent.keyword_planner_probe`) and shows the ideas or Google's refusal verbatim. An
 answer there, with real volumes for a Hebrew query, is what justifies feeding them into this plan.

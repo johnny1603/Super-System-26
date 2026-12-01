@@ -3,19 +3,22 @@
 The same shape as core/youtube_quota: one Google Cloud project = one ceiling,
 shared by EVERY client.
 
-The figures, as the owner stated them on 2026-11-28:
+NOTHING HERE STATES WHAT GOOGLE ALLOWS US (the owner's ruling, 2026-12-01).
+Three statements about the project's access had been written into code and
+docs as fact, went stale, and sent two agents to wrong conclusions. So:
 
-- Since 9 September 2026 the access level belongs to the Google Cloud PROJECT
-  (super-system-500410), not to a developer token. The developer-token header
-  is optional: core/google_ads_service sends it when one is configured and
-  never requires it.
-- The project is at BASIC access since 2026-12-01 (the owner: the Cloud Console shows
-  "Access to all API functionality"): 15,000 operations a day, against
-  production advertiser accounts, and the planning services (Keyword Planner)
-  are open. It was Explorer (2,880 a day) until then.
+- This module does not name an access level and neither may anything else.
+  What Google grants the project lives in Google (the Cloud Console of the
+  project that owns the OAuth client) and is not readable through the API.
+- `OPERATIONS_PER_DAY` is OUR OWN GUARD: the number of operations a day the
+  owner told us to stop at. It is not a reading of Google's limit. Google's
+  real limit shows itself only as a refusal, which is raised verbatim.
+- What a service does or does not answer is known only by ASKING IT.
+  `planner_probe()` is the record of the last time Keyword Planner was
+  really asked: answered or refused, when, and Google's own words. "Never
+  asked" is said as that.
 
-THE ONE CONSTANT: `OPERATIONS_PER_DAY`. A change of access level is a change
-here and nowhere else.
+THE ONE CONSTANT: `OPERATIONS_PER_DAY`, changed here and nowhere else.
 
 What counts as an operation: one per get / search request, and one per
 operation INSIDE a mutate request (a campaign created in one atomic mutate of
@@ -41,8 +44,8 @@ import time
 
 SERVICE_NAME = "google_ads_quota"
 PLATFORM = "google_ads"                 # the api_call_counters row
-ACCESS_LEVEL = "basic"
-OPERATIONS_PER_DAY = 15000              # Basic access: operations a day for the whole project — change it HERE only.
+OPERATIONS_PER_DAY = 15000              # our own guard on Operations a day, set by the owner on 2026-12-01 — change it HERE only.
+PROBE_KEY = "google_ads_planner_probe"  # app_settings: the last real Keyword Planner answer (one row, not per client)
 ALERT_SHARE = 0.5
 
 
@@ -79,15 +82,53 @@ def alert_at() -> int:
 
 def status(count=_count) -> dict:
     """{"known", "used", "limit", "remaining", "share", "alert_at", "day",
-    "access_level", "source"}. `known` False = the tally could not be read:
+    "source", "limit_source"}. `known` False = the tally could not be read:
     used/remaining are None, never a guessed zero."""
     used = count()
     known = used is not None
     return {"known": known, "used": used, "limit": OPERATIONS_PER_DAY,
             "remaining": max(0, OPERATIONS_PER_DAY - used) if known else None,
             "share": round(used / OPERATIONS_PER_DAY, 2) if known else None,
-            "alert_at": alert_at(), "day": day(), "access_level": ACCESS_LEVEL,
-            "source": "our own count of operations (api_call_counters), not a figure from Google"}
+            "alert_at": alert_at(), "day": day(),
+            "source": "our own count of operations (api_call_counters), not a figure from Google",
+            "limit_source": "our own guard, set by the owner — not a reading of Google's limit"}
+
+
+# ─── What Keyword Planner really answered, the last time it was asked ────────
+
+def _probe_db():
+    from agents.client_agent import _db as db
+    return db()
+
+
+def record_planner(state: str, detail: str = "", by: str = ""):
+    """Called by every real Keyword Planner call (the admin button, the
+    scenario model's read, the Google page's prices): `answered` or `refused`,
+    with Google's own message on a refusal. Never raises."""
+    if state not in ("answered", "refused"):
+        return
+    try:
+        from datetime import datetime, timezone
+        _probe_db().table("app_settings").upsert(
+            {"key": PROBE_KEY, "value": {"state": state, "at": datetime.now(timezone.utc).isoformat(),
+                                         "detail": str(detail or "")[:400], "by": str(by or "")[:60]},
+             "updated_at": datetime.now(timezone.utc).isoformat()}, on_conflict="key").execute()
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] planner answer not recorded ({type(e).__name__})")
+
+
+def planner_probe() -> dict:
+    """{"state": "answered" | "refused" | "never_asked" | "unreadable", "at",
+    "detail", "by"} — a reading with its date, never an assertion."""
+    try:
+        rows = _probe_db().table("app_settings").select("value").eq("key", PROBE_KEY).limit(1).execute().data or []
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] planner record unreadable ({type(e).__name__})")
+        return {"state": "unreadable"}
+    value = rows[0].get("value") if rows else None
+    if not isinstance(value, dict) or value.get("state") not in ("answered", "refused"):
+        return {"state": "never_asked"}
+    return {"state": value["state"], "at": value.get("at") or "", "detail": value.get("detail") or "", "by": value.get("by") or ""}
 
 
 def require(needed: int = 1, count=_count) -> dict:
@@ -119,7 +160,7 @@ def after_call(count: int, alert=None):
             from core.agent_base import agent_alert
             alert = lambda text: agent_alert(SERVICE_NAME, [text])      # noqa: E731
         alert(f"Google Ads operations on {day()}: half of the daily limit is used ({half} of {OPERATIONS_PER_DAY}; "
-              f"the limit is shared by all clients, access level: {ACCESS_LEVEL}). Remaining operations and the live "
+              f"our own guard, shared by all clients). Remaining operations and the live "
               f"count: /admin/connections/.")
     except Exception as e:
         print(f"[{SERVICE_NAME}] alert not sent ({type(e).__name__})")

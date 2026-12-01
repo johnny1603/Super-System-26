@@ -13,9 +13,8 @@ KEYS = {
     # urlsafe base64 of 32 bytes. Missing = connecting any tool fails closed.
     "SECRETS_ENCRYPTION_KEY": os.environ.get("SECRETS_ENCRYPTION_KEY", ""),
     "ADMIN_PASSWORD": os.environ.get("ADMIN_PASSWORD", ""),
-    # GOOGLE_ADS_DEVELOPER_TOKEN is deliberately NOT a key here (2026-11-28): since
-    # 9 September 2026 the Google Ads access level belongs to the Cloud project, the
-    # token is optional, and listing it made its absence a "Missing keys" warning.
+    # GOOGLE_ADS_DEVELOPER_TOKEN is deliberately NOT a key here (2026-11-28): our code
+    # treats the token as optional, and listing it made its absence a "Missing keys" warning.
     # core/google_ads_service sends it when the env var happens to be set.
     # Google Ads authenticates with the GOOGLE_OAUTH_* pair
     # + the CLIENT's refresh token — there is deliberately no service-account key

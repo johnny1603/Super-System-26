@@ -1164,17 +1164,19 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   that is MEASURED, never given grammar: `enforce(agent=)` counts failed / net / blocked per agent
   (api_call_counters `speech_*`), `net_report` → `GET /api/admin/client-speech/net` → `/admin/connections/`. Do not
   build agreement fixing. fr/ar/ru forms are `UNREVIEWED_LANGS` — a native check before the first such client.
-- **Google Ads access (2026-11-28)**: the access level belongs to the Cloud project (Explorer: PRODUCTION accounts,
-  2,880 operations a day, shared by every client). NO developer token is required — never make a missing token, or
-  the absence of Basic access, a reason to refuse or to show "not connected". The ceiling is ONE constant,
-  `core/google_ads_quota.OPERATIONS_PER_DAY` (15,000 when Basic is approved): counted per operation, shown on
-  `/admin/connections/`, refused by name before a call goes out, owner alerted at half. A client's real connection
+- **Google Ads access: NEVER ASSERT IT (owner, 2026-12-01)**: no tier name and no "Google does / does not permit X"
+  anywhere — code, comments, docs, prompts. Three such lines went stale and misled two agents. What Google grants is
+  not readable through the API; whether a service answers is known only by asking, and the answer is recorded with
+  its date (`google_ads_quota.record_planner` / `planner_probe`, on `/admin/connections/`). Our code requires no
+  developer token — never make a missing one a reason to refuse or to show "not connected". The daily ceiling is OUR
+  guard, ONE constant, `core/google_ads_quota.OPERATIONS_PER_DAY`: counted per operation, shown on
+  `/admin/connections/`, refused by name before a call goes out, owner alerted at half. A test fails on a tier claim. A client's real connection
   state: `google_ads_agent.connection_probe` (the button on the same page).
 - **The scenario model (2026-12-01)** (`core/scenario_model.py`, `docs/SCENARIO-MODEL.md`): a client with no history gets the
   ARITHMETIC, never a bolder guess. Break-even first (the client's own figures, no benchmark); then THREE scenarios, never one,
   every term with a required `basis.kind` (client | history | market | benchmark | estimate) and its assumption in words. The cost
   per click is `market` — Google Keyword Planner for Israel in Hebrew, read through the client's own account for what it says it
-  sells (Basic access since 2026-12-01) — and a sensitivity table stays ONLY where Google cannot answer (no connected shekel
+  sells — and a sensitivity table stays ONLY where Google cannot answer (no connected shekel
   account, no phrase, no bid range); "a scenario is not a target" in the text. The ONE external benchmark table is
   `core/ads_benchmarks.py` (US accounts, US dollars — said on every use; only its ratio enters the chain, never a price; re-verify
   by 2027-06-30). No second source, no averaging of publications. Shown on the campaign card, the Google page and — as a
@@ -1194,7 +1196,10 @@ TikTok campaign management) do not exist yet — today the system sells; it does
 - **The client's Google page** (`core/google_page.py`, `docs/GOOGLE-PAGE.md`, store `google_page:{id}`): five sections,
   all text server-built under §9. Never present one rendering as "the ad" (examples are labelled examples); results
   are PER LANE from the lane recorded at campaign creation, never a blended number and never a guessed lane; a figure
-  that was not refreshed carries its date; phrases only for a search campaign (themes are a hint, labelled so); the
+  that was not refreshed carries its date; phrases only for a search campaign (themes are a hint, labelled so). The
+  phrases section is INFORMATION ONLY (2026-12-01): the phrases WE chose, Google's estimated cost per click beside each
+  (`phrase_prices` → `google_ads_agent.keyword_prices`, remembered `PRICE_DAYS`), why, searches a month and the date
+  read — the client chooses nothing there (no field, no selection, a test scans the section); the
   client flags a phrase, Yoav decides; a strategy without a DATED abandon condition is refused and every version is kept.
   Enforced on the OUTPUT: `client_speech.enforce` (named failure → the caller's model rewrite once → the table's
   words → `Blocked`) runs on the chat reply (`_client_chat_answer`, with `allow_from(message)`: a term the client

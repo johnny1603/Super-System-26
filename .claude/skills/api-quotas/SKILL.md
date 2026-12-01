@@ -7,8 +7,9 @@ description: How uallak persists API call counters (Google Ads daily op limit, M
 
 ## Why this exists
 
-Google Ads allows a fixed number of operations a day (15,000 at Basic access, ours since
-2026-12-01; 2,880 at Explorer before it); Meta's Marketing API
+We stop ourselves at a fixed number of Google Ads operations a day (our own guard,
+`google_ads_quota.OPERATIONS_PER_DAY`, set by the owner — not a reading of what Google
+allows, which no API exposes); Meta's Marketing API
 needs 500+ calls in the trailing 15 days just to qualify for Full Access
 review. Both were originally tracked with a plain in-memory dict in their
 respective service files — worthless as real trackers because Cloud Run
@@ -26,8 +27,8 @@ the trailing `window_days` days including today.
 
 - `core/google_ads_quota.spend(n)` (called by `google_ads_service._count_operation`)
   calls it with `window_days=1`, once PER OPERATION (a mutate of 25 operations = 25).
-  The ceiling is the one constant `OPERATIONS_PER_DAY` there (15,000: Basic access,
-  since 2026-12-01). `status()` feeds `/admin/connections/`
+  The ceiling is the one constant `OPERATIONS_PER_DAY` there (our own guard, never
+  a stated Google tier). `status()` feeds `/admin/connections/`
   (`GET /api/admin/google-ads/quota`), `require(n)` refuses by name before work
   starts, the owner is alerted on the operation that reaches half.
 - `core/meta_service.py._count_marketing_call()` calls it with

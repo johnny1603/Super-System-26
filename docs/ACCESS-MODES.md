@@ -172,7 +172,7 @@ only — check on a real phone after deploy (see the release note).
 
 1. Staff-connect on behalf of a client (Mode A invite → OAuth by `johnny_support@`):
    needs a recorded client consent and must not reuse the read-only admin view.
-2. Mode B Google Ads: create under uallak's MCC — needs the MCC's developer token level
-   and a client-admin invite step.
+2. Mode B Google Ads: create under uallak's MCC — needs a client-admin invite step
+   (what Google requires for it is to be checked with Google then, not assumed here).
 3. Mode B website ownership wording (InstaWP hosting is uallak's).
 4. An "invite pending" state per platform on the dashboard.

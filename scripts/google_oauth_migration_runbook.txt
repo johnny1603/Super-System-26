@@ -376,9 +376,9 @@ super-system-500410, and the old project's approvals do not count.
 6a. Google Ads developer token - CHECK BEFORE THE SWITCH.
     The token belongs to the Ads manager account, but Google can tie it to the Cloud
     project it was first used with; then calls from another project fail with
-    DEVELOPER_TOKEN_PROHIBITED. Before step 4b: Google Ads manager account > Admin >
-    API Center - note the token's access level, and if Google lists a linked project,
-    request the change to super-system-500410 via Google Ads API support. If step 4c.3
+    DEVELOPER_TOKEN_PROHIBITED. Before step 4b: check in Google's own console where the
+    token and the project's access are shown today (the place has moved before - do not
+    trust a path written here), and if Google lists a linked project, request the change to super-system-500410 via Google Ads API support. If step 4c.3
     shows DEVELOPER_TOKEN_PROHIBITED, roll back (step 4e) until Google confirms.
 6b. Consent screen branding: app name, logo, support email, home page URL, privacy
     policy URL, terms URL - re-enter (step 2). Google re-runs BRAND verification for the
