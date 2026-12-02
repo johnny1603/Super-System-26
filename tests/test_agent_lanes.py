@@ -153,7 +153,13 @@ class PersonaReplay(unittest.TestCase):
                  "_client_language", "_turn_flags", "_build_upgrade_proposal")
         self.saved = {n: getattr(sa, n) for n in names}
         self.saved_routed = sa.model_routing.routed_turn
-        self.routed, self.upgrades = [], []
+        self.routed, self.upgrades, self.owed, self.sellable = [], [], [], True
+        from core import manager_initiative as mi
+        self.mi = mi
+        self.saved_mi = (mi.request, mi.sellable)
+        mi.request = lambda cid, persona, ask="", card="", message="", now=None: (
+            self.owed.append({"from": persona, "ask": ask, "card": card}) or {"queued": True, "id": "x"})
+        mi.sellable = lambda cid, card: self.sellable
         sa.get_client = lambda cid: {"id": cid, "name": "x", "package": "p", "status": "active"}
         sa._thread_context = lambda *a, **k: ([], None)
         sa._decide_turn = lambda *a, **k: {"kind": "full"}
@@ -173,6 +179,7 @@ class PersonaReplay(unittest.TestCase):
         for n, v in self.saved.items():
             setattr(sa, n, v)
         sa.model_routing.routed_turn = self.saved_routed
+        self.mi.request, self.mi.sellable = self.saved_mi
 
     def _turn(self, model_reply, proposed="", upgrade="", persona="google", message="מה המצב עם מתכנן מילות המפתח?"):
         sa.model_routing.routed_turn = lambda *a, **k: {
@@ -200,8 +207,10 @@ class PersonaReplay(unittest.TestCase):
     def test_an_organic_upgrade_request_from_him_builds_no_priced_offer(self):
         out = self._turn("רגע, מכין הצעה.", upgrade="Add the organic SEO service to the package")
         self.assertEqual(self.upgrades, [])
-        self.assertEqual(out["reply"], rg.ORGANIC_LANE_LINE["he"])
+        self.assertEqual(out["reply"], rg.ORGANIC_OWNER_LINE["he"] + "\n\n" + self.mi.PROMISE["he"])
         self.assertNotIn("₪", out["reply"])
+        self.assertEqual(self.owed, [{"from": "google", "ask": "Add the organic SEO service to the package",
+                                      "card": "upgrade_to_organic"}])       # the account manager opens it himself
 
     def test_the_website_specialist_still_runs_organic(self):
         out = self._turn("ממשיכים לשלב הבא בתוכנית הקידום האורגני.", proposed="advance_organic_plan", persona="website",
@@ -212,43 +221,66 @@ class PersonaReplay(unittest.TestCase):
     def test_no_specialist_offers_the_package_card(self):
         for persona in ("google", "meta", "media", "website"):
             for card in rg.PACKAGE_CARDS:
-                self.routed.clear()
+                self.routed.clear(), self.owed.clear()
                 out = self._turn("אפשר להוסיף את זה.", proposed=card, persona=persona)
                 self.assertEqual(self.routed, [], (persona, card))
-                if persona != "google":
-                    self.assertIn(rg.COMMERCIAL_LINE["he"], out["reply"], (persona, card))
+                if persona == "google" and card == "upgrade_to_organic":
+                    self.assertEqual(self.owed, [])                         # an unasked organic pitch of his opens nothing
+                else:
+                    self.assertTrue(out["reply"].endswith(self.mi.PROMISE["he"]), (persona, card))
+                    self.assertEqual([o["card"] for o in self.owed], [card], (persona, card))
         self.assertEqual(set(rg.PACKAGE_CARDS), {"upgrade_to_organic", "upgrade_to_branding"})
 
-    def test_a_specialist_explains_the_scope_and_never_builds_the_priced_offer(self):
-        # owner, 2026-12-02: one voice on commercial terms
-        alerts = []
-        saved = sa.chat_fallback.alert_once
-        sa.chat_fallback.alert_once = lambda *a, **k: alerts.append(a) or True
-        try:
-            for persona in ("meta", "media", "website"):
-                self.upgrades.clear()
-                out = self._turn("השירות כולל ניהול קמפיינים ברשת החברתית ודוח חודשי.", persona=persona,
-                                 upgrade="Add Meta ads management", message="מה כולל ניהול קמפיינים בפייסבוק? אפשר להוסיף?")
-                self.assertEqual(self.upgrades, [], persona)                       # no quote is built in a specialist's chat
-                self.assertIn("השירות כולל ניהול קמפיינים", out["reply"])            # the scope answer stays
-                self.assertTrue(out["reply"].endswith(rg.COMMERCIAL_LINE["he"]), persona)
-                self.assertNotRegex(out["reply"], r"₪|\d")
-            self.assertEqual(len(alerts), 3)                                       # the owner hears each one
-            self.assertIn("BUYING SIGNAL", alerts[0][3])
-        finally:
-            sa.chat_fallback.alert_once = saved
+    def test_a_specialist_answers_in_full_promises_and_never_prices(self):
+        # owner, 2026-12-02: one voice on commercial terms; the client is sent nowhere
+        for persona in ("meta", "media", "website"):
+            self.upgrades.clear(), self.owed.clear()
+            out = self._turn("השירות כולל ניהול קמפיינים ברשת החברתית ודוח חודשי. זה עולה ₪350 לחודש.", persona=persona,
+                             upgrade="Add Meta ads management", message="מה כולל ניהול קמפיינים בפייסבוק? אפשר להוסיף?")
+            self.assertEqual(self.upgrades, [], persona)                       # no quote is built in a specialist's chat
+            self.assertIn("השירות כולל ניהול קמפיינים", out["reply"])            # the substance stays
+            self.assertNotRegex(out["reply"], r"₪|350")                        # a price the model wrote is removed
+            self.assertTrue(out["reply"].endswith(self.mi.PROMISE["he"]), persona)
+            self.assertEqual(self.owed, [{"from": persona, "ask": "Add Meta ads management", "card": ""}])
+        for lang, line in self.mi.PROMISE.items():                             # a promise, never a place to go
+            self.assertNotRegex(line, r"צ'אט|chat|чат|محادثة|discussion|ראשי|main|פנו|contact", lang)
 
-    def test_the_line_is_said_once_and_in_five_languages(self):
-        self.assertEqual(set(rg.COMMERCIAL_LINE), {"he", "en", "fr", "ar", "ru"})
-        once = rg.with_commercial_line("זה מה שהשירות כולל.", "he")
-        self.assertEqual(rg.with_commercial_line(once, "he"), once)
-        self.assertEqual(rg.with_commercial_line("", "en"), rg.COMMERCIAL_LINE["en"])
+    def test_the_wish_maps_to_the_priced_card_only_when_it_can_be_sold(self):
+        self._turn("דוח כזה מראה איפה האתר עומד.", persona="website", upgrade="Add organic SEO and the report")
+        self.assertEqual(self.owed[-1]["card"], "upgrade_to_organic")
+        self._turn("מיתוג כולל לוגו ושפה חזותית.", persona="media", upgrade="Add branding: a logo and mockups")
+        self.assertEqual(self.owed[-1]["card"], "upgrade_to_branding")
+        self.sellable = False                                                  # already in the package: a written quote
+        self._turn("דוח כזה מראה איפה האתר עומד.", persona="website", upgrade="More organic SEO work")
+        self.assertEqual(self.owed[-1]["card"], "")
+
+    def test_a_promise_that_cannot_be_recorded_reaches_a_person(self):
+        alerts = []
+        saved = sa.chat_fallback.alert_handoff
+
+        def boom(*a, **k):
+            raise RuntimeError("db")
+        self.mi.request = boom
+        sa.chat_fallback.alert_handoff = lambda *a, **k: alerts.append((a, k)) or True
+        try:
+            out = self._turn("השירות כולל דוח חודשי.", persona="meta", upgrade="Add Meta ads management")
+        finally:
+            sa.chat_fallback.alert_handoff = saved
+        self.assertTrue(out["reply"].endswith(self.mi.PROMISE["he"]))
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("by hand", alerts[0][0][2])
+
+    def test_the_documented_exception_is_gone(self):
+        source = _src("agents", "support_agent.py") + _src("core", "reply_guards.py")
+        for gone in ("COMMERCIAL_LINE", "with_commercial_line", "ONE EXCEPTION, the owner", "בצ'אט הראשי", "in the main chat."):
+            self.assertNotIn(gone, source, gone)
+        self.assertIn("NEVER tell the client to go to another chat", sa.PERSONA_SYSTEM_TEMPLATE)
 
     def test_only_the_manager_chat_builds_the_priced_offer(self):
         source = _src("agents", "support_agent.py")
         persona_body = source.split("def _answer_persona_question(", 1)[1].split("\ndef ", 1)[0]
         self.assertNotIn("_build_upgrade_proposal", persona_body)
-        self.assertIn("return _commercial_turn(client_id, persona_id, message, reply, upgrade_request)", persona_body)
+        self.assertIn("return _commercial_turn(client_id, persona_id, message, reply, upgrade_request or", persona_body)
         self.assertIn("ONE VOICE ON COMMERCIAL TERMS", sa.PERSONA_SYSTEM_TEMPLATE)
         self.assertNotIn("the system builds a real\npriced offer", sa.PERSONA_SYSTEM_TEMPLATE)
 

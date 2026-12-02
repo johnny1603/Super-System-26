@@ -979,7 +979,9 @@ def _settings_keys(ids: list) -> list:
                                      f"reported_sales:{int(i)}",
                                      f"campaign_watch:{int(i)}",
                                      f"quarter_goals:{int(i)}", f"organic_plan:{int(i)}",
-                                     f"competitor_watch:{int(i)}")]
+                                     f"competitor_watch:{int(i)}",
+                                     # commercial openings the account manager owes (core/manager_initiative)
+                                     f"manager_initiative:{int(i)}")]
 
 
 def _counter_platforms(ids: list) -> list:

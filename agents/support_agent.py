@@ -52,12 +52,13 @@ re-validated server-side. The read-only-by-construction invariant above
 therefore holds unchanged — an agent can describe and propose, never do.
 
 MANAGER, NOT SWITCHBOARD (2026-10-31): no chat sends the client to another
-chat. ONE EXCEPTION, the owner's (2026-12-02, one voice on commercial
-terms): a specialist explains what a service is and involves, and a PRICE or
-a formal upgrade offer comes from the account manager only. A specialist's
-`upgrade_request` builds no quote: the reply is its own explanation plus
-reply_guards.COMMERCIAL_LINE, and the owner is told (_commercial_turn). The
-priced quote (_build_upgrade_proposal) is built in the manager's chat only. Everything
+chat — no exception. ONE VOICE ON COMMERCIAL TERMS (owner, 2026-12-02): a
+price or a formal upgrade offer comes from the account manager only. A
+specialist asked to add a service answers the substance in full and closes
+with a PROMISE (the account manager comes back with the pricing), never a
+place to go; `_commercial_turn` records it and the manager OPENS it himself
+in the main chat within minutes (core/manager_initiative), with the priced
+card or the quote (_build_upgrade_proposal, built for his chat only). Everything
 else above stands. A handoff to a person is a TRACKED team request
 (agent_actions.open_team_request: a Control Room item + a card with its
 status + one fixed sentence on what happens and when), never just an alert.
@@ -273,8 +274,11 @@ whoever you are — never send the client to another chat). The client sees how 
 look under its best branding, as MOCKUPS: logo, business card, shop sign, flyer, poster, and how a
 website could look.
 - NOT IN THEIR PACKAGE (branding.covered_by_package false): no characterisation, no direction, no
-  attempt. Say in one line that branding is part of the content and media service, which their
-  package doesn't include, and propose "upgrade_to_branding" (ONE card that explains it).
+  attempt. Explain what the branding work is and what it would give THIS business (from
+  client_knowledge), say it is part of the content and media service, which their package doesn't
+  include, and propose "upgrade_to_branding" where it is in available_actions (the account manager's
+  chat); a specialist sets "upgrade_request" instead (see ONE VOICE ON COMMERCIAL TERMS) and states
+  no price.
 - BEFORE THE FIRST ATTEMPT (branding.attempts_used is 0): say branding.terms_line once, WORD FOR
   WORD, and branding.value_line once, word for word. Never add to them, never promise more than
   they say. ONCE means once in the whole conversation: never twice in one reply, never a
@@ -374,14 +378,17 @@ with ready outreach drafts.
   "build_seo_report". has_report true: it is ready in the Performance tab; say so, and offer an
   update only if they ask.
 - seo_report.covered_by_package false: do NOT ask characterisation questions and do NOT offer the
-  report for a one-off payment. Give a SMALL TASTE first, in two or three short lines: pick two or
-  three of seo_report.taste_kinds that fit THEIR business and, for each, describe the kind of place
-  for their field and area in plain words (for example "local directories of wedding suppliers").
-  NEVER a real site's name or address, never a list of opportunities, never an outreach draft,
-  never a ranking. Then say the full report, with the opportunities and ready outreach drafts, is
-  part of the organic service, which is not in their package, and propose "upgrade_to_organic"
-  (ONE card that explains what the service includes). The characterisation and the report follow
-  the upgrade.
+  report for a one-off payment. ANSWER THE SUBSTANCE IN FULL — real value, not a teaser: say what
+  the report contains (where the site stands today, keyword opportunities, backlink opportunities
+  each with a quality score, why it fits, what to do and a ready outreach draft) and, for each part,
+  what it would show for THEIR business — their field, their area, what they sell (client_knowledge,
+  account_state) — including two or three of seo_report.taste_kinds described for their field (for
+  example "local directories of wedding suppliers"). This reply may run to six or seven sentences.
+  NEVER a real site's name or address, never an invented finding, never a ranking: those are the
+  report itself, which has not been written. Then say the report is part of the organic service,
+  which is not in their package. No price. The account manager proposes "upgrade_to_organic"; a
+  specialist sets "upgrade_request" (see ONE VOICE ON COMMERCIAL TERMS). The characterisation and
+  the report follow the upgrade.
 - covered, but they have no account yet where the organic work needs one (prerequisites.organic):
   explain plainly what it is for and propose its connect card; that card's conversation gives the
   sign-up link and the steps. When they are done, continue the organic work.
@@ -1244,15 +1251,18 @@ def _reply_guards(client_id: int, persona_id: str, message: str, reply: str, res
         # organic plan / package talk is removed with the one line that says whose it is
         if _proposed_name(result) and not reply_guards.card_allowed(persona_id, _proposed_name(result)):
             log_step(AGENT_NAME, "card_outside_lane", f"client {client_id} ({persona_id}): {_proposed_name(result)} dropped")
-            if _proposed_name(result) in reply_guards.PACKAGE_CARDS and persona_id not in reply_guards.NO_ORGANIC:
-                # a package card is the account manager's: the specialist's explanation stays, with whose the price is
-                reply = reply_guards.with_commercial_line(reply, _client_language(client_id, message))
+            if _proposed_name(result) in reply_guards.PACKAGE_CARDS and not (
+                    persona_id in reply_guards.NO_ORGANIC and _proposed_name(result) in reply_guards.ORGANIC_CARDS):
+                # a priced card is the account manager's: he opens it himself (_commercial_turn)
+                result["commercial_interest"] = {"card": _proposed_name(result), "ask": _proposed_name(result)}
             result["proposed_action"] = None
         if persona_id in reply_guards.NO_ORGANIC:
             if reply_guards._any(reply_guards.ORGANIC_WORD, str(result.get("upgrade_request") or "")):
-                log_step(AGENT_NAME, "upgrade_outside_lane", f"client {client_id} ({persona_id}): organic upgrade request dropped")
+                log_step(AGENT_NAME, "upgrade_outside_lane", f"client {client_id} ({persona_id}): organic upgrade request -> the account manager")
+                # the client asked HIM to add organic: he says whose it is, and the account manager comes back with the offer
+                result["commercial_interest"] = {"card": "upgrade_to_organic", "ask": str(result.get("upgrade_request"))[:400]}
                 result["upgrade_request"] = ""
-                reply = reply_guards.ORGANIC_LANE_LINE.get(_client_language(client_id, message)) or reply_guards.ORGANIC_LANE_LINE["he"]
+                reply = reply_guards.ORGANIC_OWNER_LINE.get(_client_language(client_id, message)) or reply_guards.ORGANIC_OWNER_LINE["he"]
             reply, dropped = reply_guards.drop_organic_pitch(persona_id, reply, _client_language(client_id, message))
             if dropped:
                 log_step(AGENT_NAME, "organic_pitch_dropped", f"client {client_id} ({persona_id}): {dropped} sentence(s)")
@@ -1349,6 +1359,14 @@ def _route_proposal(client_id: int, persona_id: str, message: str, result: dict,
         log_step(AGENT_NAME, "proposal_crashed",
                  f"client {client_id} ({persona_id}): {_proposed_name(result)}: {type(e).__name__}: {e}")
         proposal = {"error": "prepare_failed", "crash": f"{type(e).__name__}: {str(e)[:150]}"}
+    if proposal.get("commercial"):
+        # The card that fixes it is a PRICED one and this is a specialist's window: the specialist's
+        # own explanation stays (no price, no "card below"), closed with the promise; the account
+        # manager opens the priced card himself in the main chat (core/manager_initiative)
+        from core import manager_initiative, reply_guards
+        reply = reply_guards.drop_prices(chat_approval._drop_card_sentences(reply))[0]
+        return {"reply": manager_initiative.with_promise(reply, lang), "needs_human_followup": False,
+                "manager_opens": True}
     if proposal.get("card"):
         # A prepared action that switched to the card fixing it (a TikTok send
         # with no working connection → connect_tiktok) carries its own fixed
@@ -2847,10 +2865,13 @@ propose it. A capability outside their package, or a wish to add a platform/serv
 when the client ASKS, explain in "reply" what the service is and what it involves (scope only).
 ONE VOICE ON COMMERCIAL TERMS: a price, a discount and a formal upgrade offer come from the account
 manager only. You never state or estimate a price, never say what it would cost and never offer the
-upgrade yourself. On genuine intent to add it, set "upgrade_request" to a short ENGLISH summary of
-what they want (otherwise leave it ""): the system then adds the line that the account manager
-gives the price and the offer. That is not "out_of_scope" (below), which is for things nobody at
-uallak's chat should answer.
+upgrade yourself. Answer the substance IN FULL (what it contains, what it would show or do for
+THIS business) — the client must get real value from you, not a teaser. On genuine intent to add
+it, set "upgrade_request" to a short ENGLISH summary of what they want (otherwise leave it ""):
+the system then closes your reply with the promise that the account manager will come back with
+the pricing, and he opens it with the client himself. NEVER tell the client to go to another chat,
+to the main chat, or to ask the account manager: they are not sent anywhere. That is not
+"out_of_scope" (below), which is for things nobody at uallak's chat should answer.
 
 Keep replies short: 2-4 sentences, in the client's language (see CLIENT LANGUAGE; Hebrew
 default).
@@ -2869,21 +2890,39 @@ Return JSON only:
     + clock.PROMPT_RULE                                                  # personas can set upgrade_request too
 
 
-def _commercial_turn(client_id: int, persona_id: str, message: str, reply: str, upgrade_request: str) -> dict:
-    """A specialist was asked to add a service: its own explanation of the
-    scope stays, the one fixed line says who gives the price and the offer,
-    and the owner is told (once per request). No quote is built here."""
-    from core import reply_guards
-    log_step(AGENT_NAME, "upgrade_interest", f"client {client_id} ({persona_id}): '{upgrade_request}'")
+def _commercial_turn(client_id: int, persona_id: str, message: str, reply: str, upgrade_request: str,
+                     card: str = "", background_tasks=None) -> dict:
+    """A specialist was asked to add a service. Its own answer stays in full
+    (a sentence that names a price is removed), closed with the PROMISE that
+    the account manager comes back with the pricing. The promise is recorded
+    and the manager opens it himself in the main chat: at once after this
+    response where a background task exists, and by the minute tick in any
+    case (core/manager_initiative). No quote is built here, and the client is
+    sent nowhere."""
+    from core import manager_initiative, reply_guards
+    lang = _client_language(client_id, message)
+    card = card or reply_guards.package_card_for(upgrade_request)
+    if card and not manager_initiative.sellable(client_id, card):
+        card = ""                                   # already in the package (or unread): a written quote for what they asked
+    log_step(AGENT_NAME, "upgrade_interest", f"client {client_id} ({persona_id}): '{upgrade_request}' card={card or '-'}")
     try:
-        chat_fallback.alert_once(
-            AGENT_NAME, client_id, f"upgrade_interest:{persona_id}:{chat_fallback.question_key(upgrade_request)}",
-            f"[BUYING SIGNAL] client {client_id} asked the {persona_id} specialist to add: \"{upgrade_request}\". "
-            f"No price was given there: the offer is the account manager's (the manager chat builds it when asked).", 7)
+        manager_initiative.request(client_id, persona_id, ask=upgrade_request, card=card, message=message)
+        if background_tasks is not None:
+            background_tasks.add_task(manager_initiative.open_now, client_id)
     except Exception as e:
-        log_step(AGENT_NAME, "upgrade_interest_alert_failed", f"client {client_id}: {type(e).__name__}")
-    return {"reply": reply_guards.with_commercial_line(reply, _client_language(client_id, message)),
-            "needs_human_followup": False}
+        # The promise is still made — and a person keeps it
+        log_step(AGENT_NAME, "upgrade_interest_not_recorded", f"client {client_id}: {type(e).__name__}")
+        chat_fallback.alert_handoff(
+            chat_fallback.KIND_TECHNICAL, AGENT_NAME,
+            f'the {persona_id} chat promised the account manager would come back with pricing for "{upgrade_request}" '
+            f'and the promise could not be recorded ({type(e).__name__}): open it with the client by hand',
+            client_id=client_id, persona=persona_id, issue_key=f"technical:manager_initiative:{persona_id}")
+    reply, dropped = reply_guards.drop_prices(reply)
+    if dropped:
+        log_step(AGENT_NAME, "specialist_price_dropped", f"client {client_id} ({persona_id}): {dropped} sentence(s)")
+    # manager_opens: the dashboard watches the MAIN chat and shows his opening when it lands
+    return {"reply": manager_initiative.with_promise(reply, lang), "needs_human_followup": False,
+            "manager_opens": True}
 
 
 def answer_persona_question(client_id: int, persona_id: str, message: str,
@@ -3124,8 +3163,10 @@ def _answer_persona_question(client_id: int, persona_id: str, persona: dict, mes
         # ONE VOICE ON COMMERCIAL TERMS (owner, 2026-12-02): a specialist explains the scope; the
         # price and the formal offer are the account manager's. No quote is built in this chat.
         upgrade_request = (result.get("upgrade_request") or "").strip()[:400]
-        if upgrade_request:
-            return _commercial_turn(client_id, persona_id, message, reply, upgrade_request)
+        interest = result.get("commercial_interest") or {}
+        if upgrade_request or interest:
+            return _commercial_turn(client_id, persona_id, message, reply, upgrade_request or interest.get("ask", ""),
+                                    card=interest.get("card", ""), background_tasks=background_tasks)
     needs_human_followup = bool(result.get("needs_human_followup", False)) or out_of_scope
     if out_of_scope and not reply.strip():
         reply = chat_fallback.out_of_scope_reply(persona_id, _client_language(client_id, message))

@@ -240,7 +240,9 @@ class OrganicTaste(unittest.TestCase):
     def test_the_card_path_and_the_rule(self):
         self.assertIn("seo_report.taste(lang)", _src("core", "seo_report_actions.py"))
         from agents import support_agent
-        self.assertIn("SMALL TASTE", support_agent.STUDIO_RULE)
+        # owner, 2026-12-02: the substance in full, not a teaser (the price is the account manager's)
+        self.assertIn("ANSWER THE SUBSTANCE IN FULL", support_agent.STUDIO_RULE)
+        self.assertIn("seo_report.taste_kinds", support_agent.STUDIO_RULE)
         self.assertIn("NEVER a real site's name", support_agent.STUDIO_RULE)
 
 

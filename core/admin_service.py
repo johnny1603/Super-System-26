@@ -440,7 +440,7 @@ def get_settings() -> dict:
                                        "drive_pull:", "drive_pull_lock:", "media_seen:",
                                        # branding attempts + brand kit (core/branding)
                                        "branding:", "brand_kit:", "seo_report:", "content_plan:", "social_queue:", "post_drafts:", "slide_templates:", "drive_folders:", "drive_assets:", "drive_assets_lock:", "asset_feedback:", "brand_brief:", "governance:", "media_library:", "media_deletions:", "working_copies:", "pose_approvals:", "business_avatars:", "media_orders:", "google_page:", "target_inputs:", "conversion_measurement:", "search_reports:", "intake_reset:", "intake_sla", "domain_key:", "domain_file:", "domain_settings", "reported_sales:", "campaign_watch:",
-                                       "avatar_photos:", "invite_resume:", "quarter_goals:",
+                                       "avatar_photos:", "invite_resume:", "quarter_goals:", "manager_initiative:",
                                        "organic_plan:", "competitor_watch:", "production_progress:")):
             continue
         settings[row["key"]] = row["value"]

@@ -6487,6 +6487,33 @@ def status_card(proposal_id: int, client_id: int) -> dict:
 
 # ─── Propose ─────────────────────────────────────────────────────────────────
 
+def _commercial_outside_manager(name: str, origin: str, persona: str, actor: str) -> bool:
+    """A priced package card asked for anywhere but the account manager's own
+    chat (a specialist's window, a studio button): never opened there."""
+    from core import reply_guards
+    return (name in reply_guards.PACKAGE_CARDS and actor == "client" and origin == "client_chat"
+            and (persona or "general") != "general")
+
+
+def _manager_will_open(client_id: int, persona: str, name: str, spec: dict, context: dict) -> dict:
+    """No card here: the promise is recorded and the account manager opens the
+    priced card himself in the main chat (core/manager_initiative). The line
+    returned is the promise — it sends the client nowhere."""
+    from core import manager_initiative
+    lang = (context or {}).get("language") or _lang(client_id)
+    if not manager_initiative.sellable(client_id, name):
+        covered = (spec.get("refusals") or {}).get("already_covered")
+        return {"refuse": _pick(covered, lang)} if covered else {"error": "not_available"}
+    try:
+        manager_initiative.request(client_id, persona, ask=name, card=name, message=(context or {}).get("message", ""))
+    except Exception as e:
+        _alert(f"client {client_id}: asked the {persona} chat for {name}; the promise that the account manager comes back "
+               f"with pricing could NOT be recorded ({type(e).__name__}) — open it with the client by hand")
+    _log(f"client {client_id}: {name} asked in the {persona} chat — the account manager opens it in the main chat",
+         client_id=client_id, action=name)
+    return {"commercial": name, "refuse": manager_initiative.promise(lang)}
+
+
 def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
             client: dict = None, dry_run: bool = False, context: dict = None, by_code: bool = False) -> dict:
     """The model's proposed_action -> a stored proposal + card, or
@@ -6525,6 +6552,8 @@ def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
         return {"error": "invalid_params"}
     if dry_run:
         return {"dry_run": True, "action": name, "params": params}
+    if _commercial_outside_manager(name, origin, persona, actor):
+        return _manager_will_open(client_id, persona, name, spec, context)
 
     approver = _approver_for(spec, actor)
     status = "proposed" if approver == actor else "awaiting_staff"
@@ -6545,6 +6574,10 @@ def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
         for answer in ("clarify", "refuse"):
             if prepared.get(answer):
                 return {answer: prepared[answer]}
+        if prepared.get("switch_to") and _commercial_outside_manager(prepared["switch_to"], origin, persona, actor):
+            # The fix is a PRICED card and this is a specialist's window: the card is the account
+            # manager's (one voice on commercial terms) — he opens it himself in the main chat
+            return _manager_will_open(client_id, persona, prepared["switch_to"], ACTIONS.get(prepared["switch_to"]) or {}, context)
         if prepared.get("switch_to"):
             # The action can't go through as things stand, and another action
             # fixes that (send_tiktok_to_inbox → connect_tiktok): show THAT

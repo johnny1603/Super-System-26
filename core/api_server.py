@@ -1717,6 +1717,9 @@ def _client_chat_answer(req, client_id, persona, channel, message, turn, backgro
     return {"success": True, "reply": result["reply"],
             "needs_human_followup": result["needs_human_followup"],
             "poll": bool(result.get("poll")), "action": result.get("action"),
+            # manager_opens: a specialist promised the account manager comes back with pricing — the page
+            # watches the MAIN chat and shows his opening there when it lands (core/manager_initiative)
+            "manager_opens": bool(result.get("manager_opens")),
             "next_card": result.get("next_card"), "productions": result.get("productions") or []}
 
 @app.post("/api/client-chat/prewarm")
@@ -8839,6 +8842,14 @@ def tiktok_uploads_run():
         data["intake_sla"] = intake_sla.sweep()
     except Exception as e:
         data["intake_sla"] = {"error": type(e).__name__}
+    # A commercial opening the account manager owes a client (core/manager_initiative): a specialist
+    # promised he would come back with pricing — he opens it in the main chat here if he has not yet
+    left = min(40.0, tiktok_uploads.TICK_BUDGET_S + 30 - (_time.monotonic() - started))
+    try:
+        from core import manager_initiative
+        data["manager_initiative"] = manager_initiative.run_due(left) if left > 10 else {"skipped": "no budget left"}
+    except Exception as e:
+        data["manager_initiative"] = {"error": type(e).__name__}
     # The client-side backup (core/drive_backup): approved produced files → the
     # client's own "uallak" folder. What is left of the budget, at most 40 s
     left = min(40.0, tiktok_uploads.TICK_BUDGET_S + 30 - (_time.monotonic() - started))

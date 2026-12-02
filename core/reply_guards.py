@@ -220,24 +220,38 @@ ORGANIC_BLOCKS = ("organic_plan", "seo_report")                 # data the paid-
 ORGANIC_CARDS = ("advance_organic_plan", "approve_organic_keywords", "build_seo_report", "upgrade_to_organic")
 PACKAGE_CARDS = ("upgrade_to_organic", "upgrade_to_branding")   # the account manager's ("general") only
 # ONE VOICE ON COMMERCIAL TERMS (owner, 2026-12-02): a specialist answers what a service is and what
-# it involves. A price and a formal upgrade offer come from the account manager only. This is the one
-# line a specialist's chat says in place of the priced offer it used to build.
-COMMERCIAL_LINE = {
-    "he": "מחיר והצעת שדרוג מסודרת נותן רק מנהל הלקוח שלכם, בצ'אט הראשי.",
-    "en": "A price and a formal upgrade offer come only from your account manager, in the main chat.",
-    "fr": "Le prix et une offre formelle viennent uniquement de votre responsable de compte, dans le chat principal.",
-    "ar": "السعر وعرض الترقية الرسمي يأتيان فقط من مدير حسابكم، في المحادثة الرئيسية.",
-    "ru": "Цену и официальное предложение даёт только ваш менеджер, в основном чате.",
+# it involves, in full. A price and a formal upgrade offer come from the account manager only — what a
+# model writes AND what the code opens (a priced card is a commercial term). The client is never sent
+# to another chat: the specialist closes with a promise and the manager opens it himself in the main
+# chat (core/manager_initiative).
+BRANDING_WORD = r"\bbrand|\blogo\b|mock-?up|מיתוג|לוגו"
+PRICE_WORD = r"₪|ש\"ח|שקל|\bNIS\b|\bILS\b|shekel|шекел|شيكل|شيقل"
+# Whose organic is, with no word about the package (the promise line follows it)
+ORGANIC_OWNER_LINE = {
+    "he": "קידום אורגני הוא התחום של אורי, והוא זה שמציג אותו.",
+    "en": "Organic search is Uri's area, and he is the one who presents it.",
+    "fr": "Le référencement naturel est le domaine d'Uri, et c'est lui qui le présente.",
+    "ar": "الظهور في نتائج البحث غير المدفوعة هو مجال أوري، وهو من يقدّمه لكم.",
+    "ru": "Органическое продвижение ведёт Ури, и представляет его он.",
 }
 
 
-def with_commercial_line(reply: str, lang: str = "he") -> str:
-    """The reply followed by the one commercial line (said once)."""
-    line = COMMERCIAL_LINE.get(lang) or COMMERCIAL_LINE["he"]
-    reply = (reply or "").strip()
-    if line in reply:
-        return reply
-    return f"{reply}\n\n{line}" if reply else line
+def package_card_for(text: str) -> str:
+    """The priced card a wish to add a service maps to ("" = no card: a
+    written quote)."""
+    if _any(ORGANIC_WORD, text):
+        return "upgrade_to_organic"
+    if re.search(BRANDING_WORD, text or "", re.IGNORECASE):
+        return "upgrade_to_branding"
+    return ""
+
+
+def drop_prices(reply: str) -> tuple:
+    """(reply, dropped): a specialist's sentence that names a price is
+    removed (the price is the account manager's). Left as it was when every
+    sentence would go."""
+    out, dropped = _drop(reply, lambda s: bool(re.search(PRICE_WORD, s or "", re.IGNORECASE)))
+    return (out, dropped) if dropped and out.strip() else (reply, 0)
 NO_ORGANIC = ("google",)                                        # personas that never present organic
 ORGANIC_WORD = {
     "he": r"אורגני|קידום אתרים|\bSEO\b",

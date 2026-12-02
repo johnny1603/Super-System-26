@@ -9248,6 +9248,9 @@ async function sendInWindow(personaId, extra) {
       // the producer's chat shows the line + running card
       if (data.productions && data.productions.length) showProductionInChat(data.productions, { fromWindow: personaId });
       if (data.poll) watchForAgentPost(personaId);
+      // The account manager is about to open something himself in the MAIN chat (a specialist
+      // promised he comes back with pricing): watch that thread, wherever the client is now
+      if (data.manager_opens) watchForAgentPost('general');
       chatTypingToBottom(w);
     } else {
       chatNotDelivered(w, text);
@@ -9335,6 +9338,7 @@ async function watchForAgentPost(personaId) {
         if (w) {
           fresh.forEach(e => appendMsg(w.msgsEl, e.content, 'bot'));
           try { localStorage.setItem(seenKey(personaId), fresh[fresh.length - 1].created_at || ''); } catch (e) {}
+          loadWindowActions(personaId);   // a card that came with the post (the manager's offer) is drawn under it
         } else {
           loadChatUnread();   // window closed meanwhile: the launcher dot tells them
         }
@@ -14283,6 +14287,8 @@ async function brandOpenCard(kind, attempt, btn, msgEl) {
     if (res.ok && body.success && body.data && body.data.card) { brandShowCard(body.data.card); return; }
     const line = body && body.detail && typeof body.detail.message === 'string' ? body.detail.message : '';
     if (msgEl) msgEl.textContent = line || uallakI18n.t('bs_failed');
+    // The upgrade is priced by the account manager: he opens it himself in the main chat
+    if (kind === 'upgrade' && line) watchForAgentPost('general');
   } catch (e) {
     if (msgEl) msgEl.textContent = uallakI18n.t('bs_failed');
   } finally {

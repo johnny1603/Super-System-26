@@ -453,12 +453,30 @@ class Studio(Base):
 
     def test_not_in_the_package_is_one_upgrade_card_and_no_attempt(self):
         self.cover = {"readable": True, "covered": False}
-        out = aa.propose(27, "client_chat", "media", {"name": "create_brand_mockups", "params": {"direction": "חם"}},
+        # In the account manager's chat: the ONE priced card
+        out = aa.propose(27, "client_chat", "general", {"name": "create_brand_mockups", "params": {"direction": "חם"}},
                          context={"language": "en"},
                          state={"package": {"readable": True, "services": ["google"]}})
         self.assertEqual(out["card"]["action"], "upgrade_to_branding")
         self.assertIn(branding.NOT_COVERED["en"], out.get("notice", ""))
         self.assertEqual(self.calls, [])
+        # In ליאור's chat or studio: no priced card — the promise, and the account manager opens it himself
+        from core import manager_initiative as mi
+        owed, saved = [], (mi.request, mi.sellable)
+        mi.request = lambda cid, persona, ask="", card="", message="", now=None: owed.append((persona, card)) or {"queued": True}
+        mi.sellable = lambda cid, card: True
+        try:
+            out = aa.propose(27, "client_chat", "media", {"name": "create_brand_mockups", "params": {"direction": "חם"}},
+                             context={"language": "en"},
+                             state={"package": {"readable": True, "services": ["google"]}})
+            button = aa.propose(27, "client_chat", "media", {"name": "upgrade_to_branding", "params": {}},
+                                context={"language": "en"}, by_code=True)
+        finally:
+            mi.request, mi.sellable = saved
+        for answer in (out, button):
+            self.assertNotIn("card", answer)
+            self.assertEqual((answer["commercial"], answer["refuse"]), ("upgrade_to_branding", mi.PROMISE["en"]))
+        self.assertEqual(owed, [("media", "upgrade_to_branding")] * 2)
         self.cover = {"readable": False, "covered": False}
         refused = aa.propose(27, "client_chat", "media", {"name": "create_brand_mockups", "params": {"direction": "חם"}},
                              context={"language": "he"})
