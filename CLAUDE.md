@@ -1032,8 +1032,12 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   removed, only sites the web search returned, vendors scrubbed. Sends nothing. Score =
   judgment only (labelled) unless `OPEN_PAGERANK_API_KEY` is set (`core/open_pagerank`,
   third-party domains only; a free key is bound to one IP and may be refused from Cloud Run).
-  `core/dataforseo_connector` is written and DISABLED (`ENABLED = False` constant) — never
-  call it or add a key without the owner. Cards in `core/seo_report_actions`; rule in
+  `core/dataforseo_connector` (docs/DATAFORSEO.md) is OFF for client work (admin setting `dataforseo_enabled` +
+  the owner's login) — never switch it on without the owner. It SPENDS MONEY: every paid call passes
+  `core/dataforseo_budget` first (fails CLOSED, `NotSent` before anything goes out, metered from the response's own
+  `cost`; never worded as the vendor refusing — that is `Refused`, verbatim). **Hebrew search volumes stay with
+  Google Keyword Planner** (`PLANNER_LANGUAGES`; `tests/test_dataforseo.py`). The sandbox returns dummy data and is
+  reachable only through the owner's probe (`core/dataforseo_probe`, `scripts/dataforseo_probe.sh`). Cards in `core/seo_report_actions`; rule in
   `support_agent.STUDIO_RULE`; app_settings `seo_report:<id>`. `tests/test_seo_report.py`.
 - **Content team (2026-11-15, `docs/CONTENT-TEAM.md`)**: מאיה + ליאור = ONE weekly plan
   (`core/content_team`, app_settings `content_plan:<id>`): `media_agent.plan_week` (brand kit +

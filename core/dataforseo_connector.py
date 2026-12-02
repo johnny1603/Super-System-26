@@ -1,39 +1,79 @@
-"""DataForSEO — a READY but OFF connector for real backlink and keyword data
-(docs/SEO-REPORT.md §DataForSEO, docs/ORGANIC-PLAN.md §Real data).
+"""DataForSEO — the paid SEO-data connector (docs/DATAFORSEO.md,
+docs/SEO-REPORT.md §DataForSEO, docs/ORGANIC-PLAN.md §Real data).
 
-OFF BY DEFAULT. It is a paid service: turning it on is the owner's call.
-Turning it on is a SETTING plus the owner's own login (2026-11-16):
+OFF BY DEFAULT. It spends real money from a prepaid balance: turning it on is
+the owner's call. ON for client work = BOTH:
 1. the admin setting `dataforseo_enabled` (admin_service.DEFAULT_SETTINGS, default False), AND
 2. the login in the env vars DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD (Secret Manager → Cloud Run;
-   not created by us, not registered in keys_agent so startup never nags about them).
-Both, or it is off. While off:
-- every function raises `Disabled` BEFORE building a request (no HTTP, no cost),
-- core/seo_report and core/organic_plan check `enabled()` first and label their work
-  "judgment-based".
+   not registered in keys_agent so startup never nags about them).
+While off, every client-work function raises `Disabled` BEFORE building a
+request (no HTTP, no cost), and core/seo_report and core/organic_plan check
+`enabled()` first and label their work "judgment-based".
 
-What it adds when on: the client's REAL referring domains and their count, competitors'
-referring domains ("who links to them and not to you"), and real monthly search volumes
-and competition for keyword candidates (Israel, Hebrew by default).
+WHAT IT IS FOR — AND WHAT IT IS NOT (the owner's ruling, 2026-12-03):
+- FOR: live search-result positions (`serp_positions`), an on-page crawl of
+  one page (`page_check`), competitor analysis (`ranked_keywords`), backlinks
+  (`summary`, `referring_domains`, `link_gap`).
+- NOT FOR HEBREW SEARCH VOLUMES. Those stay with Google Keyword Planner, read
+  through the client's own account (organic_plan._planner_volumes).
+  `PLANNER_LANGUAGES` is that split: `keyword_volumes` raises `WrongSource` for
+  a language in it, and `ranked_keywords` returns no volume at all.
+  tests/test_dataforseo.py fails if a Hebrew volume starts coming from here.
+
+EVERY PAID CALL PASSES core/dataforseo_budget FIRST (`_send`): a call past our
+own ceiling raises `NotSent` before anything goes out, and the money is
+metered from the response's own `cost`. A refusal by the vendor is `Refused`,
+carrying the vendor's code and words verbatim — the two are never mixed.
+
+THE SANDBOX (`HOSTS["sandbox"]`) returns DUMMY data free of charge. It is
+reachable ONLY through `probe_call` (the owner's own check,
+core/dataforseo_probe): no client-work function can be pointed at it, so dummy
+data can never enter a client's report.
 """
 import os
 
 SERVICE_NAME = "dataforseo"
 SETTING = "dataforseo_enabled"
 LOGIN_ENV, PASSWORD_ENV = "DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"
-BASE_URL = "https://api.dataforseo.com/v3"
+HOSTS = {"live": "https://api.dataforseo.com/v3", "sandbox": "https://sandbox.dataforseo.com/v3"}
+BASE_URL = HOSTS["live"]
 ENDPOINTS = {
     "summary": "/backlinks/summary/live",
     "referring_domains": "/backlinks/referring_domains/live",
     "domain_intersection": "/backlinks/domain_intersection/live",
     "search_volume": "/keywords_data/google_ads/search_volume/live",
+    "serp": "/serp/google/organic/live/regular",
+    "onpage": "/on_page/instant_pages",
+    "ranked_keywords": "/dataforseo_labs/google/ranked_keywords/live",
+    "coverage": "/dataforseo_labs/locations_and_languages",      # GET, not charged
+    "user_data": "/appendix/user_data",                          # GET, not charged
 }
+UNBILLED = ("coverage", "user_data")     # the vendor's docs say these are not charged; a cost that comes back anyway is counted and said
+OK = 20000                               # the vendor's success status_code
 ROW_LIMIT = 100
 ISRAEL = 2376          # DataForSEO location_code
 MAX_KEYWORDS_PER_CALL = 50
+SERP_DEPTH = 10        # one results page: a deeper read is billed per page
+TIMEOUT_SECONDS = 60
+# Search volumes in these languages are Google Keyword Planner's (the client's own account), never this vendor's.
+PLANNER_LANGUAGES = ("he",)
 
 
 class Disabled(RuntimeError):
     """Raised by every call while the connector is off."""
+
+
+class WrongSource(RuntimeError):
+    """A search volume was asked here for a language whose volumes are Google Keyword Planner's."""
+
+
+class Refused(RuntimeError):
+    """THE VENDOR refused or failed the call. `.code` and `.said` are its own
+    status_code and status_message, verbatim; `.http` the HTTP status."""
+
+    def __init__(self, code, said: str, http: int = 0):
+        self.code, self.said, self.http = code, str(said or ""), int(http or 0)
+        super().__init__(f"DataForSEO answered {code}: {self.said}" + (f" (HTTP {http})" if http and http != 200 else ""))
 
 
 def _setting_on() -> bool:
@@ -66,54 +106,227 @@ def _require_enabled():
         raise Disabled("the DataForSEO connector is off (admin setting dataforseo_enabled + login)")
 
 
-def _post(path: str, task: dict) -> dict:
-    _require_enabled()
+def _http(method: str, url: str, task, auth: tuple) -> tuple:
+    """(body, http status). The body is {} when it is not JSON. THE one place a request leaves."""
     import httpx
-    response = httpx.post(BASE_URL + path, json=[task], auth=_login(), timeout=30)
-    response.raise_for_status()
-    return response.json()
+    response = httpx.request(method, url, json=[task] if method == "POST" else None, auth=auth, timeout=TIMEOUT_SECONDS)
+    try:
+        body = response.json()
+    except Exception:
+        body = {}
+    return (body if isinstance(body, dict) else {}), response.status_code
+
+
+def cost_of(body: dict):
+    """The vendor's own cost of the call in USD, or None when the answer carries none."""
+    value = (body or {}).get("cost")
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _check(body: dict, http: int):
+    """Raise Refused with the vendor's own words unless the call AND its task succeeded."""
+    if http != 200 or (body or {}).get("status_code") != OK:
+        raise Refused((body or {}).get("status_code"), (body or {}).get("status_message") or "no readable answer", http)
+    tasks = body.get("tasks") or []
+    if tasks and tasks[0].get("status_code") != OK:
+        raise Refused(tasks[0].get("status_code"), tasks[0].get("status_message"), http)
+
+
+def _send(host: str, kind: str, task, client_id=None, path: str = None) -> dict:
+    """ONE request. A paid one (the live host, a billed endpoint) is reserved
+    in core/dataforseo_budget BEFORE it goes out — NotSent means nothing went —
+    and settled with the response's own cost after. Raises Disabled without a
+    login, Refused with the vendor's words."""
+    from core import dataforseo_budget
+    login = _login()
+    if not (login[0] and login[1]):
+        raise Disabled("no DataForSEO login in this environment")
+    path = path or ENDPOINTS[kind]
+    paid = host == "live" and kind not in UNBILLED
+    held = dataforseo_budget.reserve(client_id) if paid else None       # NotSent: before anything is sent
+    body, http, cost = {}, 0, None
+    try:
+        body, http = _http("GET" if kind in UNBILLED else "POST", HOSTS[host] + path, task, login)
+        cost = cost_of(body)
+    finally:
+        if paid:
+            dataforseo_budget.settle(held, cost, kind)
+        elif host == "live":
+            # an unbilled read that was charged anyway. The sandbox is never metered: its cost field is dummy data too.
+            dataforseo_budget.unexpected(dataforseo_budget.owner(client_id), cost, kind)
+    if paid:
+        _note_balance()
+    _check(body, http)
+    return body
+
+
+def _note_balance():
+    """After a paid call, at most once an hour: the free balance read, so the owner hears when it runs low."""
+    try:
+        from core import dataforseo_budget
+        if dataforseo_budget.balance_due():
+            dataforseo_budget.note_balance(balance().get("balance"))
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] balance not read ({type(e).__name__})")
+
+
+def _post(path: str, task: dict, client_id=None) -> dict:
+    """A paid live call for client work, by path."""
+    _require_enabled()
+    kind = next((k for k, p in ENDPOINTS.items() if p == path), path)
+    return _send("live", kind, task, client_id, path=path)
+
+
+def _results(body: dict) -> list:
+    tasks = (body or {}).get("tasks") or []
+    return (tasks[0].get("result") or []) if tasks else []
 
 
 def _rows(body: dict) -> list:
-    tasks = (body or {}).get("tasks") or []
-    result = (tasks[0].get("result") or []) if tasks else []
+    result = _results(body)
     return (result[0].get("items") or []) if result else []
 
 
-def summary(domain: str) -> dict:
+# ─── The request each kind sends, and what we keep of its answer ─────────────
+
+def _task(kind: str, **p) -> dict:
+    language = p.get("language") or "he"
+    if kind == "summary":
+        return {"target": p["domain"], "include_subdomains": True}
+    if kind == "referring_domains":
+        return {"target": p["domain"], "limit": ROW_LIMIT, "order_by": ["rank,desc"]}
+    if kind == "domain_intersection":
+        return {"targets": {str(i + 1): c for i, c in enumerate((p.get("competitors") or [])[:5])},
+                "exclude_targets": [p["domain"]], "limit": ROW_LIMIT}
+    if kind == "search_volume":
+        return {"keywords": p["keywords"], "location_code": ISRAEL, "language_code": language}
+    if kind == "serp":
+        return {"keyword": str(p["keyword"])[:700], "location_code": ISRAEL, "language_code": language, "depth": SERP_DEPTH}
+    if kind == "onpage":
+        return {"url": p["url"]}
+    if kind == "ranked_keywords":
+        return {"target": p["domain"], "location_code": ISRAEL, "language_code": language, "limit": int(p.get("limit") or 10)}
+    raise ValueError(kind)
+
+
+def _parse(kind: str, body: dict):
+    if kind == "summary":
+        result = _results(body)
+        first = result[0] if result else {}
+        return {"backlinks": first.get("backlinks"), "referring_domains": first.get("referring_domains")}
+    if kind == "referring_domains":
+        return [{"domain": r.get("domain"), "rank": r.get("rank"), "backlinks": r.get("backlinks")} for r in _rows(body)]
+    if kind == "domain_intersection":
+        return [{"domain": (r.get("domain_intersection") or {}).get("1", {}).get("target_domain") or r.get("domain")}
+                for r in _rows(body)]
+    if kind == "search_volume":
+        return {str(i.get("keyword")): {"volume": i.get("search_volume"), "competition": i.get("competition")}
+                for i in _results(body) if i.get("keyword")}
+    if kind == "serp":
+        return [{"position": r.get("rank_absolute"), "type": r.get("type"), "domain": r.get("domain"), "url": r.get("url"),
+                 "title": r.get("title")} for r in _rows(body)]
+    if kind == "onpage":
+        rows = _rows(body)
+        first = rows[0] if rows else {}
+        return {"status_code": first.get("status_code"), "onpage_score": first.get("onpage_score"),
+                "title": (first.get("meta") or {}).get("title"), "checks": first.get("checks") or {},
+                "page_timing": first.get("page_timing") or {}}
+    if kind == "ranked_keywords":
+        # NO VOLUME is kept, on purpose: this is "which phrases a domain ranks for and where" (competitor analysis).
+        out = []
+        for r in _rows(body):
+            item = ((r.get("ranked_serp_element") or {}).get("serp_item") or {})
+            out.append({"keyword": (r.get("keyword_data") or {}).get("keyword"), "position": item.get("rank_absolute"),
+                        "url": item.get("url")})
+        return out
+    raise ValueError(kind)
+
+
+def _work(kind: str, client_id, **p):
+    _require_enabled()
+    return _parse(kind, _send("live", kind, _task(kind, **p), client_id))
+
+
+# ─── Client work (live only; every one refuses while off) ────────────────────
+
+def summary(domain: str, client_id=None) -> dict:
     """Totals for one domain: backlinks, referring domains."""
-    _require_enabled()
-    body = _post(ENDPOINTS["summary"], {"target": domain, "include_subdomains": True})
-    tasks = (body or {}).get("tasks") or []
-    result = (tasks[0].get("result") or []) if tasks else []
-    first = result[0] if result else {}
-    return {"backlinks": first.get("backlinks"), "referring_domains": first.get("referring_domains")}
+    return _work("summary", client_id, domain=domain)
 
 
-def referring_domains(domain: str) -> list:
+def referring_domains(domain: str, client_id=None) -> list:
     """The domains that link to `domain`, strongest first."""
-    _require_enabled()
-    body = _post(ENDPOINTS["referring_domains"], {"target": domain, "limit": ROW_LIMIT, "order_by": ["rank,desc"]})
-    return [{"domain": r.get("domain"), "rank": r.get("rank"), "backlinks": r.get("backlinks")} for r in _rows(body)]
+    return _work("referring_domains", client_id, domain=domain)
 
 
-def link_gap(domain: str, competitors: list) -> list:
+def link_gap(domain: str, competitors: list, client_id=None) -> list:
     """Domains that link to the competitors and not to `domain`."""
-    _require_enabled()
-    targets = {str(i + 1): c for i, c in enumerate((competitors or [])[:5])}
-    body = _post(ENDPOINTS["domain_intersection"], {"targets": targets, "exclude_targets": [domain], "limit": ROW_LIMIT})
-    return [{"domain": (r.get("domain_intersection") or {}).get("1", {}).get("target_domain")
-             or r.get("domain")} for r in _rows(body)]
+    return _work("domain_intersection", client_id, domain=domain, competitors=competitors)
 
 
-def keyword_volumes(keywords: list, language: str = "he") -> dict:
-    """keyword → {"volume", "competition"} (real monthly searches in Israel)."""
+def serp_positions(keyword: str, language: str = "he", client_id=None) -> list:
+    """The live first results page for one phrase in Israel: position, domain, url, title."""
+    return _work("serp", client_id, keyword=keyword, language=language)
+
+
+def page_check(url: str, client_id=None) -> dict:
+    """An on-page crawl of ONE page: its score, title, checks and timings."""
+    return _work("onpage", client_id, url=url)
+
+
+def ranked_keywords(domain: str, language: str = "he", client_id=None, limit: int = 10) -> list:
+    """Which phrases a domain ranks for in Israel, and where — never a volume."""
+    return _work("ranked_keywords", client_id, domain=domain, language=language, limit=limit)
+
+
+def keyword_volumes(keywords: list, language: str = "he", client_id=None) -> dict:
+    """keyword → {"volume", "competition"} for a language that is NOT in
+    PLANNER_LANGUAGES. Hebrew volumes are Google Keyword Planner's: WrongSource."""
     _require_enabled()
+    if language in PLANNER_LANGUAGES:
+        raise WrongSource(f"search volumes in '{language}' come from Google Keyword Planner, never from this connector")
     words = [str(k) for k in (keywords or []) if str(k).strip()][:MAX_KEYWORDS_PER_CALL]
     if not words:
         return {}
-    body = _post(ENDPOINTS["search_volume"], {"keywords": words, "location_code": ISRAEL, "language_code": language})
-    tasks = (body or {}).get("tasks") or []
-    items = (tasks[0].get("result") or []) if tasks else []
-    return {str(i.get("keyword")): {"volume": i.get("search_volume"), "competition": i.get("competition")}
-            for i in items if i.get("keyword")}
+    return _work("search_volume", client_id, keywords=words, language=language)
+
+
+# ─── The two unbilled reads (need the login, not the setting) ────────────────
+
+def balance() -> dict:
+    """{"balance", "total"} in USD, as the vendor reports them."""
+    result = _results(_send("live", "user_data", None))
+    money = (result[0].get("money") or {}) if result else {}
+    return {"balance": money.get("balance"), "total": money.get("total")}
+
+
+def coverage(location_code: int = ISRAEL) -> dict:
+    """What the vendor's Labs database holds for one country: each language
+    with its keyword count and results-page count. {"found": False} when the
+    country is not in the list."""
+    for row in _results(_send("live", "coverage", None)):
+        if row.get("location_code") == location_code:
+            languages = [{"code": lang.get("language_code"), "name": lang.get("language_name"), "keywords": lang.get("keywords"),
+                          "serps": lang.get("serps"), "sources": lang.get("available_sources") or []}
+                         for lang in row.get("available_languages") or []]
+            return {"found": True, "location_code": location_code, "location": row.get("location_name"), "languages": languages}
+    return {"found": False, "location_code": location_code, "languages": []}
+
+
+# ─── The owner's own check (core/dataforseo_probe) ───────────────────────────
+
+def probe_call(kind: str, host: str = "sandbox", **p) -> dict:
+    """ONE call on behalf of the owner, not of a client: needs the login, not
+    the setting. `host` "sandbox" = dummy data, free; "live" = real money, and
+    it passes the same ceiling as everything else (counted as internal).
+    {"data", "cost", "items"}; raises NotSent / Refused / Disabled."""
+    if host not in HOSTS or kind in UNBILLED or kind not in ENDPOINTS:
+        raise ValueError(f"{kind} on {host}")
+    if kind == "search_volume" and (p.get("language") or "he") in PLANNER_LANGUAGES:
+        raise WrongSource("Hebrew search volumes are never read here, not even to try it")
+    body = _send(host, kind, _task(kind, **p), None)
+    data = _parse(kind, body)
+    return {"data": data, "cost": cost_of(body), "items": len(data) if isinstance(data, list) else None}

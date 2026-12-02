@@ -264,7 +264,8 @@ class PaidConnector(unittest.TestCase):
                 if not name.endswith(".py") or name == "dataforseo_connector.py":
                     continue
                 text = _src(folder, name)
-                for function in ("summary", "referring_domains", "link_gap", "keyword_volumes", "_post"):
+                for function in ("summary", "referring_domains", "link_gap", "keyword_volumes", "_post", "serp_positions",
+                                 "page_check", "ranked_keywords"):
                     at = text.find(f"dataforseo_connector.{function}(")
                     if at >= 0:
                         self.assertIn("dataforseo_connector.enabled()", text[:at], f"{folder}/{name}: {function}")

@@ -266,21 +266,22 @@ def research_keywords(client_id: int, lang: str = None) -> dict:
             KEYWORD_SYSTEM, json.dumps({**payload, "research_notes": notes}, ensure_ascii=False, default=str),
             max_tokens=3000, model=TIER_MODELS["standard"], client_id=client_id, cost_category="claude_seo_report")
     candidates = clean_candidates((raw or {}).get("candidates"), words)
-    real = {}
-    if dataforseo_connector.enabled():
-        try:
-            real = dataforseo_connector.keyword_volumes([c["keyword"] for c in candidates], lang if lang in ("he", "en", "ar", "ru", "fr") else "he")
-            candidates = clean_candidates((raw or {}).get("candidates"), words, real)
-        except Exception as e:
-            print(f"[{SERVICE_NAME}] client {client_id}: real volumes unavailable ({type(e).__name__})")
-    volumes = {}
-    if not real and lang == "he":
-        # THIS RESEARCH IS OURS (the organic plan, the website specialist's). The volumes are a SERVICE of
-        # the Google Ads agent: Keyword Planner through the client's OWN connected account (Israel, Hebrew).
-        # What the call did is kept beside the research — a refusal is never a silent "no volumes".
+    real, volumes = {}, {}
+    if lang in dataforseo_connector.PLANNER_LANGUAGES:
+        # HEBREW VOLUMES ARE GOOGLE'S, WHATEVER ELSE IS SWITCHED ON (the owner, 2026-12-03). THIS RESEARCH IS OURS
+        # (the organic plan, the website specialist's); the volumes are a SERVICE of the Google Ads agent: Keyword
+        # Planner through the client's OWN connected account (Israel, Hebrew). The paid connector is never asked for
+        # them — not first, and not as a fallback when Google gives none. What the call did is kept beside the
+        # research: a refusal is never a silent "no volumes".
         real, volumes = _planner_volumes(client_id, [c["keyword"] for c in candidates])
         if real:
             candidates = clean_candidates((raw or {}).get("candidates"), words, real)
+    elif dataforseo_connector.enabled():
+        try:
+            real = dataforseo_connector.keyword_volumes([c["keyword"] for c in candidates], lang, client_id=client_id)
+            candidates = clean_candidates((raw or {}).get("candidates"), words, real)
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] client {client_id}: real volumes unavailable ({type(e).__name__})")
     if not candidates:
         raise PlanError("no_candidates")
     value["research"] = {"built_at": _now().isoformat(), "candidates": candidates,
@@ -348,8 +349,9 @@ def check_backlinks(client_id: int) -> dict:
     domain = (value.get("state") or {}).get("domain", "")
     if dataforseo_connector.enabled() and domain:
         try:
-            out["own"] = dataforseo_connector.summary(domain)
-            out["link_gap"] = dataforseo_connector.link_gap(domain, (value.get("state") or {}).get("competitors") or [])[:20]
+            out["own"] = dataforseo_connector.summary(domain, client_id=client_id)
+            out["link_gap"] = dataforseo_connector.link_gap(domain, (value.get("state") or {}).get("competitors") or [],
+                                                            client_id=client_id)[:20]
             out["basis"] = "measured"
         except Exception as e:
             print(f"[{SERVICE_NAME}] client {client_id}: real link data unavailable ({type(e).__name__})")

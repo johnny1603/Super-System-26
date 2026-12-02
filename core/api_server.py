@@ -3149,6 +3149,42 @@ def admin_google_ads_quota(request: Request):
                                       "planner_per_client_per_day": google_ads_quota.PLANNER_PER_CLIENT_PER_DAY,
                                       "now": google_ads_service.call_facts()}}
 
+@app.get("/api/admin/dataforseo/report", dependencies=_admin_only)
+def admin_dataforseo_report():
+    # READ-ONLY, no vendor call: is the paid SEO-data connector on, today's measured spend against our own
+    # (proposed) caps, the last balance read, every stored probe step with its date, and the audit estimate
+    # built only from measured live costs (core/dataforseo_probe). Never returns the login.
+    from core import dataforseo_probe
+    return {"success": True, "data": dataforseo_probe.report()}
+
+
+class DataforseoProbeRequest(BaseModel):
+    mode: str                 # free | sandbox | live
+    keyword: str = ""
+    domain: str = ""
+    url: str = ""
+    confirm: str = ""         # live only: the typed word SPEND
+
+
+@app.post("/api/admin/dataforseo/probe", dependencies=_admin_only)
+def admin_dataforseo_probe(req: DataforseoProbeRequest):
+    # The owner's own check, in his order (core/dataforseo_probe): `free` = the two unbilled reads (Israel/Hebrew
+    # coverage, balance); `sandbox` = one call per endpoint on the vendor's free sandbox (dummy data); `live` = ONE
+    # real call per endpoint, real money, behind the same ceiling as everything else and the typed word SPEND.
+    # Made for no client; the client-work switch is not touched. Plain `def`: blocking vendor calls.
+    from core import dataforseo_probe
+    if req.mode == "free":
+        return {"success": True, "data": dataforseo_probe.free()}
+    if req.mode not in ("sandbox", "live"):
+        raise HTTPException(status_code=400, detail="mode must be free, sandbox or live")
+    if req.mode == "live" and req.confirm != "SPEND":
+        raise HTTPException(status_code=400, detail="a live run spends real money: send confirm=SPEND")
+    try:
+        return {"success": True, "data": dataforseo_probe.endpoints(req.mode, req.keyword, req.domain, req.url)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/api/admin/google-ads/connection")
 def admin_google_ads_connection(request: Request, client_id: int = 27):
     # The REAL state of one client's Google Ads connection: never authorised / authorised and

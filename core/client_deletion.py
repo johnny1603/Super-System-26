@@ -986,11 +986,14 @@ def _settings_keys(ids: list) -> list:
 
 def _counter_platforms(ids: list) -> list:
     """The client's own rows in api_call_counters: the per-client Keyword
-    Planner share (core/google_ads_quota.PLANNER_PLATFORM). They carry the
-    client id in `platform`, not in a client_id column, so no table sweep
+    Planner share (core/google_ads_quota.PLANNER_PLATFORM) and the per-client
+    paid SEO-data calls (core/dataforseo_budget.CLIENT_PLATFORM). They carry
+    the client id in `platform`, not in a client_id column, so no table sweep
     finds them."""
+    from core.dataforseo_budget import CLIENT_PLATFORM
     from core.google_ads_quota import PLANNER_PLATFORM
-    return [PLANNER_PLATFORM.format(client_id=int(i)) for i in ids]
+    return ([PLANNER_PLATFORM.format(client_id=int(i)) for i in ids]
+            + [CLIENT_PLATFORM.format(client_id=int(i)) for i in ids])
 
 
 def _clear_settings(ids: list):
