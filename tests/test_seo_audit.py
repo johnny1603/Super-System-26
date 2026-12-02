@@ -50,6 +50,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.store, self.calls, self.alerts, self.found = {}, [], [], []
         self.flight, self.not_ready = {}, {}          # audits in flight; phrase -> (the vendor's code, its words) while not ready
+        self.said = []                                # (client, line) posted in the website specialist's chat
         self.serps = {
             "נעלי כלה": serp((1, "organic", "bigshoes.co.il"), (2, "paid", "ads.co.il"), (3, "organic", "bridal.co.il"),
                              (4, "organic", "www.noa-shoes.co.il"), (5, "organic", "zap.co.il")),
@@ -72,6 +73,7 @@ class Base(unittest.TestCase):
                    (sa, "_store_pending", lambda cid, value: self.flight.pop(int(cid), None) if value is None
                     else self.flight.__setitem__(int(cid), value)),
                    (sa, "_pending_clients", lambda: sorted(self.flight)),
+                   (sa, "_say", lambda cid, text: self.said.append((cid, text)) or True),
                    (sa, "_domain", lambda cid: "noa-shoes.co.il"), (sa, "_grounding", lambda cid: {"business": {"name": "נועה"}}),
                    (sa, "_agreed", lambda cid: PHRASES[:2]),
                    (sa, "_believed", lambda cid: [{"name": "סטודיו לילי", "domain": "lily-studio.co.il"},
@@ -423,6 +425,42 @@ class TwoStages(Base):
         self.assertEqual((done["state"], self.flight), ("complete", {}))
         self.assertTrue(sa.client_view(27)["has_audit"])
         self.assertEqual(done["run"]["queue"]["closed_by_bound"], 0)
+
+    def test_the_client_is_told_once_that_it_started_and_once_that_it_is_ready(self):
+        # the owner, 2026-12-03: one calm line at sending, then silence until the report is there
+        self.not_ready = {p: WAITING for p in PHRASES}
+        sa.run(27)
+        self.assertEqual(self.said, [(27, sa.T["told_sent"]["he"])])
+        for _ in range(4):                                                       # however often the scheduler looks: silence
+            sa.collect_due()
+        with self.assertRaises(sa.AuditError):
+            sa.start(27)
+        self.assertEqual(len(self.said), 1)
+        self.assertEqual(sa.client_view(27), {"has_audit": False})               # told that it started; still nothing half-built to read
+        self.not_ready = {}
+        sa.collect_due()
+        self.assertEqual(self.said[1:], [(27, sa.T["told_ready"]["he"])])
+        self.assertTrue(self.store[27]["latest"])                                # the notice comes after the report is stored
+        # a re-run: the client already holds a whole report, so nothing is said at sending; one line when it is updated
+        self.not_ready = {p: WAITING for p in PHRASES}
+        sa.run(27)
+        self.assertEqual(len(self.said), 2)
+        self.not_ready = {}
+        sa.collect(27)
+        self.assertEqual(self.said[2:], [(27, sa.T["told_updated"]["he"])])
+
+    def test_the_line_at_sending_carries_no_number_and_no_progress(self):
+        for lang, text in sa.T["told_sent"].items():
+            self.assertNotRegex(text, r"\d|%", lang)                             # true at five minutes and at two hours
+            self.assertNotRegex(text, r"(?i)minute|hour|דקות|שעות|שעה|heure|ساعة|دقيقة|\\bминут|\\bчас", lang)
+            self.assertEqual(client_speech.find(text, lang), [], lang)
+        source = _src("core", "seo_audit.py")
+        self.assertEqual(source.count('t("told_sent"'), 1)                        # one place says it: start(), a first audit only
+        self.assertIn('persona_channel("website")', source)                      # in the website specialist's own chat
+
+    def test_a_line_that_cannot_be_posted_never_stops_an_audit(self):
+        sa._say = lambda cid, text: False
+        self.assertEqual(sa.run(27)["domain"], "noa-shoes.co.il")
 
     def test_a_rerun_in_flight_leaves_the_previous_report_whole(self):
         sa.run(27)

@@ -672,6 +672,19 @@ def build_strategy(client_id: int, lang: str, audit: dict) -> dict:
         return {"state": ERROR, "at": at, "reason": type(e).__name__}
 
 
+def _say(client_id: int, text: str) -> bool:
+    """ONE line in the website specialist's own chat (he owns everything a
+    client reads about organic). Never raises: a line that could not be
+    posted never stops an audit."""
+    try:
+        from agents.client_agent import log_communication
+        from agents.support_agent import persona_channel
+        return bool(log_communication(client_id, "outbound", persona_channel("website"), text))
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: chat line not posted ({type(e).__name__})")
+        return False
+
+
 def _alert(text: str):
     try:
         from core.agent_base import agent_alert
@@ -718,6 +731,12 @@ def start(client_id: int, lang: str = None) -> dict:
         tasks = queue_positions(client_id, lang, words)
     pending = {"client_id": client_id, "domain": domain, "language": lang, "started_at": started.isoformat(),
                "phrases": phrases, "tasks": tasks, "seconds_start": round(time.time() - clock_start, 1), "finish_attempts": 0}
+    first = not has_audit(client_id)
+    if first:
+        # THE ONE THING A CLIENT IS TOLD WHILE AN AUDIT IS IN FLIGHT (the owner, 2026-12-03): once, at sending, that
+        # it started and that it takes time. No number, no progress, never repeated — then silence until it is ready.
+        # A re-run says nothing here: the client already holds a whole report.
+        pending["told_at"] = _now().isoformat() if _say(client_id, t("told_sent", lang)) else ""
     _store_pending(client_id, pending)
     return pending
 
@@ -783,6 +802,8 @@ def _finish(client_id: int, pending: dict) -> dict:
                                   for r in audit["positions"]}})
     _store(client_id, {"latest": audit, "history": history[-HISTORY_KEPT:]})
     _store_pending(client_id, None)
+    # the notification: one line when the report is there to read — after it is stored, never before
+    _say(client_id, t("told_ready" if len(history) <= 1 else "told_updated", lang))
     return audit
 
 
@@ -1109,6 +1130,23 @@ T = {
                      "{r} des {t} expressions vérifiées apparaissent dans les {d} premiers résultats. Mesuré le {at}.",
                      "{r} من {t} عبارات مفحوصة تظهر في أول {d} نتائج. تم القياس في {at}.",
                      "{r} из {t} проверенных фраз есть в первых {d} результатах. Измерено {at}."),
+    # The only two moments the specialist speaks about an audit by himself. `told_sent` carries NO NUMBER: the wait is
+    # minutes or hours, and any figure would be wrong one way or the other (a test holds it).
+    "told_sent": _five("אנחנו עוברים עכשיו על האתר שלכם ועל מה שקורה סביבו בחיפוש. זה לוקח זמן — נעדכן ברגע שזה מוכן.",
+                       "We are now going over your site and what happens around it in search. It takes time — we will update you the moment it is ready.",
+                       "Nous passons maintenant en revue votre site et ce qui se passe autour de lui dans la recherche. Cela prend du temps — nous vous prévenons dès que c'est prêt.",
+                       "نراجع الآن موقعكم وما يحدث حوله في البحث. هذا يستغرق وقتًا — سنبلغكم فور جاهزيته.",
+                       "Сейчас мы изучаем ваш сайт и то, что происходит вокруг него в поиске. Это требует времени — сообщим, как только всё будет готово."),
+    "told_ready": _five("הדוח האורגני שלכם מוכן. הוא מחכה לכם באזור האורגני, ואפשר לשאול אותי עליו כאן.",
+                        "Your organic report is ready. It is waiting for you in the organic section, and you can ask me about it here.",
+                        "Votre rapport organique est prêt. Il vous attend dans la section organique, et vous pouvez m'interroger à son sujet ici.",
+                        "تقريركم العضوي جاهز. ينتظركم في القسم العضوي، ويمكنكم سؤالي عنه هنا.",
+                        "Ваш органический отчёт готов. Он ждёт вас в органическом разделе, и здесь можно задать мне вопросы о нём."),
+    "told_updated": _five("הדוח האורגני שלכם עודכן במדידה חדשה. הוא מחכה לכם באזור האורגני, כולל מה שזז מאז הבדיקה הקודמת.",
+                          "Your organic report has been updated with a new measurement. It is waiting in the organic section, including what moved since the previous check.",
+                          "Votre rapport organique a été mis à jour avec une nouvelle mesure. Il vous attend dans la section organique, avec ce qui a bougé depuis le contrôle précédent.",
+                          "تم تحديث تقريركم العضوي بقياس جديد. ينتظركم في القسم العضوي، مع ما تغيّر منذ الفحص السابق.",
+                          "Ваш органический отчёт обновлён новым измерением. Он ждёт вас в органическом разделе, вместе с тем, что изменилось с прошлой проверки."),
     "open": _five("לפתוח את הדוח האורגני", "Open the organic report", "Ouvrir le rapport organique", "فتح التقرير العضوي", "Открыть органический отчёт"),
 }
 

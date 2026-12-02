@@ -82,6 +82,11 @@ client.
 data read the last FINISHED audit only. A first audit in flight = no report yet (the box is not shown, the
 organic plan answers with its one calm line); a re-run in flight = the previous report, whole.
 
+**What the client is told.** Two lines in the website specialist's chat, and nothing between them: once when
+a FIRST audit is sent (it started, it takes time — no number, no progress, never repeated), and once when a
+report is there to read (ready, or updated after a re-run). A re-run says nothing at sending: the client
+already holds a whole report. An audit that was dropped says nothing; the owner is alerted.
+
 ## When it runs
 
 - **Before the targets.** `organic_plan.build_state` raises `audit_first` and the plan's card answers with one
