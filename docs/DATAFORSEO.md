@@ -19,6 +19,23 @@ Planner for Hebrew whether or not this connector is on — not first, and not as
 gives none. `tests/test_dataforseo.py` fails if that changes. Volumes in another language still read
 here when the connector is on (as before).
 
+## Google's redirect links in search results (found live, 2026-12-03)
+
+The owner's live probe returned every search result with `domain: google.com` and a
+`google.com/goto?url=<token>` link: Google wraps result links in its own redirect, and the token cannot be
+decoded. Positions and titles were real; who held each position was unreadable. Not a wrong field and not a
+decodable URL — the links have to be resolved by the vendor.
+
+- `serp_positions` resolves them (`unwrap`): ONE extra task per results page to the vendor's converter
+  (`/appendix/goto_url_converter`, up to 100 links a task, documented price $0.001 a task, metered from its own
+  `cost` like every call). The row's `url` and `domain` become the real page's.
+- A link the converter could not resolve (or a resolution our ceiling stopped, or the vendor refused) leaves the
+  row with `domain` None and `unresolved` = why. It is never reported as Google's page and never guessed.
+- The results endpoint also documents a `resolve_goto_urls` request flag. It is NOT used: the vendor's docs say
+  it adds up to 40 seconds to each live call, and an audit reads 20 phrases inside one request.
+- Not yet seen live: the converter's answer (shape taken from the vendor's documentation). The next live probe
+  run shows it — its results sample must carry real domains.
+
 ## The spend ceiling (`core/dataforseo_budget`)
 
 This is not a quota: the vendor spends a prepaid balance. So every paid call is checked **before** it
@@ -56,9 +73,15 @@ work. The audit estimate multiplies each endpoint's ONE measured live cost by `A
 assumption: 20 positions, 10 pages, 4 ranked-phrase reads, 4 backlink totals) and says "not measured"
 while any live call is missing.
 
+## Measured live (the owner's probe, 2026-12-03)
+
+One call each, 10 results deep: results page $0.002 · one-page crawl $0.00015 · ranked phrases $0.0132 ·
+link totals $0.024036. All four answered Ok.
+
 ## Not done
 
-- No client-facing feature calls `serp_positions`, `page_check` or `ranked_keywords` yet.
+- The SEO audit (docs/SEO-AUDIT.md) is the one feature that calls `serp_positions`, `page_check` and
+  `ranked_keywords`; it has not run for any client.
 - `core/seo_report` skips its free authority score when this connector is on and puts nothing in its
   place — to settle before the switch is turned on.
 - The `ranked_keywords` answer shape is written from the vendor's documentation pattern and is

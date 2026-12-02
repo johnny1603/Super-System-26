@@ -48,7 +48,7 @@ def serp(*rows):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.store, self.calls, self.alerts = {}, [], []
+        self.store, self.calls, self.alerts, self.found = {}, [], [], []
         self.serps = {
             "נעלי כלה": serp((1, "organic", "bigshoes.co.il"), (2, "paid", "ads.co.il"), (3, "organic", "bridal.co.il"),
                              (4, "organic", "www.noa-shoes.co.il"), (5, "organic", "zap.co.il")),
@@ -77,6 +77,7 @@ class Base(unittest.TestCase):
                    (dfs, "enabled", lambda: True), (dfs, "serp_positions", self.serp_positions),
                    (dfs, "page_check", self.page_check), (dfs, "summary", self.summary),
                    (dfs, "referring_domains", self.referring), (dfs, "keyword_volumes", self.paid_volumes),
+                   (dfs, "ranked_keywords", self.ranked),
                    (organic_plan, "_planner_volumes", lambda cid, words: self.calls.append(("planner", tuple(words))) or self.planner),
                    (organic_plan, "_business", lambda cid: {"name": "נועה"}),
                    (pagespeed, "measure", lambda url, strategy="mobile": {"score": 61, "lcp_ms": 3900, "strategy": strategy}),
@@ -121,6 +122,10 @@ class Base(unittest.TestCase):
             raise answer
         return [{"domain": d, "rank": 100 - n} for n, d in enumerate(answer)]
 
+    def ranked(self, domain, lang="he", client_id=None, limit=10):
+        self.calls.append(("ranked", domain, client_id))
+        return list(self.found)
+
     def paid_volumes(self, *a, **k):
         self.calls.append(("PAID_VOLUMES", a))
         return {}
@@ -143,7 +148,20 @@ class TheOnlyInputIsTheClient(Base):
         self.assertEqual([r["phrase"] for r in audit["phrases"]["rows"]], PHRASES)             # agreed first, then derived, no double
         self.assertEqual([r["origin"] for r in audit["phrases"]["rows"]], ["agreed", "agreed", "derived", "derived"])
         self.assertTrue(all(c[3] == 27 for c in self.calls if c[0] == "serp"))                  # every paid call is this client's
-        self.assertEqual({c[2] for c in self.calls if c[0] in ("page", "summary", "refs")}, {27})
+        self.assertEqual({c[2] for c in self.calls if c[0] in ("page", "summary", "refs", "ranked")}, {27})
+
+    def test_phrases_the_site_already_appears_for_are_audited_too(self):
+        # the owner, 2026-12-03: a site is not always starting from zero
+        self.found = [{"keyword": "ציור על נעליים", "position": 7, "url": "x"}, {"keyword": "נעל בעיצוב אישי", "position": 2, "url": "x"},
+                      {"keyword": PHRASES[0], "position": 4, "url": "x"}, {"keyword": "בלי מיקום", "position": None}]
+        self.serps.update({"ציור על נעליים": serp((7, "organic", "noa-shoes.co.il")), "נעל בעיצוב אישי": serp((2, "organic", "noa-shoes.co.il"))})
+        audit = sa.run(27)
+        rows = [(r["phrase"], r["origin"]) for r in audit["phrases"]["rows"]]
+        self.assertEqual(rows[:4], [(PHRASES[0], "agreed"), (PHRASES[1], "agreed"), ("נעל בעיצוב אישי", "found"), ("ציור על נעליים", "found")])
+        live = {r["phrase"]: r.get("position") for r in audit["positions"]}
+        self.assertEqual((live["נעל בעיצוב אישי"], live["ציור על נעליים"]), (2, 7))             # measured live, not copied from the list
+        cells = {r["cells"][0]: r["cells"][1] for r in sa.client_view(27)["sections"][0]["rows"]}
+        self.assertEqual(cells["נעל בעיצוב אישי"], sa.t("origin_found", "he"))
 
     def test_no_client_route_or_card_asks_for_a_keyword_a_domain_or_a_competitor(self):
         server = _src("core", "api_server.py")
@@ -254,6 +272,27 @@ class PageOneAndLinks(Base):
         self.assertIn("סטודיו לילי", lines[0])
         self.assertIn("bigshoes.co.il", lines[1])
 
+    def test_a_result_without_its_real_address_is_nobodys(self):
+        # measured live 2026-12-03: results came back as google.com with a google.com/goto?url=... link
+        wrapped = {"position": 1, "type": "organic", "domain": "google.com", "url": "https://google.com/goto?url=TOKEN", "title": "t"}
+        unresolved = {"position": 2, "type": "organic", "domain": None, "url": None, "title": "t", "unresolved": "no_address"}
+        self.serps[PHRASES[2]] = [wrapped, unresolved] + serp((3, "organic", "bridal.co.il"))
+        self.serps[PHRASES[3]] = [unresolved] + serp((2, "organic", "noa-shoes.co.il"))
+        audit = sa.run(27)
+        rows = {r["phrase"]: r for r in audit["positions"]}
+        self.assertEqual((rows[PHRASES[2]]["state"], rows[PHRASES[2]]["detail"], rows[PHRASES[2]]["hidden"]), ("no_data", "addresses_hidden", 2))
+        self.assertNotIn("position", rows[PHRASES[2]])                           # not "not found": the site may be behind one of them
+        self.assertEqual((rows[PHRASES[3]]["state"], rows[PHRASES[3]]["position"]), ("ranking", 2))   # found is found
+        one = audit["page_one"]
+        self.assertFalse([a for a in one["actual"] if "google" in a["domain"]])
+        self.assertEqual((one["hidden"], one["phrases_checked"]), (3, 4))
+        self.assertIn("bridal.co.il", [h["domain"] for h in rows[PHRASES[2]]["page_one"]])      # the readable rows still count
+        view = sa.client_view(27)
+        cells = {r["cells"][0]: r["cells"][3] for r in view["sections"][0]["rows"]}
+        self.assertEqual(cells[PHRASES[2]], sa.t("hidden_row", "he", n=2))
+        self.assertIn(sa.t("page_one_hidden", "he", n=3), next(s for s in view["sections"] if s["key"] == "page_one")["lines"])
+        self.assertNotIn("google.com", str(view))
+
     def test_no_named_competitor_is_said_not_invented(self):
         sa._believed = lambda cid: []
         sa.run(27)
@@ -287,8 +326,28 @@ class Technical(Base):
         self.assertEqual(tech["summary"]["no_description"], {"pages": len(urls), "of": len(urls)})
         self.assertEqual(tech["summary"]["broken_links"]["pages"], 1)
         self.assertNotIn("is_redirect", tech["summary"])                        # the crawl did not report it: nothing is claimed
+        self.assertNotIn("no_structured_data", tech["summary"])                 # nor this, until the crawl says so
+        # against the sitemap WE read: /about is listed, the home page is not
+        self.assertEqual(tech["summary"]["not_in_sitemap"]["of"], len(urls))
+        listed = {p["url"]: p["issues"]["not_in_sitemap"] for p in tech["pages"]}
+        self.assertEqual((listed["https://noa-shoes.co.il/about"], listed["https://noa-shoes.co.il/"]), (False, True))
         self.assertEqual((tech["robots"]["value"], tech["sitemap"]["value"]), (True, True))
         self.assertEqual({c[1].split("/")[2] for c in self.calls if c[0] == "fetch"}, {"noa-shoes.co.il"})
+
+    def test_missing_structured_data_is_reported_not_buried(self):
+        # the owner's live crawl, 2026-12-03: has_micromarkup false
+        check = self.page_check
+        dfs.page_check = lambda url, client_id=None: {**check(url, client_id), "checks": {"has_micromarkup": False, "no_title": False}}
+        tech = sa.run(27)["technical"]
+        self.assertEqual(tech["summary"]["no_structured_data"], {"pages": tech["pages_crawled"], "of": tech["pages_crawled"]})
+        lines = next(s for s in sa.client_view(27)["sections"] if s["key"] == "technical")["lines"]
+        self.assertTrue(any(sa.t("i_no_structured_data", "he") in line for line in lines))
+
+    def test_a_sitemap_not_read_whole_calls_no_page_missing(self):
+        self.fetch = lambda url: (200, "User-agent: *" if url.endswith("robots.txt") else
+                                  "<sitemapindex><sitemap><loc>https://noa-shoes.co.il/post-sitemap.xml</loc></sitemap></sitemapindex>")
+        sa._fetch = self.fetch
+        self.assertNotIn("not_in_sitemap", sa.run(27)["technical"]["summary"])
 
     def test_a_run_out_of_time_says_what_was_not_checked(self):
         saved = sa.TIME_BUDGET_SECONDS
@@ -309,6 +368,20 @@ class TheStrategy(Base):
         self.assertIn('"state": "not_ranking", "value": null', self.strategy_payload)
         self.assertIn("never fill it in, never estimate it", sa.STRATEGY_SYSTEM)
         self.assertIn("Never suggest buying links", sa.STRATEGY_SYSTEM)
+
+    def test_already_ranking_is_a_first_class_case(self):
+        self.assertIn("ALREADY RANKING", sa.STRATEGY_SYSTEM)
+        self.assertIn("Never write about a site that already ranks as if it starts from zero", sa.STRATEGY_SYSTEM)
+        self.strategy = {**self.strategy, "winnable": [{"phrase": PHRASES[0], "why": "במקום 4, שלושה אתרים מעליו"}]
+                         + self.strategy["winnable"], "not_worth": []}
+        strategy = sa.run(27)["strategy"]
+        kinds = [(w["phrase"], w.get("work"), w.get("position")) for w in strategy["winnable"]]
+        # the kind of work comes from the MEASURED position, whatever the model wrote
+        self.assertEqual(kinds, [(PHRASES[0], "move_up", 4), (PHRASES[1], "hold", 1), (PHRASES[2], "enter", None)])
+        items = next(s for s in sa.client_view(27)["sections"] if s["key"] == "strategy")["blocks"][0]["items"]
+        self.assertIn(sa.t("work_move_up", "he", a=4), items[0])
+        self.assertIn(sa.t("work_hold", "he"), items[1])
+        self.assertIn(sa.t("work_enter", "he", n=100), items[2])
 
     def test_no_dated_abandon_condition_no_strategy(self):
         for bad in ({"condition": "אם לא זז", "by": ""}, {"condition": "אם לא זז", "by": "בעוד כמה חודשים"},

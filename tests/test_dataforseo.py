@@ -163,6 +163,40 @@ class TheCeilingComesFirst(Base):
         self.assertAlmostEqual(self.ledger()["usd"], 0.4)
         self.assertTrue(any("more than" in a for a in self.alerts))
 
+    def test_googles_redirect_links_are_resolved_and_never_read_as_google(self):
+        # measured live 2026-12-03: every row came back with domain google.com and a google.com/goto?url=... link
+        wrapped = [{"type": "organic", "rank_absolute": n, "domain": "google.com", "title": f"t{n}",
+                    "url": f"https://google.com/goto?url=TOKEN{n}&gsessionid=x"} for n in (1, 2, 3)]
+        plain = {"type": "organic", "rank_absolute": 4, "domain": "direct.co.il", "url": "https://direct.co.il/p", "title": "t4"}
+        answers = [(ok(cost=0.002, result=[{"items": wrapped + [plain]}]), 200),
+                   (ok(cost=0.001, result=[{"goto": wrapped[0]["url"], "url": "https://www.bigshoes.co.il/kala?x=1"},
+                                           {"goto": wrapped[1]["url"], "url": None},
+                                           {"goto": wrapped[2]["url"], "url": "https://google.com/goto?url=STILL"}]), 200)]
+        dfs._http = lambda method, url, task, auth: self.sent.append((method, url, task)) or answers[len(self.sent) - 1]
+        rows = dfs.serp_positions("נעלי כלה", client_id=27, depth=100)
+        self.assertEqual([url.rsplit("/v3", 1)[1] for _, url, _ in self.sent], [dfs.ENDPOINTS["serp"], dfs.ENDPOINTS["goto"]])
+        self.assertEqual(self.sent[1][2], {"goto_urls": [w["url"] for w in wrapped]})          # ONE task for the whole page
+        self.assertEqual((rows[0]["domain"], rows[0]["url"]), ("bigshoes.co.il", "https://www.bigshoes.co.il/kala?x=1"))
+        for row in rows[1:3]:                                                                  # no address came back
+            self.assertEqual((row["domain"], row["url"], row["unresolved"]), (None, None, "no_address"))
+        self.assertEqual((rows[3]["domain"], rows[3].get("unresolved")), ("direct.co.il", None))
+        self.assertNotIn("google.com", [r["domain"] for r in rows])
+        self.assertAlmostEqual(self.ledger()["by_client"]["27"], 0.003)                        # both calls metered, to the client
+
+    def test_a_results_page_without_redirect_links_costs_no_second_call(self):
+        self.answer = (ok(cost=0.002, result=[{"items": [{"type": "organic", "rank_absolute": 1, "domain": "a.co.il",
+                                                          "url": "https://a.co.il/"}]}]), 200)
+        self.assertEqual(dfs.serp_positions("x", client_id=27)[0]["domain"], "a.co.il")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_resolution_we_did_not_send_leaves_the_rows_nobodys(self):
+        wrapped = [{"type": "organic", "rank_absolute": 1, "domain": "google.com", "url": "https://www.google.co.il/goto?url=T"}]
+        answers = [(ok(cost=0.002, result=[{"items": wrapped}]), 200), (ok(task_code=40200, task_said="Payment Required."), 200)]
+        dfs._http = lambda method, url, task, auth: self.sent.append((method, url, task)) or answers[len(self.sent) - 1]
+        rows = dfs.serp_positions("x", client_id=27)
+        self.assertEqual((rows[0]["domain"], rows[0]["url"], rows[0]["unresolved"]), (None, None, "Refused"))
+        self.assertEqual(rows[0]["position"], 1)                                               # what WAS measured is kept
+
     def test_the_caps_are_the_owners_and_fit_one_full_audit(self):
         # the owner, 2026-12-03: a ceiling that clips a running audit puts "not sent" inside a client's first deliverable
         self.assertEqual((budget.PER_CLIENT_PER_DAY_USD, budget.GLOBAL_PER_DAY_USD), (3.00, 10.00))
@@ -170,7 +204,8 @@ class TheCeilingComesFirst(Base):
         self.assertIn("THE OWNER'S NUMBERS (2026-12-03), to be re-proposed once the probe has measured real prices", source)
         self.assertIn("PROPOSED", next(row for row in source.splitlines() if row.startswith("BALANCE_ALERT_USD")))
         from core import seo_audit
-        audit_calls = seo_audit.MAX_PHRASES + seo_audit.MAX_PAGES + 2 + seo_audit.MAX_COMPETITORS
+        # positions + one link resolution each, the phrases the site already appears for, pages, own links x2, competitors
+        audit_calls = seo_audit.MAX_PHRASES * 2 + 1 + seo_audit.MAX_PAGES + 2 + seo_audit.MAX_COMPETITORS
         self.assertLessEqual(audit_calls, budget.CLIENT_CALLS_PER_DAY)
         self.assertLess(budget.PER_CLIENT_PER_DAY_USD, budget.GLOBAL_PER_DAY_USD)
         self.assertLessEqual(budget.RESERVE_USD, budget.PER_CLIENT_PER_DAY_USD)
@@ -273,7 +308,7 @@ class TheSandboxAndTheProbe(Base):
             call()
         self.assertTrue(all(url.startswith(dfs.HOSTS["live"]) for _, url, _ in self.sent))
         source = _src("core", "dataforseo_connector.py")
-        self.assertEqual(source.count('_send("live"'), 4)                    # _post, _work and the two unbilled reads
+        self.assertEqual(source.count('_send("live"'), 5)                    # _post, _work, the link resolution and the two unbilled reads
         self.assertEqual(source.count("_send(host,"), 1)                     # only probe_call chooses a host
         for folder in ("core", "agents"):
             for name in os.listdir(os.path.join(ROOT, folder)):

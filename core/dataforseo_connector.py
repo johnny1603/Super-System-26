@@ -31,6 +31,7 @@ core/dataforseo_probe): no client-work function can be pointed at it, so dummy
 data can never enter a client's report.
 """
 import os
+import re
 
 SERVICE_NAME = "dataforseo"
 SETTING = "dataforseo_enabled"
@@ -47,7 +48,14 @@ ENDPOINTS = {
     "ranked_keywords": "/dataforseo_labs/google/ranked_keywords/live",
     "coverage": "/dataforseo_labs/locations_and_languages",      # GET, not charged
     "user_data": "/appendix/user_data",                          # GET, not charged
+    "goto": "/appendix/goto_url_converter",                      # billed per task; up to GOTO_BATCH wrapped links a task
 }
+# Google wraps result links in its own redirect (google.<tld>/goto?url=<opaque token>). A wrapped row comes back
+# from the results endpoint with Google as its `domain`, so who really holds the position is unreadable until the
+# link is resolved (measured live 2026-12-03: every row of a results page). THE RULE: a wrapped row is never
+# reported as Google's and never guessed — it is resolved through the vendor's converter, or flagged `unresolved`.
+GOTO = re.compile(r"^https?://(?:www\.)?google\.[a-z.]+/goto\?", re.IGNORECASE)
+GOTO_BATCH = 100
 UNBILLED = ("coverage", "user_data")     # the vendor's docs say these are not charged; a cost that comes back anyway is counted and said
 OK = 20000                               # the vendor's success status_code
 ROW_LIMIT = 100
@@ -208,6 +216,8 @@ def _task(kind: str, **p) -> dict:
                 "depth": int(p.get("depth") or SERP_DEPTH)}
     if kind == "onpage":
         return {"url": p["url"]}
+    if kind == "goto":
+        return {"goto_urls": list(p["urls"])[:GOTO_BATCH]}
     if kind == "ranked_keywords":
         return {"target": p["domain"], "location_code": ISRAEL, "language_code": language, "limit": int(p.get("limit") or 10)}
     raise ValueError(kind)
@@ -229,6 +239,8 @@ def _parse(kind: str, body: dict):
     if kind == "serp":
         return [{"position": r.get("rank_absolute"), "type": r.get("type"), "domain": r.get("domain"), "url": r.get("url"),
                  "title": r.get("title")} for r in _rows(body)]
+    if kind == "goto":
+        return {str(r.get("goto")): r.get("url") for r in _results(body) if isinstance(r, dict) and r.get("goto")}
     if kind == "onpage":
         rows = _rows(body)
         first = rows[0] if rows else {}
@@ -253,6 +265,41 @@ def _work(kind: str, client_id, **p):
     return _parse(kind, _send("live", kind, _task(kind, **p), client_id))
 
 
+def _site_of(url: str) -> str:
+    from urllib.parse import urlparse
+    try:
+        host = (urlparse(str(url)).hostname or "").lower()
+    except ValueError:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def unwrap(rows: list, client_id=None) -> list:
+    """Results rows with Google's redirect links resolved to the real page.
+    A row whose link could not be resolved (the converter gave none, our
+    ceiling stopped the call, the vendor refused it) keeps its position and
+    title and gets url None, domain None and `unresolved` = why. It is never
+    left reading as Google's own page."""
+    wrapped = [r for r in rows or [] if GOTO.match(str(r.get("url") or ""))]
+    if not wrapped:
+        return rows
+    links, found, why = list(dict.fromkeys(r["url"] for r in wrapped)), {}, ""
+    for start in range(0, len(links), GOTO_BATCH):
+        try:
+            found.update(_parse("goto", _send("live", "goto", _task("goto", urls=links[start:start + GOTO_BATCH]), client_id)))
+        except Exception as e:
+            why = type(e).__name__
+            print(f"[{SERVICE_NAME}] wrapped result links not resolved ({why})")
+            break
+    for row in wrapped:
+        real = found.get(row["url"])
+        if real and not GOTO.match(str(real)) and _site_of(real):
+            row.update(url=str(real), domain=_site_of(real))
+        else:
+            row.update(url=None, domain=None, unresolved=why or "no_address")
+    return rows
+
+
 # ─── Client work (live only; every one refuses while off) ────────────────────
 
 def summary(domain: str, client_id=None) -> dict:
@@ -272,8 +319,10 @@ def link_gap(domain: str, competitors: list, client_id=None) -> list:
 
 def serp_positions(keyword: str, language: str = "he", client_id=None, depth: int = SERP_DEPTH) -> list:
     """The live results for one phrase in Israel, `depth` results deep (a
-    deeper read is billed per results page): position, type, domain, url, title."""
-    return _work("serp", client_id, keyword=keyword, language=language, depth=depth)
+    deeper read is billed per results page): position, type, domain, url, title.
+    Google's redirect links are resolved (`unwrap`); a row that could not be
+    carries `unresolved` and no domain."""
+    return unwrap(_work("serp", client_id, keyword=keyword, language=language, depth=depth), client_id)
 
 
 def page_check(url: str, client_id=None) -> dict:
@@ -333,4 +382,6 @@ def probe_call(kind: str, host: str = "sandbox", **p) -> dict:
         raise WrongSource("Hebrew search volumes are never read here, not even to try it")
     body = _send(host, kind, _task(kind, **p), None)
     data = _parse(kind, body)
+    if kind == "serp" and host == "live":
+        data = unwrap(data, None)               # the same resolution a client's read gets; its own cost is in the ledger
     return {"data": data, "cost": cost_of(body), "items": len(data) if isinstance(data, list) else None}

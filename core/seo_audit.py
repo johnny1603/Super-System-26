@@ -53,6 +53,7 @@ LANGS = ("he", "en", "fr", "ar", "ru")
 VIEW_PATH = "/api/client/seo-audit/view"
 MAX_PHRASES = 20
 MAX_DERIVED = 12
+MAX_FOUND = 6                  # phrases the site ALREADY appears for, taken into the audit
 MAX_PAGES = 10
 MAX_COMPETITORS = 3            # page-one occupants whose links are compared with the client's
 # Results read per phrase. 100, the owner's decision (2026-12-03): a small business starts outside the first page on
@@ -68,7 +69,9 @@ MEASURED, NO_DATA, NOT_SENT, REFUSED, NOT_CONNECTED, NOT_RUN, ERROR = (
     "measured", "no_data", "not_sent", "refused", "not_connected", "not_run", "error")
 # on-page checks we report, and only when the crawl really returned the key
 ISSUES = ("is_broken", "is_4xx_code", "is_5xx_code", "is_redirect", "broken_links", "broken_resources", "no_title",
-          "no_description", "no_h1_tag", "duplicate_title", "duplicate_description", "is_http", "high_loading_time")
+          "no_description", "no_h1_tag", "duplicate_title", "duplicate_description", "is_http", "high_loading_time",
+          # two we derive: the crawl's own has_micromarkup turned round, and the page against the sitemap WE read
+          "no_structured_data", "not_in_sitemap")
 
 
 class AuditError(Exception):
@@ -252,16 +255,27 @@ def _volumes(client_id: int, lang: str, words: list) -> tuple:
     return ({_norm(k): v.get("volume") for k, v in (rows or {}).items()}, state, detail, "search_data")
 
 
-def build_phrases(client_id: int, lang: str) -> dict:
+def _ranking_now(client_id: int, domain: str, lang: str) -> tuple:
+    """(phrases the site already appears for, best first; the state of the read).
+    Only the PHRASE is taken: its position is measured live with the others."""
+    from core import dataforseo_connector as dfs
+    got, state, _ = _guarded(lambda: dfs.ranked_keywords(domain, lang, client_id=client_id, limit=20))
+    rows = sorted((r for r in got or [] if r.get("keyword") and isinstance(r.get("position"), int)), key=lambda r: r["position"])
+    return [str(r["keyword"]).strip() for r in rows][:MAX_FOUND], state
+
+
+def build_phrases(client_id: int, lang: str, domain: str = "") -> dict:
     agreed = _agreed(client_id)
+    found, found_state = _ranking_now(client_id, domain, lang) if domain else ([], NOT_RUN)
     try:
-        derived = _derive(client_id, lang, agreed)
+        derived = _derive(client_id, lang, agreed + [w for w in found if w not in agreed])
         derive_state = MEASURED
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: phrases not derived ({type(e).__name__})")
         derived, derive_state = [], ERROR
     rows, seen = [], set()
-    for origin, items in (("agreed", [{"phrase": w, "why": ""} for w in agreed]), ("derived", derived)):
+    for origin, items in (("agreed", [{"phrase": w, "why": ""} for w in agreed]),
+                          ("found", [{"phrase": w, "why": ""} for w in found]), ("derived", derived)):
         for item in items:
             if _norm(item["phrase"]) not in seen and len(rows) < MAX_PHRASES:
                 seen.add(_norm(item["phrase"]))
@@ -276,7 +290,7 @@ def build_phrases(client_id: int, lang: str) -> dict:
             row["volume"] = fig(NO_DATA, source=source, at=at)
         else:
             row["volume"] = fig(MEASURED, int(value), source, at)
-    return {"rows": rows, "derive_state": derive_state, "volume_source": source}
+    return {"rows": rows, "derive_state": derive_state, "found_state": found_state, "volume_source": source}
 
 
 # ─── Part 2: where the site stands ───────────────────────────────────────────
@@ -296,12 +310,22 @@ def build_positions(client_id: int, lang: str, domain: str, phrases: list, deadl
             rows.append(row)
             continue
         organic = [r for r in got or [] if r.get("type") == "organic" and r.get("position")]
-        own = next((r for r in organic if same_site(r.get("domain") or r.get("url"), domain)), None)
-        row["state"] = "ranking" if own else "not_ranking"
+        # A row whose real address did not come back (Google's redirect link, unresolved) is nobody's: never the
+        # client's, never a competitor's, never Google's.
+        blind = [r for r in organic if r.get("unresolved") or dfs.GOTO.match(str(r.get("url") or ""))
+                 or not _host(r.get("domain") or r.get("url"))]
+        readable = [r for r in organic if r not in blind]
+        own = next((r for r in readable if same_site(r.get("domain") or r.get("url"), domain)), None)
         if own:
-            row.update(position=int(own["position"]), url=own.get("url") or "")
+            row.update(state="ranking", position=int(own["position"]), url=own.get("url") or "")
+        elif blind:
+            # the site may be behind one of the unreadable rows: "not found" would be a claim we cannot make
+            row.update(state=NO_DATA, detail="addresses_hidden", hidden=len(blind))
+        else:
+            row["state"] = "not_ranking"
         row["page_one"] = [{"position": int(r["position"]), "domain": _host(r.get("domain") or r.get("url")),
-                            "title": str(r.get("title") or "")[:120]} for r in organic if int(r["position"]) <= 10]
+                            "title": str(r.get("title") or "")[:120]} for r in readable if int(r["position"]) <= 10]
+        row["page_one_hidden"] = sum(1 for r in blind if int(r["position"]) <= 10)
         rows.append(row)
     return rows
 
@@ -309,7 +333,7 @@ def build_positions(client_id: int, lang: str, domain: str, phrases: list, deadl
 # ─── Part 3: who is on page one ──────────────────────────────────────────────
 
 def build_page_one(client_id: int, domain: str, positions: list) -> dict:
-    checked = [r for r in positions if r["state"] in ("ranking", "not_ranking")]
+    checked = [r for r in positions if "page_one" in r]          # every phrase whose results page was really read
     tally = {}
     for row in checked:
         for hit in row.get("page_one") or []:
@@ -324,6 +348,7 @@ def build_page_one(client_id: int, domain: str, positions: list) -> dict:
     named = [b for b in believed if b["domain"]]
     return {"state": MEASURED if checked else NO_DATA, "at": _now().isoformat(), "source": "search_results",
             "phrases_checked": len(checked), "actual": actual, "believed": believed,
+            "hidden": sum(r.get("page_one_hidden") or 0 for r in checked),      # first-page rows with no readable address
             "believed_not_on_page_one": [b for b in named if not any(same_site(d, b["domain"]) for d in on_page_one)],
             "actual_not_named": [a for a in actual if not any(same_site(a["domain"], b["domain"]) for b in named)]}
 
@@ -333,7 +358,8 @@ def build_page_one(client_id: int, domain: str, positions: list) -> dict:
 def _site_files(domain: str) -> dict:
     """robots and sitemap, read straight from the site. present = True / False / None (could not be read)."""
     at = _now().isoformat()
-    out = {"robots": fig(ERROR, source="site_files", at=at), "sitemap": fig(ERROR, source="site_files", at=at), "urls": []}
+    out = {"robots": fig(ERROR, source="site_files", at=at), "sitemap": fig(ERROR, source="site_files", at=at), "urls": [],
+           "listed": None}      # every page address the sitemap lists, or None when we cannot say we read all of it
     sitemap_url = f"https://{domain}/sitemap.xml"
     try:
         status, text = _fetch(f"https://{domain}/robots.txt")
@@ -349,17 +375,26 @@ def _site_files(domain: str) -> dict:
         present = status == 200 and "<loc>" in text.lower()
         out["sitemap"] = fig(MEASURED, present, "site_files", at)
         if present:
-            out["urls"] = [u for u in re.findall(r"(?i)<loc>\s*([^<\s]+)\s*</loc>", text)
-                           if same_site(u, domain) and not u.lower().endswith(".xml")][:50]
+            every = re.findall(r"(?i)<loc>\s*([^<\s]+)\s*</loc>", text)
+            own = [u for u in every if same_site(u, domain) and not u.lower().endswith(".xml")]
+            out["urls"] = own[:50]
+            # a sitemap that points at further sitemaps, or one cut short, was not read whole: no page is called missing
+            if len(text) < 400000 and not any(u.lower().endswith(".xml") for u in every):
+                out["listed"] = {_page_key(u) for u in own}
     except Exception as e:
         out["sitemap"]["said"] = type(e).__name__
     return out
+
+
+def _page_key(url: str) -> str:
+    return re.sub(r"^https?://(www\.)?", "", str(url or "").strip().lower()).split("#")[0].rstrip("/")
 
 
 def build_technical(client_id: int, domain: str, positions: list, deadline: float) -> dict:
     from core import dataforseo_connector as dfs, pagespeed
     home = f"https://{domain}/"
     files = _site_files(domain)
+    listed = files.pop("listed")
     urls, seen = [], set()
     for url in [home] + [r.get("url") for r in positions if r.get("url")] + files.pop("urls"):
         key = str(url or "").rstrip("/").lower()
@@ -376,9 +411,15 @@ def build_technical(client_id: int, domain: str, positions: list, deadline: floa
         page = {"url": url, "state": state, "at": at, "source": "page_crawl"}
         if state == MEASURED:
             checks = got.get("checks") or {}
+            issues = {k: bool(checks[k]) for k in ISSUES if k in checks}
+            if "has_micromarkup" in checks:
+                issues["no_structured_data"] = not checks["has_micromarkup"]
+            if listed is not None:
+                # against the sitemap we read ourselves: a one-page crawl does not read the site's sitemap
+                issues["not_in_sitemap"] = _page_key(url) not in listed
             page.update(status_code=got.get("status_code"), title=str(got.get("title") or "")[:160],
                         description=str(got.get("description") or "")[:300], canonical=str(got.get("canonical") or ""),
-                        h1_count=len(got.get("h1") or []), issues={k: bool(checks[k]) for k in ISSUES if k in checks})
+                        h1_count=len(got.get("h1") or []), issues=issues)
         else:
             page["detail"] = detail
         pages.append(page)
@@ -450,6 +491,12 @@ not exist for you: never fill it in, never estimate it.
 Decide:
 - winnable: the phrases worth working on, IN THE ORDER we work on them. Each: phrase (exactly as given), why (<= 25 words:
   the measured position, who holds page one, the searches a month when measured).
+  TWO KINDS OF WINNABLE PHRASE, BOTH FIRST-CLASS:
+  * ALREADY RANKING (position state "ranking"): the work is to MOVE IT UP, or to hold it when it is first. A phrase
+    already on the first page (2-10) is usually the nearest gain and normally comes before any phrase the site is not
+    found for; say who stands above it. A phrase at 11-{POSITION_DEPTH} is a climb: say what it is missing.
+  * NOT FOUND (position state "not_ranking"): the work is to get in.
+  Never write about a site that already ranks as if it starts from zero.
 - not_worth: phrases NOT worth chasing now. Each: phrase, why (<= 25 words).
 - steps: up to 6 things we do, in order. Each: what (<= 18 words), why (<= 25 words).
 - internal_months: your honest estimate, 1-12, until the winnable phrases show clear movement.
@@ -540,7 +587,16 @@ def build_strategy(client_id: int, lang: str, audit: dict) -> dict:
         raw = claude_json.safe_claude_json_call(
             STRATEGY_SYSTEM, json.dumps({"language": lang, **_digest(audit)}, ensure_ascii=False, default=str), max_tokens=2500,
             model=TIER_MODELS["heavy"], client_id=client_id, cost_category="claude_seo_report")
-        return {"state": MEASURED, "at": at, "basis": "judgment", **clean_strategy(raw, phrases)}
+        kept = clean_strategy(raw, phrases)
+        measured = {r["phrase"]: r for r in audit.get("positions") or []}
+        for item in kept["winnable"]:
+            # the kind of work is the MEASURED position's to say, not the model's
+            now = measured.get(item["phrase"]) or {}
+            if now.get("state") == "ranking":
+                item.update(work="hold" if now["position"] == 1 else "move_up", position=now["position"])
+            elif now.get("state") == "not_ranking":
+                item["work"] = "enter"
+        return {"state": MEASURED, "at": at, "basis": "judgment", **kept}
     except AuditError as e:
         _alert(f"client {client_id}: the SEO audit's strategy was refused ({e.code}: {e.detail}) — the audit is stored "
                f"without a strategy; nothing was shown in its place")
@@ -587,7 +643,7 @@ def run(client_id: int, lang: str = None) -> dict:
     deadline = time.time() + TIME_BUDGET_SECONDS
     audit = {"client_id": client_id, "domain": domain, "language": lang, "started_at": started.isoformat()}
     with cost_action("seo_audit", f"seo-audit-{client_id}"):
-        audit["phrases"] = build_phrases(client_id, lang)
+        audit["phrases"] = build_phrases(client_id, lang, domain)
         phrases = [r["phrase"] for r in audit["phrases"]["rows"]]
         if not phrases:
             raise AuditError("no_phrases")
@@ -683,6 +739,32 @@ T = {
                            "согласованная целевая фраза"),
     "origin_derived": _five("נגזר ממה שהעסק מוכר", "derived from what the business sells", "déduit de ce que vend l'entreprise",
                             "مستنتج مما يبيعه النشاط", "выведено из того, что продаёт бизнес"),
+    "origin_found": _five("האתר כבר מופיע בו בגוגל", "the site already appears for it on Google", "le site y apparaît déjà sur Google",
+                          "الموقع يظهر فيها بالفعل على جوجل", "сайт уже появляется по ней в Google"),
+    "hidden_row": _five("לא ניתן לקבוע: {n} תוצאות הגיעו בלי כתובת האתר שלהן", "cannot be determined: {n} results came back without their site address",
+                        "indéterminable : {n} résultats sont arrivés sans l'adresse de leur site", "تعذّر التحديد: {n} نتائج وصلت بلا عنوان موقعها",
+                        "определить нельзя: {n} результатов пришли без адреса сайта"),
+    "page_one_hidden": _five("{n} תוצאות בעמוד הראשון הגיעו בלי כתובת האתר שלהן ולא נספרו.",
+                             "{n} first-page results came back without their site address and were not counted.",
+                             "{n} résultats de première page sont arrivés sans l'adresse de leur site et n'ont pas été comptés.",
+                             "{n} نتائج في الصفحة الأولى وصلت بلا عنوان موقعها ولم تُحتسب.",
+                             "{n} результатов первой страницы пришли без адреса сайта и не учтены."),
+    "work_move_up": _five("היום במקום {a}: העבודה היא להעלות אותו", "at {a} today: the work is to move it up",
+                          "en position {a} aujourd'hui : le travail est de le faire monter", "في المركز {a} اليوم: العمل هو رفعه",
+                          "сегодня на {a} месте: задача — поднять выше"),
+    "work_hold": _five("היום במקום הראשון: העבודה היא לשמור עליו", "first today: the work is to keep it there",
+                       "premier aujourd'hui : le travail est de l'y maintenir", "الأول اليوم: العمل هو الحفاظ عليه",
+                       "сегодня первое место: задача — удержать"),
+    "work_enter": _five("היום לא ב-{n} התוצאות הראשונות: העבודה היא להיכנס אליהן", "not in the first {n} results today: the work is to get in",
+                        "absent des {n} premiers résultats aujourd'hui : le travail est d'y entrer",
+                        "ليس ضمن أول {n} نتائج اليوم: العمل هو الدخول إليها", "сегодня нет в первых {n} результатах: задача — войти в них"),
+    "i_no_structured_data": _five("דף בלי הסימון שמסביר לגוגל מה יש בו (מוצר, מחיר, עסק)",
+                                  "a page without the marking that tells Google what is on it (product, price, business)",
+                                  "page sans le marquage qui explique à Google son contenu (produit, prix, entreprise)",
+                                  "صفحة بلا العلامات التي تشرح لجوجل محتواها (منتج، سعر، نشاط)",
+                                  "страница без разметки, объясняющей Google её содержание (товар, цена, компания)"),
+    "i_not_in_sitemap": _five("דף שלא מופיע במפת האתר", "a page that is not in the site map", "page absente du plan du site",
+                              "صفحة غير مدرجة في خريطة الموقع", "страница отсутствует в карте сайта"),
     "n_of": _five("{n} מתוך {t} ביטויים", "{n} of {t} phrases", "{n} expressions sur {t}", "{n} من {t} عبارات", "{n} из {t} фраз"),
     "not_ranking": _five("לא נמצא ב-{n} התוצאות הראשונות", "not found in the first {n} results", "absent des {n} premiers résultats",
                          "غير موجود في أول {n} نتائج", "не найден в первых {n} результатах"),
@@ -916,7 +998,8 @@ def client_view(client_id: int, lang: str = None, value: dict = None) -> dict:
         pos = positions.get(row["phrase"]) or {"state": NOT_RUN}
         volume = row["volume"]
         where = (str(pos["position"]) if pos["state"] == "ranking" else t("not_ranking", lang, n=pos.get("depth") or POSITION_DEPTH)
-                 if pos["state"] == "not_ranking" else _state_words(pos, lang))
+                 if pos["state"] == "not_ranking" else t("hidden_row", lang, n=pos.get("hidden") or 0)
+                 if pos.get("detail") == "addresses_hidden" else _state_words(pos, lang))
         rows.append({"cells": [row["phrase"], t(f"origin_{row['origin']}", lang),
                                str(volume["value"]) if volume["state"] == MEASURED else _state_words(volume, lang), where,
                                _movement(None if first else previous.get(row["phrase"], "unknown"), pos, lang)],
@@ -944,6 +1027,8 @@ def client_view(client_id: int, lang: str = None, value: dict = None) -> dict:
             lines.append(t("unnamed_present", lang, names=", ".join(a["domain"] for a in one["actual_not_named"])))
         if not one.get("believed_not_on_page_one") and not one.get("actual_not_named"):
             lines.append(t("named_match", lang))
+    if one.get("hidden"):
+        lines.append(t("page_one_hidden", lang, n=one["hidden"]))
     sections.append({"key": "page_one", "title": t("s_page_one", lang), "columns": [t("c_site", lang), t("c_seen", lang)],
                      "rows": [{"cells": [a["domain"], t("n_of", lang, n=a["phrases"], t=a["of"])]} for a in one.get("actual") or []],
                      "lines": lines,
@@ -998,7 +1083,12 @@ def client_view(client_id: int, lang: str = None, value: dict = None) -> dict:
     else:
         from core import client_speech
         say = lambda text: client_speech.plain(text, lang)        # noqa: E731 — the model's words, through the terms table
-        blocks.append({"title": t("h_winnable", lang), "items": [f'{n}. {w["phrase"]} — {say(w["why"])}' for n, w in enumerate(strategy["winnable"], 1)]})
+        def work(w):
+            if w.get("work") in ("move_up", "hold"):
+                return f' ({t("work_" + w["work"], lang, a=w.get("position"))})'
+            return f' ({t("work_enter", lang, n=POSITION_DEPTH)})' if w.get("work") == "enter" else ""
+        blocks.append({"title": t("h_winnable", lang),
+                       "items": [f'{n}. {w["phrase"]}{work(w)} — {say(w["why"])}' for n, w in enumerate(strategy["winnable"], 1)]})
         if strategy.get("not_worth"):
             blocks.append({"title": t("h_not_worth", lang), "items": [f'{w["phrase"]} — {say(w["why"])}' for w in strategy["not_worth"]]})
         if strategy.get("steps"):

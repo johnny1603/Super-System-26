@@ -11,7 +11,7 @@ or a competitor.
 
 | Part | From | Source |
 |---|---|---|
-| Phrases | the agreed target phrases + phrases derived from what we know of the business | one model call; volumes: Google Keyword Planner for Hebrew |
+| Phrases | the agreed target phrases + phrases the site ALREADY appears for (up to 6) + phrases derived from what we know of the business | the paid connector (which phrases), one model call; volumes: Google Keyword Planner for Hebrew |
 | Positions | every phrase, live, Israel | the paid connector, search results |
 | Page one | who occupies the first page across the phrases, beside who the client named | the same reads, no extra call |
 | Technical | up to 10 pages crawled, robots + sitemap read from the site, mobile speed | the paid connector, the site itself, PageSpeed Insights |
@@ -28,7 +28,22 @@ connected yet" and nothing is estimated.
 A value exists only when the state is `measured`. A phrase the site was not found for is `not_ranking`
 within `POSITION_DEPTH` results — never a position.
 
+A search result whose real address did not come back (Google's redirect link, unresolved — docs/DATAFORSEO.md)
+is nobody's: not the client's, not a competitor's, not Google's. A phrase where the site was not found AND some
+results were unreadable is "cannot be determined", not "not found"; the first-page count says how many rows it
+left out.
+
+The technical part reports, beside the crawl's own checks: a page with no structured data (the crawl's
+`has_micromarkup` false) and a page missing from the sitemap — judged against the sitemap WE read from the site,
+and only when that sitemap was read whole (a one-page crawl does not read the site's sitemap, so its own
+`from_sitemap` flag is not used).
+
 ## The strategy
+
+Already ranking is a first-class case. Each winnable phrase carries its kind of work, taken from the MEASURED
+position and not from the model: `hold` (first), `move_up` (found, with its position), `enter` (not found).
+The client reads it beside the phrase.
+
 
 Refused without an abandon condition that carries a real date (after today, within 180 days): the audit is
 stored without a strategy, the owner is alerted, the client reads "not written yet". Only audited phrases are
