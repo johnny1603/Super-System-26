@@ -112,8 +112,15 @@ def endpoints(mode: str, keyword: str, domain: str, url: str = "") -> dict:
     for name in ENDPOINTS:
         def call(name=name):
             got = dfs.probe_call(KINDS[name], mode, **params[name])
-            return {"asked": params[name], "cost_usd": got["cost"], "items": got["items"], "sample": _sample(got["data"]),
-                    "dummy_data": mode == "sandbox"}
+            out = {"asked": params[name], "cost_usd": got["cost"], "items": got["items"], "sample": _sample(got["data"]),
+                   "dummy_data": mode == "sandbox"}
+            links = got.get("links")
+            if links is not None:
+                # Google's redirect links: what resolving them cost, measured, beside the results call itself
+                extra = links.get("cost")
+                out.update(results_call_usd=got["cost"], link_resolution=links,
+                           cost_usd=None if got["cost"] is None or extra is None else round(got["cost"] + extra, 6))
+            return out
         out[name] = _attempt(name, mode, call)
     return out
 

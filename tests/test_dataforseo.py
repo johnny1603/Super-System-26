@@ -183,6 +183,15 @@ class TheCeilingComesFirst(Base):
         self.assertNotIn("google.com", [r["domain"] for r in rows])
         self.assertAlmostEqual(self.ledger()["by_client"]["27"], 0.003)                        # both calls metered, to the client
 
+    def test_the_probe_reports_what_the_resolution_cost_beside_the_results_call(self):
+        wrapped = [{"type": "organic", "rank_absolute": 1, "domain": "google.com", "url": "https://google.com/goto?url=T1"}]
+        answers = [(ok(cost=0.002, result=[{"items": wrapped}]), 200),
+                   (ok(cost=0.001, result=[{"goto": wrapped[0]["url"], "url": "https://a.co.il/x"}]), 200)]
+        dfs._http = lambda method, url, task, auth: self.sent.append((method, url, task)) or answers[len(self.sent) - 1]
+        got = dfs.probe_call("serp", "live", keyword="x")
+        self.assertEqual((got["cost"], got["links"]), (0.002, {"wrapped": 1, "resolved": 1, "calls": 1, "cost": 0.001}))
+        self.assertEqual(got["data"][0]["domain"], "a.co.il")
+
     def test_a_results_page_without_redirect_links_costs_no_second_call(self):
         self.answer = (ok(cost=0.002, result=[{"items": [{"type": "organic", "rank_absolute": 1, "domain": "a.co.il",
                                                           "url": "https://a.co.il/"}]}]), 200)

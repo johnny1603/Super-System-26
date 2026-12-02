@@ -274,19 +274,25 @@ def _site_of(url: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
-def unwrap(rows: list, client_id=None) -> list:
+def unwrap(rows: list, client_id=None, tally: dict = None) -> list:
     """Results rows with Google's redirect links resolved to the real page.
     A row whose link could not be resolved (the converter gave none, our
     ceiling stopped the call, the vendor refused it) keeps its position and
     title and gets url None, domain None and `unresolved` = why. It is never
-    left reading as Google's own page."""
+    left reading as Google's own page. `tally` (the owner's probe) receives
+    what the resolution itself did and cost: {"wrapped", "resolved", "calls", "cost"}."""
     wrapped = [r for r in rows or [] if GOTO.match(str(r.get("url") or ""))]
+    tally = tally if tally is not None else {}
+    tally.update(wrapped=len(wrapped), resolved=0, calls=0, cost=0.0)
     if not wrapped:
         return rows
     links, found, why = list(dict.fromkeys(r["url"] for r in wrapped)), {}, ""
     for start in range(0, len(links), GOTO_BATCH):
         try:
-            found.update(_parse("goto", _send("live", "goto", _task("goto", urls=links[start:start + GOTO_BATCH]), client_id)))
+            body = _send("live", "goto", _task("goto", urls=links[start:start + GOTO_BATCH]), client_id)
+            found.update(_parse("goto", body))
+            tally["calls"] += 1
+            tally["cost"] = None if tally["cost"] is None or cost_of(body) is None else round(tally["cost"] + cost_of(body), 6)
         except Exception as e:
             why = type(e).__name__
             print(f"[{SERVICE_NAME}] wrapped result links not resolved ({why})")
@@ -295,6 +301,7 @@ def unwrap(rows: list, client_id=None) -> list:
         real = found.get(row["url"])
         if real and not GOTO.match(str(real)) and _site_of(real):
             row.update(url=str(real), domain=_site_of(real))
+            tally["resolved"] += 1
         else:
             row.update(url=None, domain=None, unresolved=why or "no_address")
     return rows
@@ -382,6 +389,9 @@ def probe_call(kind: str, host: str = "sandbox", **p) -> dict:
         raise WrongSource("Hebrew search volumes are never read here, not even to try it")
     body = _send(host, kind, _task(kind, **p), None)
     data = _parse(kind, body)
+    out = {"cost": cost_of(body)}
     if kind == "serp" and host == "live":
-        data = unwrap(data, None)               # the same resolution a client's read gets; its own cost is in the ledger
-    return {"data": data, "cost": cost_of(body), "items": len(data) if isinstance(data, list) else None}
+        # the same resolution a client's read gets, with its own measured cost beside the results call's
+        out["links"] = {}
+        data = unwrap(data, None, out["links"])
+    return {**out, "data": data, "items": len(data) if isinstance(data, list) else None}
