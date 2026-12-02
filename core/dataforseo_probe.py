@@ -23,7 +23,7 @@ SERVICE_NAME = "dataforseo_probe"
 STORE_KEY = "dataforseo_probe"
 ENDPOINTS = ("serp", "onpage", "labs", "backlinks")
 KINDS = {"serp": "serp", "onpage": "onpage", "labs": "ranked_keywords", "backlinks": "summary"}
-MODES = ("free", "sandbox", "live")
+MODES = ("free", "sandbox", "live", "queue", "collect")
 SAMPLE_ROWS = 5
 # OUR ASSUMPTION of what one full SEO audit for one client asks (not a vendor figure): 20 phrases' live positions,
 # 10 pages crawled, the ranked phrases of the client and three competitors, the backlink totals of the same four.
@@ -115,15 +115,50 @@ def endpoints(mode: str, keyword: str, domain: str, url: str = "") -> dict:
             got = dfs.probe_call(KINDS[name], mode, **params[name])
             out = {"asked": params[name], "cost_usd": got["cost"], "items": got["items"], "sample": _sample(got["data"]),
                    "dummy_data": mode == "sandbox", "seconds": got.get("seconds")}
-            links = got.get("links")
-            if links is not None:
-                # Google's redirect links: what resolving them cost, measured, beside the results call itself
-                extra = links.get("cost")
-                out.update(results_call_usd=got["cost"], link_resolution=links,
-                           cost_usd=None if got["cost"] is None or extra is None else round(got["cost"] + extra, 6))
+            if name == "serp":
+                out["rows_without_address"] = _blind(got["data"])     # Google's redirect links a live call leaves wrapped
             return out
         out[name] = _attempt(name, mode, call)
     return out
+
+
+def _blind(rows) -> int:
+    return sum(1 for r in rows or [] if isinstance(r, dict) and r.get("unresolved"))
+
+
+def queue_post(keyword: str) -> dict:
+    """ONE task on the vendor's queue, as deep as the audit reads. Real money, billed on posting."""
+    from core import dataforseo_connector as dfs
+    keyword = str(keyword or "").strip()
+    if not keyword:
+        raise ValueError("a keyword is required")
+
+    def call():
+        got = dfs.probe_queue(keyword, "he", SERP_DEPTH)
+        return {"asked": {"keyword": keyword, "language": "he", "depth": SERP_DEPTH, "priority": "normal"},
+                "task_id": got["id"], "cost_usd": got["cost"], "posted_at": _now()}
+    return {"queue_post": _attempt("queue_post", "live", call)}
+
+
+def queue_collect() -> dict:
+    """One look at the posted task (not charged). `seconds_since_post` is OUR
+    clock at this look: when `ready` first reads True it is an upper bound on
+    the vendor's turnaround, as fine as the looks are frequent."""
+    from core import dataforseo_connector as dfs
+    posted = _stored().get("queue_post:live") or {}
+    if not posted.get("ok") or not posted.get("task_id"):
+        raise ValueError("no queued task to collect: run the queue step first")
+
+    def call():
+        got = dfs.probe_collect(posted["task_id"])
+        waited = round((datetime.now(timezone.utc) - datetime.fromisoformat(posted["posted_at"])).total_seconds(), 1)
+        out = {"task_id": posted["task_id"], "ready": got["ready"], "seconds_since_post": waited, "cost_usd_at_posting": posted.get("cost_usd")}
+        if got["ready"]:
+            out.update(items=len(got["rows"]), rows_without_address=_blind(got["rows"]), sample=_sample(got["rows"]))
+        else:
+            out.update(vendor_code=got.get("code"), vendor_said=got.get("said"), vendor_says_waiting=got.get("waiting"))
+        return out
+    return {"queue_collect": _attempt("queue_collect", "live", call)}
 
 
 def audit_estimate(stored: dict = None) -> dict:

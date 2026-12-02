@@ -218,17 +218,22 @@ def audit_gate(client_id: int, lang: str) -> str:
     if not audit_waits(client_id):
         return ""
     from core import seo_audit
+    got = {}
     try:
-        if seo_audit.start_if_due(client_id).get("started"):
-            return ""
+        got = seo_audit.start_if_due(client_id)
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: audit did not start ({type(e).__name__})")
-    try:
-        from core.agent_base import agent_alert
-        agent_alert(SERVICE_NAME, [f"client {client_id}: the organic plan waits for the SEO audit — run it "
-                                   f"(scripts/seo_audit_run.sh {client_id}); no target is proposed before it"])
-    except Exception:
-        pass
+    if not audit_waits(client_id):
+        return ""                                    # it was sent and finished in the same look
+    if not got.get("started") and got.get("why") != "in_flight":
+        # not sent and nothing in flight: it is the owner's to start
+        try:
+            from core.agent_base import agent_alert
+            agent_alert(SERVICE_NAME, [f"client {client_id}: the organic plan waits for the SEO audit — run it "
+                                       f"(scripts/seo_audit_run.sh {client_id}); no target is proposed before it"])
+        except Exception:
+            pass
+    # sent and still collecting, or waiting for the owner: the client reads the same calm line, never a half report
     return pick(TEXT["audit_first"], lang)
 
 

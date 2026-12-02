@@ -3175,8 +3175,17 @@ def admin_dataforseo_probe(req: DataforseoProbeRequest):
     from core import dataforseo_probe
     if req.mode == "free":
         return {"success": True, "data": dataforseo_probe.free()}
+    # `queue` = ONE task on the vendor's queue (real money, the typed word SPEND); `collect` = one free look at it.
+    if req.mode in ("queue", "collect"):
+        if req.mode == "queue" and req.confirm != "SPEND":
+            raise HTTPException(status_code=400, detail="a queued task spends real money: send confirm=SPEND")
+        try:
+            return {"success": True, "data": dataforseo_probe.queue_post(req.keyword) if req.mode == "queue"
+                    else dataforseo_probe.queue_collect()}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     if req.mode not in ("sandbox", "live"):
-        raise HTTPException(status_code=400, detail="mode must be free, sandbox or live")
+        raise HTTPException(status_code=400, detail="mode must be free, sandbox, live, queue or collect")
     if req.mode == "live" and req.confirm != "SPEND":
         raise HTTPException(status_code=400, detail="a live run spends real money: send confirm=SPEND")
     try:
@@ -7500,34 +7509,59 @@ def client_seo_audit_view(request: Request):
 
 @app.get("/api/seo-audit/run-due", dependencies=_admin_only)
 def seo_audit_run_due():
-    # Cloud Scheduler job seo-audit-rerun (X-Admin-Key): re-runs ONE audit older than a month, for a client that
-    # already has one. Never starts a first audit. Plain `def`: the run lives inside this request.
+    # Cloud Scheduler job seo-audit-rerun (X-Admin-Key): SENDS the re-run of ONE audit older than a month, for a
+    # client that already has one. Never starts a first audit. The results are collected by seo-audit-collect.
     from core import seo_audit
     return {"success": True, "data": seo_audit.run_due()}
 
+@app.get("/api/seo-audit/collect-due", dependencies=_admin_only)
+def seo_audit_collect_due():
+    # Cloud Scheduler job seo-audit-collect (X-Admin-Key), every 5 minutes: one free look at every audit in flight;
+    # finishes at most ONE per call (pages, links, strategy). Plain `def`: the finishing stage lives in this request.
+    from core import seo_audit
+    return {"success": True, "data": seo_audit.collect_due()}
+
 @app.post("/api/admin/seo-audit/run/{client_id}", dependencies=_admin_only)
 def admin_seo_audit_run(client_id: int):
-    # The owner starts (or repeats) one client's audit. Its only input is the client id. Spends from the paid
-    # data balance, behind the daily ceiling. Answers the reason by name when it cannot run.
+    # The owner SENDS one client's audit. Its only input is the client id. Spends from the paid data balance,
+    # behind the daily ceiling. Answers the reason by name when it cannot be sent. The audit is collected later.
     from core import seo_audit
     try:
-        audit = seo_audit.run(client_id)
+        seo_audit.start(client_id)
     except seo_audit.AuditError as e:
         raise HTTPException(status_code=409, detail={"code": e.code, "detail": e.detail})
-    return {"success": True, "data": {"built_at": audit["built_at"], "run": seo_audit.run_facts(audit),
-                                      "view": seo_audit.client_view(client_id)}}
+    return _seo_audit_look(client_id)
+
+@app.post("/api/admin/seo-audit/collect/{client_id}", dependencies=_admin_only)
+def admin_seo_audit_collect(client_id: int):
+    # One look at this client's audit in flight (not charged); finishes it when everything is in or the bound passed.
+    return _seo_audit_look(client_id)
+
+def _seo_audit_look(client_id: int) -> dict:
+    from core import seo_audit
+    got = seo_audit.collect(client_id)
+    data = {"state": got["state"], "run": got.get("run")}
+    if got["state"] == "complete":
+        data.update(built_at=got["audit"]["built_at"], view=seo_audit.client_view(client_id))
+    return {"success": True, "data": data}
 
 @app.get("/api/admin/seo-audit/{client_id}", dependencies=_admin_only)
 def admin_seo_audit(client_id: int, html: int = 0):
-    # What is stored for one client: the raw audit (every figure with its state) + the client's view; html=1 = the page.
+    # What is stored for one client: the raw audit (every figure with its state) + the client's view; html=1 = the
+    # page. An audit in flight is shown to the owner as `in_flight` and is never part of the client's view.
     from core import seo_audit, seo_report
     value = seo_audit.stored(client_id)
+    pending = seo_audit._pending(client_id)
+    flight = seo_audit.pending_facts(pending) if pending else None
     if not value:
+        if flight:
+            return {"success": True, "data": {"state": "waiting", "run": flight}}
         raise HTTPException(status_code=404, detail={"code": "ERR_NOT_FOUND", "why": seo_audit.refusal(client_id)})
     view = seo_audit.client_view(client_id, value=value)
     if html:
         return HTMLResponse(seo_audit.page_html(view), headers=seo_report.page_headers())
-    return {"success": True, "data": {"stored": value, "run": seo_audit.run_facts(value["latest"]), "view": view}}
+    return {"success": True, "data": {"state": "complete", "stored": value, "run": seo_audit.run_facts(value["latest"]),
+                                      "in_flight": flight, "view": view}}
 
 @app.get("/api/client/seo-report/export")
 def client_seo_report_export(request: Request, format: str = "docx"):

@@ -63,7 +63,14 @@ OUTREACH_ROWS = 20
 HISTORY_KEPT = 26              # snapshots kept for movement over time
 RERUN_DAYS = 30                # audits run monthly (the owner, 2026-12-03)
 MAX_DAYS_TO_ABANDON = 180
-TIME_BUDGET_SECONDS = 240      # a run lives inside one request
+TIME_BUDGET_SECONDS = 240      # the FINISHING stage (pages, links, strategy) lives inside one request
+# TWO STAGES (the owner, 2026-12-03 — a live read 100 deep took 33 s a phrase, measured): the position reads are
+# POSTED to the vendor's queue and COLLECTED later by the scheduler job `seo-audit-collect` (every 5 minutes).
+# An audit never hangs open: this long after sending, it is finished with what came back and the rest is
+# "not checked in this run". The owner sees the bound (run_facts); the client never sees an audit in flight.
+COLLECT_BOUND_MINUTES = 180
+FINISH_ATTEMPTS = 2            # a finishing stage that keeps failing is dropped and said, not retried forever (it spends)
+PENDING_PREFIX = "seo_audit_pending:"
 AUTO_START_SETTING = "seo_audit_auto_start"     # admin setting, default OFF: until on, the first run is the owner's
 MEASURED, NO_DATA, NOT_SENT, REFUSED, NOT_CONNECTED, NOT_RUN, ERROR = (
     "measured", "no_data", "not_sent", "refused", "not_connected", "not_run", "error")
@@ -112,6 +119,27 @@ def has_audit(client_id: int) -> bool:
         return bool(stored(client_id))
     except Exception:
         return False
+
+
+def _pending(client_id: int) -> dict:
+    """The audit IN FLIGHT for this client (sent, not yet finished), {} when none. Never a client's to read."""
+    rows = (_db().table("app_settings").select("value").eq("key", f"{PENDING_PREFIX}{int(client_id)}").limit(1).execute().data or [])
+    value = rows[0].get("value") if rows else None
+    return value if isinstance(value, dict) and value.get("tasks") is not None else {}
+
+
+def _store_pending(client_id: int, value):
+    """Keep the audit in flight; None removes it."""
+    key = f"{PENDING_PREFIX}{int(client_id)}"
+    if value is None:
+        _db().table("app_settings").delete().eq("key", key).execute()
+    else:
+        _db().table("app_settings").upsert({"key": key, "value": value, "updated_at": _now().isoformat()}, on_conflict="key").execute()
+
+
+def _pending_clients() -> list:
+    rows = (_db().table("app_settings").select("key").like("key", f"{PENDING_PREFIX}%").execute().data or [])
+    return sorted(int(str(r["key"])[len(PENDING_PREFIX):]) for r in rows if str(r.get("key", ""))[len(PENDING_PREFIX):].isdigit())
 
 
 # ─── Small pure helpers ──────────────────────────────────────────────────────
@@ -295,39 +323,77 @@ def build_phrases(client_id: int, lang: str, domain: str = "") -> dict:
 
 # ─── Part 2: where the site stands ───────────────────────────────────────────
 
-def build_positions(client_id: int, lang: str, domain: str, phrases: list, deadline: float) -> list:
+def _position_row(phrase: str, got: list, domain: str, at: str) -> dict:
+    """One phrase's results page → where the site stands and who is on page one."""
     from core import dataforseo_connector as dfs
-    rows = []
+    row = {"phrase": phrase, "at": at, "source": "search_results", "depth": POSITION_DEPTH}
+    organic = [r for r in got or [] if r.get("type") == "organic" and r.get("position")]
+    # A row whose real address did not come back (Google's redirect link, unresolved) is nobody's: never the
+    # client's, never a competitor's, never Google's.
+    blind = [r for r in organic if r.get("unresolved") or dfs.GOTO.match(str(r.get("url") or ""))
+             or not _host(r.get("domain") or r.get("url"))]
+    readable = [r for r in organic if r not in blind]
+    own = next((r for r in readable if same_site(r.get("domain") or r.get("url"), domain)), None)
+    if own:
+        row.update(state="ranking", position=int(own["position"]), url=own.get("url") or "")
+    elif blind:
+        # the site may be behind one of the unreadable rows: "not found" would be a claim we cannot make
+        row.update(state=NO_DATA, detail="addresses_hidden", hidden=len(blind))
+    else:
+        row["state"] = "not_ranking"
+    row["page_one"] = [{"position": int(r["position"]), "domain": _host(r.get("domain") or r.get("url")),
+                        "title": str(r.get("title") or "")[:120]} for r in readable if int(r["position"]) <= 10]
+    row["page_one_hidden"] = sum(1 for r in blind if int(r["position"]) <= 10)
+    return row
+
+
+def queue_positions(client_id: int, lang: str, phrases: list) -> list:
+    """STAGE 1. Post one position read per phrase to the vendor's queue. A
+    phrase that could not be posted gets its final row now (not sent = our
+    ceiling; refused = the vendor's words); the others carry the task id."""
+    from core import dataforseo_connector as dfs
+    tasks = []
     for phrase in phrases:
         at = _now().isoformat()
-        if time.time() > deadline:
-            rows.append({"phrase": phrase, "state": NOT_RUN, "detail": "time_budget", "at": at, "source": "search_results"})
-            continue
-        got, state, detail = _guarded(lambda p=phrase: dfs.serp_positions(p, lang, client_id=client_id, depth=POSITION_DEPTH))
-        row = {"phrase": phrase, "state": state, "at": at, "source": "search_results", "depth": POSITION_DEPTH}
-        if state != MEASURED:
-            row["detail"] = detail
-            rows.append(row)
-            continue
-        organic = [r for r in got or [] if r.get("type") == "organic" and r.get("position")]
-        # A row whose real address did not come back (Google's redirect link, unresolved) is nobody's: never the
-        # client's, never a competitor's, never Google's.
-        blind = [r for r in organic if r.get("unresolved") or dfs.GOTO.match(str(r.get("url") or ""))
-                 or not _host(r.get("domain") or r.get("url"))]
-        readable = [r for r in organic if r not in blind]
-        own = next((r for r in readable if same_site(r.get("domain") or r.get("url"), domain)), None)
-        if own:
-            row.update(state="ranking", position=int(own["position"]), url=own.get("url") or "")
-        elif blind:
-            # the site may be behind one of the unreadable rows: "not found" would be a claim we cannot make
-            row.update(state=NO_DATA, detail="addresses_hidden", hidden=len(blind))
+        got, state, detail = _guarded(lambda p=phrase: dfs.queue_positions(p, lang, client_id=client_id, depth=POSITION_DEPTH))
+        task = {"phrase": phrase, "sent_at": at}
+        if state == MEASURED and (got or {}).get("id"):
+            task.update(id=got["id"], cost=got.get("cost"))
         else:
-            row["state"] = "not_ranking"
-        row["page_one"] = [{"position": int(r["position"]), "domain": _host(r.get("domain") or r.get("url")),
-                            "title": str(r.get("title") or "")[:120]} for r in readable if int(r["position"]) <= 10]
-        row["page_one_hidden"] = sum(1 for r in blind if int(r["position"]) <= 10)
-        rows.append(row)
-    return rows
+            task["row"] = {"phrase": phrase, "state": ERROR if state == MEASURED else state, "detail": detail, "at": at,
+                           "source": "search_results", "depth": POSITION_DEPTH}
+        tasks.append(task)
+    return tasks
+
+
+def collect_positions(client_id: int, domain: str, tasks: list, final: bool) -> bool:
+    """STAGE 2, one look. Fills the row of every task whose results are ready.
+    With `final` (the bound has passed) what is still not there is closed:
+    "not checked in this run" while the vendor only says it is waiting, its
+    own words when it says anything else. True when every task has its row."""
+    from core import dataforseo_connector as dfs
+    for task in tasks:
+        if task.get("row"):
+            continue
+        at = _now().isoformat()
+        got, state, detail = _guarded(lambda t=task: dfs.collect_positions(t["id"], client_id=client_id))
+        if state == MEASURED and got.get("ready"):
+            task["row"] = _position_row(task["phrase"], got.get("rows"), domain, at)
+            task["collected_at"] = at
+            continue
+        waiting = state == MEASURED and (got.get("waiting") or got.get("code") is None)
+        task["last"] = {"state": NOT_RUN if state == MEASURED else state, "at": at, "waiting": bool(waiting),
+                        "said": (f'{got.get("code")}: {got.get("said")}' if state == MEASURED else detail)}
+        if final:
+            closed = {"phrase": task["phrase"], "at": at, "source": "search_results", "depth": POSITION_DEPTH}
+            if state == MEASURED and not waiting:
+                closed.update(state=REFUSED, detail=str(got.get("said") or ""))        # the vendor's own words about the task
+            elif state == MEASURED:
+                closed.update(state=NOT_RUN, detail="queue_bound", vendor_last=task["last"]["said"])
+            else:
+                closed.update(state=state, detail=detail)
+            task["row"] = closed
+    return all(task.get("row") for task in tasks)
 
 
 # ─── Part 3: who is on page one ──────────────────────────────────────────────
@@ -630,24 +696,72 @@ def refusal(client_id: int) -> str:
         return "no_site"
 
 
-def run(client_id: int, lang: str = None) -> dict:
-    """The whole audit for one client. The ONLY input is the client id."""
+def start(client_id: int, lang: str = None) -> dict:
+    """STAGE 1 of the audit for one client — the ONLY input is the client id:
+    derive the phrases, read their volumes, post the position reads to the
+    queue, keep the audit in flight. Nothing the client reads changes."""
     from core import client_language
     from core.cost_tracker import cost_action
     client_id = int(client_id)
     why = refusal(client_id)
     if why:
         raise AuditError(why)
+    if _pending(client_id):
+        raise AuditError("in_flight")
     lang = client_language.resolve(client_id, lang)
-    domain, started = _domain(client_id), _now()
-    deadline = time.time() + TIME_BUDGET_SECONDS
-    audit = {"client_id": client_id, "domain": domain, "language": lang, "started_at": started.isoformat()}
+    domain, started, clock_start = _domain(client_id), _now(), time.time()
     with cost_action("seo_audit", f"seo-audit-{client_id}"):
-        audit["phrases"] = build_phrases(client_id, lang, domain)
-        phrases = [r["phrase"] for r in audit["phrases"]["rows"]]
-        if not phrases:
+        phrases = build_phrases(client_id, lang, domain)
+        words = [r["phrase"] for r in phrases["rows"]]
+        if not words:
             raise AuditError("no_phrases")
-        audit["positions"] = build_positions(client_id, lang, domain, phrases, deadline)
+        tasks = queue_positions(client_id, lang, words)
+    pending = {"client_id": client_id, "domain": domain, "language": lang, "started_at": started.isoformat(),
+               "phrases": phrases, "tasks": tasks, "seconds_start": round(time.time() - clock_start, 1), "finish_attempts": 0}
+    _store_pending(client_id, pending)
+    return pending
+
+
+def _age_minutes(pending: dict) -> float:
+    try:
+        return (_now() - datetime.fromisoformat(pending["started_at"])).total_seconds() / 60
+    except (KeyError, ValueError, TypeError):
+        return float(COLLECT_BOUND_MINUTES)          # an unreadable start time is treated as past the bound
+
+
+def collect(client_id: int, finish: bool = True) -> dict:
+    """STAGE 2, one look: collect what the queue has ready; when everything is
+    in, or COLLECT_BOUND_MINUTES have passed, finish the audit (pages, links,
+    strategy) and store it. {"state": "none" | "waiting" | "complete"}.
+    `finish` False = only collect in this look (the scheduler finishes one audit a call)."""
+    client_id = int(client_id)
+    pending = _pending(client_id)
+    if not pending:
+        return {"state": "none"}
+    final = _age_minutes(pending) >= COLLECT_BOUND_MINUTES
+    done = collect_positions(client_id, pending["domain"], pending["tasks"], final)
+    if not done or not finish:
+        _store_pending(client_id, pending)
+        return {"state": "waiting", "run": pending_facts(pending)}
+    if int(pending.get("finish_attempts") or 0) >= FINISH_ATTEMPTS:
+        _store_pending(client_id, None)
+        _alert(f"client {client_id}: the SEO audit sent {pending.get('started_at')} could not be finished after "
+               f"{FINISH_ATTEMPTS} tries and was dropped — nothing changed for the client; run it again when the cause is known")
+        return {"state": "none", "dropped": True}
+    pending["finish_attempts"] = int(pending.get("finish_attempts") or 0) + 1
+    _store_pending(client_id, pending)                # counted BEFORE the paid finishing stage, so a crash cannot loop
+    audit = _finish(client_id, pending)
+    return {"state": "complete", "audit": audit, "run": run_facts(audit)}
+
+
+def _finish(client_id: int, pending: dict) -> dict:
+    """Everything after the positions, in one request, then the audit is stored whole."""
+    from core.cost_tracker import cost_action
+    domain, lang, clock_start = pending["domain"], pending["language"], time.time()
+    deadline = clock_start + TIME_BUDGET_SECONDS
+    audit = {"client_id": client_id, "domain": domain, "language": lang, "started_at": pending["started_at"],
+             "phrases": pending["phrases"], "positions": [task["row"] for task in pending["tasks"]]}
+    with cost_action("seo_audit", f"seo-audit-{client_id}"):
         audit["page_one"] = build_page_one(client_id, domain, audit["positions"])
         audit["technical"] = build_technical(client_id, domain, audit["positions"], deadline)
         audit["backlinks"] = build_backlinks(client_id, domain, audit["page_one"])
@@ -655,7 +769,10 @@ def run(client_id: int, lang: str = None) -> dict:
         audit["search_console"] = fig(NOT_CONNECTED, source="search_console")
         audit["strategy"] = build_strategy(client_id, lang, audit)
     audit["built_at"] = _now().isoformat()
-    audit["seconds"] = round((_now() - started).total_seconds(), 1)        # the whole run, measured (owner only)
+    # OWNER ONLY: our own working time in the two stages, and how long the queue was waited for
+    audit["seconds"] = round(float(pending.get("seconds_start") or 0) + (time.time() - clock_start), 1)
+    audit["queue"] = {"waited_minutes": round(_age_minutes(pending), 1), "bound_minutes": COLLECT_BOUND_MINUTES,
+                      "closed_by_bound": sum(1 for r in audit["positions"] if r.get("detail") == "queue_bound")}
     try:
         before = stored(client_id)
     except Exception:
@@ -665,29 +782,76 @@ def run(client_id: int, lang: str = None) -> dict:
                     "positions": {r["phrase"]: (r.get("position") if r["state"] == "ranking" else r["state"])
                                   for r in audit["positions"]}})
     _store(client_id, {"latest": audit, "history": history[-HISTORY_KEPT:]})
+    _store_pending(client_id, None)
     return audit
 
 
+def run(client_id: int, lang: str = None) -> dict:
+    """Start the audit and take one look at the queue straight away. Returns
+    the finished audit when everything was already there (the tests' queue
+    answers at once); otherwise {"state": "waiting", "run": ...} — the
+    scheduler collects and finishes it."""
+    start(client_id, lang)
+    out = collect(client_id)
+    return out["audit"] if out["state"] == "complete" else out
+
+
+def _count(rows, done) -> dict:
+    rows = rows or []
+    return {"total": len(rows), "checked": sum(1 for r in rows if r.get("state") in done),
+            "not_checked_in_this_run": sum(1 for r in rows if r.get("state") == NOT_RUN),
+            "other": sum(1 for r in rows if r.get("state") not in done and r.get("state") != NOT_RUN)}
+
+
 def run_facts(audit: dict) -> dict:
-    """OWNER ONLY: how long the run took against its time budget and what it
-    did not get to. Never part of a client view."""
-    def count(rows, done):
-        rows = rows or []
-        return {"total": len(rows), "checked": sum(1 for r in rows if r.get("state") in done),
-                "not_checked_in_this_run": sum(1 for r in rows if r.get("state") == NOT_RUN),
-                "other": sum(1 for r in rows if r.get("state") not in done and r.get("state") != NOT_RUN)}
-    return {"seconds": audit.get("seconds"), "time_budget_seconds": TIME_BUDGET_SECONDS, "read_depth": POSITION_DEPTH,
-            "phrases": count(audit.get("positions"), ("ranking", "not_ranking")),
-            "pages": count((audit.get("technical") or {}).get("pages"), (MEASURED,))}
+    """OWNER ONLY: how the run went against its bounds and what it did not get
+    to. Never part of a client view."""
+    return {"state": "complete", "seconds": audit.get("seconds"), "finish_time_budget_seconds": TIME_BUDGET_SECONDS,
+            "read_depth": POSITION_DEPTH, "queue": audit.get("queue") or {},
+            "phrases": _count(audit.get("positions"), ("ranking", "not_ranking")),
+            "pages": _count((audit.get("technical") or {}).get("pages"), (MEASURED,))}
+
+
+def pending_facts(pending: dict) -> dict:
+    """OWNER ONLY: an audit in flight — how long, how much has come back, what the vendor last said."""
+    tasks = pending.get("tasks") or []
+    waiting = [t for t in tasks if not t.get("row")]
+    return {"state": "waiting", "sent_at": pending.get("started_at"), "minutes_in_flight": round(_age_minutes(pending), 1),
+            "bound_minutes": COLLECT_BOUND_MINUTES, "read_depth": POSITION_DEPTH,
+            "phrases": {"total": len(tasks), "collected": sum(1 for t in tasks if t.get("collected_at")),
+                        "waiting": len(waiting), "not_queued": sum(1 for t in tasks if t.get("row") and not t.get("id"))},
+            "queue_cost_usd": round(sum(float(t.get("cost") or 0) for t in tasks), 6),
+            "vendor_last_said": sorted({str((t.get("last") or {}).get("said")) for t in waiting if t.get("last")})[:3]}
+
+
+def collect_due() -> dict:
+    """The scheduler's job `seo-audit-collect`, every 5 minutes: one look at
+    every audit in flight; at most ONE is finished per call (the finishing
+    stage is the long one). Nothing in flight = one small read."""
+    out, finished = {"complete": [], "waiting": [], "failed": []}, False
+    for client_id in _pending_clients():
+        try:
+            got = collect(client_id, finish=not finished)
+        except Exception as e:
+            out["failed"].append({"client_id": client_id, "why": type(e).__name__})
+            print(f"[{SERVICE_NAME}] client {client_id}: collect failed ({type(e).__name__})")
+            continue
+        if got["state"] == "complete":
+            finished = True
+            out["complete"].append(client_id)
+        elif got["state"] == "waiting":
+            out["waiting"].append(client_id)
+    return out
 
 
 def run_due(limit: int = 1) -> dict:
     """The schedule: re-run audits older than RERUN_DAYS — for clients that
-    ALREADY have one. A first audit is never started here."""
+    ALREADY have one. A first audit is never started here, and neither is a
+    second one while one is in flight."""
     rows = (_db().table("app_settings").select("key,value").like("key", f"{PREFIX}%").execute().data or [])
     cutoff, ran, failed = (_now() - timedelta(days=RERUN_DAYS)).isoformat(), [], []
     due = sorted((str((r.get("value") or {}).get("latest", {}).get("built_at") or ""), int(str(r["key"])[len(PREFIX):]))
-                 for r in rows if str(r.get("key", ""))[len(PREFIX):].isdigit())
+                 for r in rows if str(r.get("key", ""))[len(PREFIX):].isdigit() and (r.get("value") or {}).get("latest"))
     for built_at, client_id in due:
         if built_at >= cutoff or len(ran) + len(failed) >= max(1, int(limit)):
             continue
@@ -704,16 +868,22 @@ def run_due(limit: int = 1) -> dict:
 
 def start_if_due(client_id: int) -> dict:
     """Onboarding's entry: the FIRST audit of an organic client, only when the
-    owner switched automatic starts on. {"started": bool, "why"}."""
+    owner switched automatic starts on. {"started": bool, "why"} — started
+    means SENT; the audit exists for the client only when it is finished."""
     try:
         from core.admin_service import get_setting
         on = get_setting(AUTO_START_SETTING, False) is True
     except Exception:
         on = False
-    if not on:
-        return {"started": False, "why": "waits_for_owner"}
     if has_audit(client_id):
         return {"started": False, "why": "exists"}
+    try:
+        if _pending(client_id):
+            return {"started": False, "why": "in_flight"}
+    except Exception:
+        return {"started": False, "why": "unreadable"}
+    if not on:
+        return {"started": False, "why": "waits_for_owner"}
     why = refusal(client_id)
     if why:
         return {"started": False, "why": why}

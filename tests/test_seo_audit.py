@@ -49,6 +49,7 @@ def serp(*rows):
 class Base(unittest.TestCase):
     def setUp(self):
         self.store, self.calls, self.alerts, self.found = {}, [], [], []
+        self.flight, self.not_ready = {}, {}          # audits in flight; phrase -> (the vendor's code, its words) while not ready
         self.serps = {
             "נעלי כלה": serp((1, "organic", "bigshoes.co.il"), (2, "paid", "ads.co.il"), (3, "organic", "bridal.co.il"),
                              (4, "organic", "www.noa-shoes.co.il"), (5, "organic", "zap.co.il")),
@@ -67,6 +68,10 @@ class Base(unittest.TestCase):
                          "internal_months": 4, "abandon": {"condition": "אם אף ביטוי לא זז מקום אחד.", "by": BY}}
         patches = [(sa, "_db", None), (sa, "stored", lambda cid: dict(self.store.get(cid) or {})),
                    (sa, "_store", lambda cid, value: self.store.__setitem__(cid, value)),
+                   (sa, "_pending", lambda cid: self.flight.get(int(cid)) or {}),
+                   (sa, "_store_pending", lambda cid, value: self.flight.pop(int(cid), None) if value is None
+                    else self.flight.__setitem__(int(cid), value)),
+                   (sa, "_pending_clients", lambda: sorted(self.flight)),
                    (sa, "_domain", lambda cid: "noa-shoes.co.il"), (sa, "_grounding", lambda cid: {"business": {"name": "נועה"}}),
                    (sa, "_agreed", lambda cid: PHRASES[:2]),
                    (sa, "_believed", lambda cid: [{"name": "סטודיו לילי", "domain": "lily-studio.co.il"},
@@ -74,7 +79,7 @@ class Base(unittest.TestCase):
                    (sa, "_zone", lambda cid: "Asia/Jerusalem"), (sa, "_alert", self.alerts.append),
                    (sa, "_fetch", self.fetch),
                    (seo_report, "coverage", lambda cid: {"readable": True, "covered": True}),
-                   (dfs, "enabled", lambda: True), (dfs, "serp_positions", self.serp_positions),
+                   (dfs, "enabled", lambda: True), (dfs, "queue_positions", self.queue), (dfs, "collect_positions", self.collected),
                    (dfs, "page_check", self.page_check), (dfs, "summary", self.summary),
                    (dfs, "referring_domains", self.referring), (dfs, "keyword_volumes", self.paid_volumes),
                    (dfs, "ranked_keywords", self.ranked),
@@ -99,12 +104,22 @@ class Base(unittest.TestCase):
             return 200, "User-agent: *\nSitemap: https://noa-shoes.co.il/sitemap.xml"
         return 200, "<urlset><url><loc>https://noa-shoes.co.il/about</loc></url><url><loc>https://other.co.il/x</loc></url></urlset>"
 
-    def serp_positions(self, phrase, lang="he", client_id=None, depth=10):
+    def queue(self, phrase, lang="he", client_id=None, depth=10):
+        """The vendor's queue: the read is POSTED (and billed) here."""
         self.calls.append(("serp", phrase, lang, client_id, depth))
         answer = self.serps[phrase]
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return {"id": "task-" + phrase, "cost": 0.006}
+
+    def collected(self, task_id, client_id=None):
+        """One free look at a posted read; ready at once unless the test holds it back."""
+        self.calls.append(("collect", task_id, client_id))
+        phrase = task_id[5:]
+        if phrase in self.not_ready:
+            code, said = self.not_ready[phrase]
+            return {"ready": False, "code": code, "said": said, "waiting": code in dfs.QUEUE_WAITING}
+        return {"ready": True, "rows": self.serps[phrase]}
 
     def page_check(self, url, client_id=None):
         self.calls.append(("page", url, client_id))
@@ -349,23 +364,150 @@ class Technical(Base):
         sa._fetch = self.fetch
         self.assertNotIn("not_in_sitemap", sa.run(27)["technical"]["summary"])
 
-    def test_a_run_out_of_time_says_what_was_not_checked(self):
+    def test_a_finishing_stage_out_of_time_says_what_was_not_checked(self):
         saved = sa.TIME_BUDGET_SECONDS
         sa.TIME_BUDGET_SECONDS = -1
         try:
             audit = sa.run(27)
         finally:
             sa.TIME_BUDGET_SECONDS = saved
-        self.assertTrue(all(r["state"] == "not_run" for r in audit["positions"]))
+        self.assertTrue(all(p["state"] == "not_run" for p in audit["technical"]["pages"]))
+        self.assertEqual([c for c in self.calls if c[0] == "page"], [])
         facts = sa.run_facts(audit)                                              # the owner reads what the run did not get to
-        self.assertEqual(facts["phrases"], {"total": 4, "checked": 0, "not_checked_in_this_run": 4, "other": 0})
-        self.assertEqual((facts["time_budget_seconds"], facts["read_depth"]), (240, 100))
+        self.assertEqual(facts["pages"]["not_checked_in_this_run"], facts["pages"]["total"])
+        self.assertEqual(facts["phrases"], {"total": 4, "checked": 4, "not_checked_in_this_run": 0, "other": 0})
+        self.assertEqual((facts["finish_time_budget_seconds"], facts["read_depth"]), (240, 100))
         self.assertIsInstance(facts["seconds"], float)
-        self.assertNotIn("seconds", str(sa.client_view(27)))                     # never the client's
+        view = str(sa.client_view(27))
+        self.assertNotIn("seconds", view)                                        # never the client's
+        self.assertNotIn("queue", view)
         from core import dataforseo_probe
-        self.assertEqual(dataforseo_probe.SERP_DEPTH, sa.POSITION_DEPTH)         # the probe times the read the audit makes
-        self.assertEqual([c for c in self.calls if c[0] in ("serp", "page")], [])
-        self.assertEqual(audit["page_one"]["state"], "no_data")
+        self.assertEqual(dataforseo_probe.SERP_DEPTH, sa.POSITION_DEPTH)         # the probe measures the read the audit makes
+
+
+WAITING = (40602, "Task In Queue.")
+
+
+class TwoStages(Base):
+    """The owner, 2026-12-03: a live read 100 deep took 33 s a phrase. The reads
+    are posted to the vendor's queue and collected later; the client never
+    meets an audit in flight."""
+
+    def test_an_audit_in_flight_does_not_exist_for_the_client(self):
+        self.not_ready = {p: WAITING for p in PHRASES}
+        out = sa.run(27)
+        self.assertEqual(out["state"], "waiting")
+        self.assertEqual(out["run"]["phrases"], {"total": 4, "collected": 0, "waiting": 4, "not_queued": 0})
+        self.assertEqual((out["run"]["bound_minutes"], out["run"]["vendor_last_said"]), (180, ["40602: Task In Queue."]))
+        self.assertAlmostEqual(out["run"]["queue_cost_usd"], 0.024)
+        self.assertNotIn(27, self.store)                                         # nothing was stored as an audit
+        self.assertEqual(sa.client_view(27), {"has_audit": False})               # not there yet: no empty box, no half report
+        self.assertEqual(sa.status(27), {"available": True, "has_audit": False})
+        self.assertEqual(sa.prompt_block(27), {})
+        self.assertFalse(sa.has_audit(27))
+        self.assertEqual([c[0] for c in self.calls if c[0] in ("page", "summary", "refs", "model")], ["model"])   # only the phrases were derived
+        with self.assertRaises(sa.AuditError) as caught:                         # and it is not sent twice
+            sa.start(27)
+        self.assertEqual(caught.exception.code, "in_flight")
+        from core import admin_service, agent_base
+        saved, alerts = (admin_service.get_setting, agent_base.agent_alert), []
+        admin_service.get_setting = lambda key, default=None: True
+        agent_base.agent_alert = lambda source, lines: alerts.extend(lines)
+        try:
+            self.assertEqual(organic_plan.audit_gate(27, "he"), organic_plan.TEXT["audit_first"]["he"])   # targets still wait
+        finally:
+            admin_service.get_setting, agent_base.agent_alert = saved
+        self.assertEqual(alerts, [])                                             # in flight is not the owner's to start again
+        self.not_ready = {}
+        done = sa.collect(27)
+        self.assertEqual((done["state"], self.flight), ("complete", {}))
+        self.assertTrue(sa.client_view(27)["has_audit"])
+        self.assertEqual(done["run"]["queue"]["closed_by_bound"], 0)
+
+    def test_a_rerun_in_flight_leaves_the_previous_report_whole(self):
+        sa.run(27)
+        before = sa.client_view(27)
+        self.serps["נעלי כלה"] = serp((1, "organic", "noa-shoes.co.il"))
+        self.not_ready = {p: WAITING for p in PHRASES}
+        self.assertEqual(sa.run(27)["state"], "waiting")
+        self.assertEqual(sa.client_view(27), before)
+        self.assertEqual(len(self.store[27]["history"]), 1)
+        self.not_ready = {}
+        sa.collect(27)
+        self.assertNotEqual(sa.client_view(27)["built_at"], None)
+        self.assertEqual(len(self.store[27]["history"]), 2)
+
+    def test_what_came_back_is_kept_and_only_the_rest_is_asked_again(self):
+        self.not_ready = {PHRASES[3]: WAITING}
+        out = sa.run(27)
+        self.assertEqual((out["state"], out["run"]["phrases"]["collected"], out["run"]["phrases"]["waiting"]), ("waiting", 3, 1))
+        self.calls.clear()
+        self.assertEqual(sa.collect(27)["state"], "waiting")
+        self.assertEqual([c[1] for c in self.calls if c[0] == "collect"], ["task-" + PHRASES[3]])
+        self.assertEqual([c for c in self.calls if c[0] == "serp"], [])           # nothing is posted (or billed) twice
+
+    def test_the_bound_closes_an_audit_with_what_it_has(self):
+        self.assertEqual(sa.COLLECT_BOUND_MINUTES, 180)
+        self.not_ready = {PHRASES[2]: WAITING, PHRASES[3]: (40401, "Task Not Found.")}
+        self.assertEqual(sa.run(27)["state"], "waiting")
+        self.flight[27]["started_at"] = (sa._now() - timedelta(minutes=sa.COLLECT_BOUND_MINUTES - 1)).isoformat()
+        self.assertEqual(sa.collect(27)["state"], "waiting")                     # a minute before the bound it still waits
+        self.flight[27]["started_at"] = (sa._now() - timedelta(minutes=sa.COLLECT_BOUND_MINUTES + 1)).isoformat()
+        done = sa.collect(27)
+        self.assertEqual(done["state"], "complete")
+        rows = {r["phrase"]: r for r in done["audit"]["positions"]}
+        self.assertEqual((rows[PHRASES[2]]["state"], rows[PHRASES[2]]["detail"]), ("not_run", "queue_bound"))
+        self.assertEqual((rows[PHRASES[3]]["state"], rows[PHRASES[3]]["detail"]), ("refused", "Task Not Found."))   # their words, not ours
+        self.assertEqual(rows[PHRASES[0]]["state"], "ranking")                   # what came back is reported
+        self.assertEqual(done["run"]["phrases"], {"total": 4, "checked": 2, "not_checked_in_this_run": 1, "other": 1})
+        self.assertEqual((done["run"]["queue"]["closed_by_bound"], done["run"]["queue"]["bound_minutes"]), (1, 180))
+        view = sa.client_view(27)
+        cells = {r["cells"][0]: r["cells"][3] for r in view["sections"][0]["rows"]}
+        self.assertEqual(cells[PHRASES[2]], sa.t("st_not_run", "he"))
+        self.assertIn("Task Not Found.", cells[PHRASES[3]])
+        self.assertNotRegex(str(view), r"queue|bound|\b180\b")                    # the bound is the owner's to see
+
+    def test_a_finishing_stage_that_keeps_failing_is_dropped_and_said(self):
+        def boom(*a, **k):
+            raise RuntimeError("down")
+        saved, sa.build_technical = sa.build_technical, boom
+        try:
+            sa.start(27)
+            for _ in range(sa.FINISH_ATTEMPTS):
+                with self.assertRaises(RuntimeError):
+                    sa.collect(27)
+                self.assertIn(27, self.flight)
+            self.assertEqual(sa.collect(27), {"state": "none", "dropped": True})
+        finally:
+            sa.build_technical = saved
+        self.assertEqual((self.flight, self.store), ({}, {}))                    # nothing half-built was kept
+        self.assertEqual(len(self.alerts), 1)
+
+    def test_the_scheduler_looks_at_every_audit_in_flight_and_finishes_one_a_call(self):
+        self.assertEqual(sa.collect_due(), {"complete": [], "waiting": [], "failed": []})
+        self.not_ready = {p: WAITING for p in PHRASES}
+        sa.run(27)
+        sa.run(31)
+        self.assertEqual(sa.collect_due(), {"complete": [], "waiting": [27, 31], "failed": []})
+        self.not_ready = {}
+        self.assertEqual(sa.collect_due(), {"complete": [27], "waiting": [31], "failed": []})
+        self.assertEqual(sa.collect_due(), {"complete": [31], "waiting": [], "failed": []})
+        self.assertIn('job seo-audit-collect GET "*/5 * * * *" "/api/seo-audit/collect-due"', _src("scripts", "schedule_jobs.sh"))
+        self.assertIn('@app.get("/api/seo-audit/collect-due", dependencies=_admin_only)', _src("core", "api_server.py"))
+        for name in ("client_deletion.py", "deletion_guard.py", "admin_service.py"):
+            self.assertIn("seo_audit_pending:", _src("core", name), name)
+
+    def test_the_schedule_does_not_send_a_second_audit_over_one_in_flight(self):
+        sa.run(27)
+        self.store[27]["latest"]["built_at"] = "2026-01-01T00:00:00+00:00"
+        rows = [{"key": "seo_audit:27", "value": self.store[27]}]
+        query = types.SimpleNamespace(execute=lambda: types.SimpleNamespace(data=rows))
+        sa._db = lambda: types.SimpleNamespace(table=lambda t: types.SimpleNamespace(
+            select=lambda cols: types.SimpleNamespace(like=lambda col, pattern: query)))
+        self.not_ready = {p: WAITING for p in PHRASES}
+        self.assertEqual(sa.run_due()["ran"], [27])                              # sent; still in flight
+        self.assertEqual(sa.run_due()["failed"], [{"client_id": 27, "why": "in_flight"}])
+        self.assertEqual(len([c for c in self.calls if c[0] == "serp"]), 8)       # 4 for the first audit, 4 for the re-run, none after
 
 
 class TheStrategy(Base):

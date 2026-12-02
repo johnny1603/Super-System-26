@@ -19,22 +19,31 @@ Planner for Hebrew whether or not this connector is on — not first, and not as
 gives none. `tests/test_dataforseo.py` fails if that changes. Volumes in another language still read
 here when the connector is on (as before).
 
-## Google's redirect links in search results (found live, 2026-12-03)
+## Google's redirect links, and why positions are read through the queue (2026-12-03)
 
-The owner's live probe returned every search result with `domain: google.com` and a
-`google.com/goto?url=<token>` link: Google wraps result links in its own redirect, and the token cannot be
-decoded. Positions and titles were real; who held each position was unreadable. Not a wrong field and not a
-decodable URL — the links have to be resolved by the vendor.
+Measured by the owner's live probe:
 
-- `serp_positions` resolves them (`unwrap`): ONE extra task per results page to the vendor's converter
-  (`/appendix/goto_url_converter`, up to 100 links a task, documented price $0.001 a task, metered from its own
-  `cost` like every call). The row's `url` and `domain` become the real page's.
-- A link the converter could not resolve (or a resolution our ceiling stopped, or the vendor refused) leaves the
-  row with `domain` None and `unresolved` = why. It is never reported as Google's page and never guessed.
-- The results endpoint also documents a `resolve_goto_urls` request flag. It is NOT used: the vendor's docs say
-  it adds up to 40 seconds to each live call, and an audit reads 20 phrases inside one request.
-- Not yet seen live: the converter's answer (shape taken from the vendor's documentation). The next live probe
-  run shows it — its results sample must carry real domains.
+- A LIVE results read returns every row with `domain: google.com` and a `google.com/goto?url=<token>` link.
+  Google wraps result links in its own redirect; the token cannot be decoded. Positions and titles are real,
+  who holds each position is unreadable.
+- A live read 100 results deep took **33 s** for one phrase (and $0.018). Twenty phrases cannot live in one request.
+- The vendor's separate link converter did not answer 87 links within our own 60 s timeout. That was OUR
+  disconnect (`TIMEOUT_SECONDS`), not the vendor refusing; nothing was billed for it. It is no longer called.
+
+So the audit reads positions through **the vendor's queue** (`queue_positions` → `collect_positions`):
+
+- a task is posted (`/serp/google/organic/task_post`, normal priority) and **billed at posting**, from the
+  response's own `cost`; documented price $0.0006 per 10 results, so $0.006 a phrase at depth 100;
+- at normal priority the queue resolves Google's redirect links itself, included in the price (vendor docs);
+- the results are collected later with a free look (`/serp/google/organic/task_get/regular/<id>`); documented
+  turnaround about 5 minutes on average, target 45 minutes; results are kept 30 days.
+
+THE RULE that does not change with the method (`mark_wrapped`): a row whose link is still Google's redirect
+keeps its position and title and gets `url` None, `domain` None and `unresolved`. It is never reported as
+Google's page and never guessed. A row with a real address takes its domain from that address.
+
+Not yet seen live: the queue itself. `bash scripts/dataforseo_probe.sh queue "KEYWORD"` posts ONE task and
+measures its price and its wait before any full audit runs.
 
 ## The spend ceiling (`core/dataforseo_budget`)
 
@@ -50,6 +59,10 @@ written = the call is not sent).
 | Held per call until its cost is known | `RESERVE_USD` = $0.10 | our allowance, not a price |
 | Hard call bound behind the caps | 60 a client / 300 in all, a day | derived |
 
+The meter was checked against the vendor's own account total on 2026-12-03: the `cost` fields of two probe
+runs summed to $0.094772 and the account showed $0.0948. A call that got no answer keeps its $0.10 reserve
+in that day's ledger (the ledger is per day, so it is gone with the day).
+
 - A call past a cap raises `NotSent(reason)`. It is never worded or stored as the vendor refusing;
   the vendor's refusal is `Refused(code, said)`, verbatim.
 - Money is metered from each response's own `cost` field. A call that got no answer keeps its reserve.
@@ -64,6 +77,7 @@ written = the call is not sent).
 bash scripts/dataforseo_probe.sh free                       # unbilled: Israel/Hebrew coverage + balance
 bash scripts/dataforseo_probe.sh sandbox "KEYWORD" DOMAIN   # free, DUMMY data: proves the plumbing
 bash scripts/dataforseo_probe.sh live "KEYWORD" DOMAIN      # real money: one call per endpoint (typed SPEND)
+bash scripts/dataforseo_probe.sh queue "KEYWORD"            # real money: ONE queued task, 100 deep; prints price and measured wait
 bash scripts/dataforseo_probe.sh report                     # everything stored + the audit estimate
 ```
 

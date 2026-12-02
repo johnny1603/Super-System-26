@@ -60,20 +60,44 @@ sandbox). The website specialist gets the same view in his chat data (`payload["
 agent does. New terms are rows in `core/client_speech.py` (serp, backlink, meta_description, canonical,
 sitemap, robots_file, indexation).
 
+## Two stages (the owner, 2026-12-03)
+
+Nobody waits for an audit, and a live position read 100 results deep took 33 s a phrase. So:
+
+1. **Send** (`start`, seconds): derive the phrases, read their volumes, post one position read per phrase to the
+   vendor's queue (billed at posting, behind the daily ceiling), keep the audit *in flight* under
+   `seo_audit_pending:<client>`.
+2. **Collect and finish** (`collect`): the scheduler job `seo-audit-collect` looks every **5 minutes** (a free
+   look per read still missing; what came back is kept). When every read is in, the finishing stage runs in
+   that request — page one, the crawl, the links, the strategy — and the audit is stored whole. At most one
+   audit is finished per call.
+
+**The bound.** `COLLECT_BOUND_MINUTES` = 180: this long after sending, the audit is finished with what came
+back. A read the vendor still called waiting is "not checked in this run"; a read it said anything else about
+carries its own words. The owner sees the bound and what it closed (`run_facts`, `scripts/seo_audit_run.sh`);
+the client does not. A finishing stage that fails twice is dropped with an alert and nothing changes for the
+client.
+
+**The client never meets an audit in flight.** The client's view, the dashboard box and the specialist's chat
+data read the last FINISHED audit only. A first audit in flight = no report yet (the box is not shown, the
+organic plan answers with its one calm line); a re-run in flight = the previous report, whole.
+
 ## When it runs
 
 - **Before the targets.** `organic_plan.build_state` raises `audit_first` and the plan's card answers with one
-  calm line while an audit CAN run for the client and has not. Where it cannot run (connector off, no site) the
-  plan continues as before, judgment-based and labelled so.
+  calm line while an audit CAN run for the client and none is finished. Where it cannot run (connector off, no
+  site) the plan continues as before, judgment-based and labelled so.
 - **The first audit is the owner's** until the admin setting `seo_audit_auto_start` is on:
-  `bash scripts/seo_audit_run.sh CLIENT_ID`.
-- **Re-runs**: job `seo-audit-rerun` (03:40 daily) re-runs ONE audit older than 30 days (monthly), only for a client that
-  already has one. Each run adds a snapshot (26 kept) and the client sees movement per phrase; movement is
-  claimed only between two real readings.
+  `bash scripts/seo_audit_run.sh CLIENT_ID` (sends, then looks once a minute; `collect` = one more look).
+- **Re-runs**: job `seo-audit-rerun` (03:40 daily) sends the re-run of ONE audit older than 30 days (monthly),
+  only for a client that already has one and has none in flight. Each finished run adds a snapshot (26 kept)
+  and the client sees movement per phrase; movement is claimed only between two real readings.
 
 ## Limits worth knowing
 
-- One run lives in one request (`TIME_BUDGET_SECONDS` 240); what did not fit is `not_run`.
+- The finishing stage lives in one request (`TIME_BUDGET_SECONDS` 240); a page it did not get to is `not_run`.
+- The queue has not been seen live yet; its price and wait are the vendor's documented ones until the probe's
+  `queue` step measures them.
 - `POSITION_DEPTH` is 100 (the owner, 2026-12-03): a site that moves from 80 to 25 shows as movement. Beyond
   100 it is "not found in the first 100 results".
 - The crawl covers the listed pages, not the whole site; it says so.

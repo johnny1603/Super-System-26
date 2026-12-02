@@ -163,49 +163,89 @@ class TheCeilingComesFirst(Base):
         self.assertAlmostEqual(self.ledger()["usd"], 0.4)
         self.assertTrue(any("more than" in a for a in self.alerts))
 
-    def test_googles_redirect_links_are_resolved_and_never_read_as_google(self):
+    def test_a_live_read_leaves_a_wrapped_result_nobodys_and_never_googles(self):
         # measured live 2026-12-03: every row came back with domain google.com and a google.com/goto?url=... link
-        wrapped = [{"type": "organic", "rank_absolute": n, "domain": "google.com", "title": f"t{n}",
-                    "url": f"https://google.com/goto?url=TOKEN{n}&gsessionid=x"} for n in (1, 2, 3)]
-        plain = {"type": "organic", "rank_absolute": 4, "domain": "direct.co.il", "url": "https://direct.co.il/p", "title": "t4"}
-        answers = [(ok(cost=0.002, result=[{"items": wrapped + [plain]}]), 200),
-                   (ok(cost=0.001, result=[{"goto": wrapped[0]["url"], "url": "https://www.bigshoes.co.il/kala?x=1"},
-                                           {"goto": wrapped[1]["url"], "url": None},
-                                           {"goto": wrapped[2]["url"], "url": "https://google.com/goto?url=STILL"}]), 200)]
-        dfs._http = lambda method, url, task, auth: self.sent.append((method, url, task)) or answers[len(self.sent) - 1]
-        rows = dfs.serp_positions("נעלי כלה", client_id=27, depth=100)
-        self.assertEqual([url.rsplit("/v3", 1)[1] for _, url, _ in self.sent], [dfs.ENDPOINTS["serp"], dfs.ENDPOINTS["goto"]])
-        self.assertEqual(self.sent[1][2], {"goto_urls": [w["url"] for w in wrapped]})          # ONE task for the whole page
-        self.assertEqual((rows[0]["domain"], rows[0]["url"]), ("bigshoes.co.il", "https://www.bigshoes.co.il/kala?x=1"))
-        for row in rows[1:3]:                                                                  # no address came back
+        rows = [{"type": "organic", "rank_absolute": 1, "domain": "google.com", "title": "t1", "url": "https://google.com/goto?url=TOKEN&gsessionid=x"},
+                {"type": "organic", "rank_absolute": 2, "domain": "google.com", "title": "t2", "url": "https://www.google.co.il/goto?url=T2"},
+                {"type": "organic", "rank_absolute": 3, "domain": "wrong.example", "title": "t3", "url": "https://www.direct.co.il/p"}]
+        self.answer = (ok(cost=0.018, result=[{"items": rows}]), 200)
+        got = dfs.serp_positions("נעלי כלה", client_id=27, depth=100)
+        for row in got[:2]:
             self.assertEqual((row["domain"], row["url"], row["unresolved"]), (None, None, "no_address"))
-        self.assertEqual((rows[3]["domain"], rows[3].get("unresolved")), ("direct.co.il", None))
-        self.assertNotIn("google.com", [r["domain"] for r in rows])
-        self.assertAlmostEqual(self.ledger()["by_client"]["27"], 0.003)                        # both calls metered, to the client
+        self.assertEqual((got[0]["position"], got[0]["title"]), (1, "t1"))                     # what WAS measured is kept
+        self.assertEqual((got[2]["domain"], got[2].get("unresolved")), ("direct.co.il", None))   # the address is the truth, not the field
+        self.assertEqual(len(self.sent), 1)                                                    # no resolver call: it is gone
+        source = _src("core", "dataforseo_connector.py")
+        self.assertNotIn("goto_url_converter", source)
+        self.assertNotIn("resolve_goto_urls", source)
 
-    def test_the_probe_reports_what_the_resolution_cost_beside_the_results_call(self):
-        wrapped = [{"type": "organic", "rank_absolute": 1, "domain": "google.com", "url": "https://google.com/goto?url=T1"}]
-        answers = [(ok(cost=0.002, result=[{"items": wrapped}]), 200),
-                   (ok(cost=0.001, result=[{"goto": wrapped[0]["url"], "url": "https://a.co.il/x"}]), 200)]
-        dfs._http = lambda method, url, task, auth: self.sent.append((method, url, task)) or answers[len(self.sent) - 1]
-        got = dfs.probe_call("serp", "live", keyword="x")
-        self.assertEqual((got["cost"], got["links"]), (0.002, {"wrapped": 1, "resolved": 1, "calls": 1, "cost": 0.001, "seconds": got["links"]["seconds"]}))
-        self.assertIsInstance(got["seconds"], float)                                           # each call is timed for the owner
-        self.assertEqual(got["data"][0]["domain"], "a.co.il")
+    def test_a_position_read_is_posted_to_the_queue_and_billed_at_posting(self):
+        posted = ok(cost=0.006, task_code=20100, task_said="Task Created.")
+        posted["tasks"][0]["id"] = "11301529-1535-0666-0000-b5625e7343ca"
+        self.answer = (posted, 200)
+        got = dfs.queue_positions("נעלי כלה", client_id=27, depth=100)
+        self.assertEqual(got, {"id": "11301529-1535-0666-0000-b5625e7343ca", "cost": 0.006})
+        method, url, task = self.sent[0]
+        self.assertEqual((method, url), ("POST", dfs.HOSTS["live"] + "/serp/google/organic/task_post"))
+        self.assertEqual((task["depth"], task["priority"], task["location_code"], task["language_code"]), (100, 1, dfs.ISRAEL, "he"))
+        self.assertAlmostEqual(self.ledger()["by_client"]["27"], 0.006)                        # the response's own cost
+        self.assertEqual(self.counters[budget.CLIENT_PLATFORM.format(client_id=27)], 1)
 
-    def test_a_results_page_without_redirect_links_costs_no_second_call(self):
-        self.answer = (ok(cost=0.002, result=[{"items": [{"type": "organic", "rank_absolute": 1, "domain": "a.co.il",
-                                                          "url": "https://a.co.il/"}]}]), 200)
-        self.assertEqual(dfs.serp_positions("x", client_id=27)[0]["domain"], "a.co.il")
-        self.assertEqual(len(self.sent), 1)
+    def test_a_task_the_vendor_did_not_create_is_its_refusal_in_its_words(self):
+        self.answer = (ok(cost=0.0, task_code=40501, task_said="Invalid Field: 'keyword'."), 200)
+        with self.assertRaises(dfs.Refused) as caught:
+            dfs.queue_positions("x", client_id=27)
+        self.assertEqual((caught.exception.code, caught.exception.said), (40501, "Invalid Field: 'keyword'."))
 
-    def test_a_resolution_we_did_not_send_leaves_the_rows_nobodys(self):
-        wrapped = [{"type": "organic", "rank_absolute": 1, "domain": "google.com", "url": "https://www.google.co.il/goto?url=T"}]
-        answers = [(ok(cost=0.002, result=[{"items": wrapped}]), 200), (ok(task_code=40200, task_said="Payment Required."), 200)]
-        dfs._http = lambda method, url, task, auth: self.sent.append((method, url, task)) or answers[len(self.sent) - 1]
-        rows = dfs.serp_positions("x", client_id=27)
-        self.assertEqual((rows[0]["domain"], rows[0]["url"], rows[0]["unresolved"]), (None, None, "Refused"))
-        self.assertEqual(rows[0]["position"], 1)                                               # what WAS measured is kept
+    def test_the_ceiling_stops_a_queued_task_before_it_is_posted(self):
+        spent = budget.PER_CLIENT_PER_DAY_USD - 0.05
+        self.store[budget.LEDGER_KEY.format(day=budget.day())] = {"usd": spent, "calls": 9, "by_client": {"27": spent}}
+        with self.assertRaises(budget.NotSent):
+            dfs.queue_positions("x", client_id=27)
+        self.assertEqual(self.sent, [])
+
+    def test_collecting_is_a_free_look_and_says_waiting_in_the_vendors_code(self):
+        task_id = "11301529-1535-0666-0000-b5625e7343ca"
+        self.answer = (ok(cost=0.0, task_code=40602, task_said="Task In Queue."), 200)
+        got = dfs.collect_positions(task_id, client_id=27)
+        self.assertEqual(got, {"ready": False, "code": 40602, "waiting": True, "said": "Task In Queue."})
+        self.assertEqual(self.sent[0][:2], ("GET", dfs.HOSTS["live"] + "/serp/google/organic/task_get/regular/" + task_id))
+        self.assertEqual((self.ledger(), self.counters), ({}, {}))                             # nothing reserved, nothing counted
+        self.answer = (ok(cost=0.0, task_code=40401, task_said="Task Not Found."), 200)
+        self.assertEqual(dfs.collect_positions(task_id, client_id=27)["waiting"], False)        # another word of theirs is not "waiting"
+        rows = [{"type": "organic", "rank_absolute": 7, "domain": "google.com", "url": "https://www.noa-shoes.co.il/kala", "title": "t"},
+                {"type": "organic", "rank_absolute": 8, "domain": "google.com", "url": "https://google.com/goto?url=LEFT", "title": "t"}]
+        self.answer = (ok(cost=0.0, result=[{"items": rows}]), 200)
+        got = dfs.collect_positions(task_id, client_id=27)
+        self.assertTrue(got["ready"])
+        self.assertEqual((got["rows"][0]["domain"], got["rows"][0]["position"]), ("noa-shoes.co.il", 7))
+        self.assertEqual((got["rows"][1]["domain"], got["rows"][1]["unresolved"]), (None, "no_address"))   # still wrapped: nobody's
+        with self.assertRaises(ValueError):
+            dfs.collect_positions("../user_data", client_id=27)                                # an id is an id, never a path
+
+    def test_the_queue_is_off_for_client_work_while_the_connector_is_off(self):
+        dfs._setting_on = lambda: False
+        for call in (lambda: dfs.queue_positions("x", client_id=27), lambda: dfs.collect_positions("11301529-1535", client_id=27)):
+            with self.assertRaises(dfs.Disabled):
+                call()
+        self.assertEqual(self.sent, [])
+
+    def test_the_owner_probes_the_queue_with_one_task_and_reads_the_wait(self):
+        posted = ok(cost=0.006, task_code=20100, task_said="Task Created.")
+        posted["tasks"][0]["id"] = "11301529-1535-0666-0000-b5625e7343ca"
+        dfs._setting_on = lambda: False                                                        # the probe needs the login, not the switch
+        self.answer = (posted, 200)
+        post = probe.queue_post("נעלי כלה")["queue_post"]
+        self.assertEqual((post["outcome"], post["cost_usd"], post["asked"]["depth"]), ("ok", 0.006, 100))
+        self.answer = (ok(cost=0.0, task_code=40602, task_said="Task In Queue."), 200)
+        look = probe.queue_collect()["queue_collect"]
+        self.assertEqual((look["ready"], look["vendor_said"], look["vendor_says_waiting"]), (False, "Task In Queue.", True))
+        self.assertIsInstance(look["seconds_since_post"], float)
+        self.answer = (ok(cost=0.0, result=[{"items": [{"type": "organic", "rank_absolute": 1, "domain": "google.com",
+                                                        "url": "https://a.co.il/x", "title": "t"}]}]), 200)
+        look = probe.queue_collect()["queue_collect"]
+        self.assertEqual((look["ready"], look["items"], look["rows_without_address"], look["sample"][0]["domain"]), (True, 1, 0, "a.co.il"))
+        self.assertAlmostEqual(self.ledger()["by_client"][budget.INTERNAL], 0.006)             # one paid call in all
 
     def test_the_caps_are_the_owners_and_fit_one_full_audit(self):
         # the owner, 2026-12-03: a ceiling that clips a running audit puts "not sent" inside a client's first deliverable
@@ -214,8 +254,8 @@ class TheCeilingComesFirst(Base):
         self.assertIn("THE OWNER'S NUMBERS (2026-12-03), to be re-proposed once the probe has measured real prices", source)
         self.assertIn("PROPOSED", next(row for row in source.splitlines() if row.startswith("BALANCE_ALERT_USD")))
         from core import seo_audit
-        # positions + one link resolution each, the phrases the site already appears for, pages, own links x2, competitors
-        audit_calls = seo_audit.MAX_PHRASES * 2 + 1 + seo_audit.MAX_PAGES + 2 + seo_audit.MAX_COMPETITORS
+        # one queued position read a phrase (collecting is free), the phrases the site already appears for, pages, own links x2, competitors
+        audit_calls = seo_audit.MAX_PHRASES + 1 + seo_audit.MAX_PAGES + 2 + seo_audit.MAX_COMPETITORS
         self.assertLessEqual(audit_calls, budget.CLIENT_CALLS_PER_DAY)
         self.assertLess(budget.PER_CLIENT_PER_DAY_USD, budget.GLOBAL_PER_DAY_USD)
         self.assertLessEqual(budget.RESERVE_USD, budget.PER_CLIENT_PER_DAY_USD)
@@ -318,7 +358,7 @@ class TheSandboxAndTheProbe(Base):
             call()
         self.assertTrue(all(url.startswith(dfs.HOSTS["live"]) for _, url, _ in self.sent))
         source = _src("core", "dataforseo_connector.py")
-        self.assertEqual(source.count('_send("live"'), 5)                    # _post, _work, the link resolution and the two unbilled reads
+        self.assertEqual(source.count('_send("live"'), 6)                    # _post, _work, the queue's post and look, the two unbilled reads
         self.assertEqual(source.count("_send(host,"), 1)                     # only probe_call chooses a host
         for folder in ("core", "agents"):
             for name in os.listdir(os.path.join(ROOT, folder)):

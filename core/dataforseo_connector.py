@@ -48,16 +48,20 @@ ENDPOINTS = {
     "ranked_keywords": "/dataforseo_labs/google/ranked_keywords/live",
     "coverage": "/dataforseo_labs/locations_and_languages",      # GET, not charged
     "user_data": "/appendix/user_data",                          # GET, not charged
-    "goto": "/appendix/goto_url_converter",                      # billed per task; up to GOTO_BATCH wrapped links a task
+    # THE QUEUE (the vendor's standard method): a task is posted, its results are collected later. Billed on posting.
+    "serp_post": "/serp/google/organic/task_post",
+    "serp_get": "/serp/google/organic/task_get/regular/{id}",    # GET, not charged
 }
 # Google wraps result links in its own redirect (google.<tld>/goto?url=<opaque token>). A wrapped row comes back
-# from the results endpoint with Google as its `domain`, so who really holds the position is unreadable until the
-# link is resolved (measured live 2026-12-03: every row of a results page). THE RULE: a wrapped row is never
-# reported as Google's and never guessed — it is resolved through the vendor's converter, or flagged `unresolved`.
+# with Google as its `domain`, so who really holds the position is unreadable (measured live 2026-12-03: every row
+# of a live results page). The vendor's QUEUE resolves these links itself at normal priority; a live call does not.
+# THE RULE, whatever the method: a row that is still wrapped is never reported as Google's and never guessed —
+# it keeps its position and title and gets url None, domain None and `unresolved` (`mark_wrapped`).
 GOTO = re.compile(r"^https?://(?:www\.)?google\.[a-z.]+/goto\?", re.IGNORECASE)
-GOTO_BATCH = 100
-UNBILLED = ("coverage", "user_data")     # the vendor's docs say these are not charged; a cost that comes back anyway is counted and said
+UNBILLED = ("coverage", "user_data", "serp_get")     # the vendor's docs say these are not charged; a cost that comes back anyway is counted and said
 OK = 20000                               # the vendor's success status_code
+CREATED = (20000, 20100)                 # a posted task was accepted
+QUEUE_WAITING = (40601, 40602)           # the vendor's "task handed" / "task in queue": not ready yet
 ROW_LIMIT = 100
 ISRAEL = 2376          # DataForSEO location_code
 MAX_KEYWORDS_PER_CALL = 50
@@ -118,6 +122,7 @@ def _http(method: str, url: str, task, auth: tuple) -> tuple:
     """(body, http status). The body is {} when it is not JSON. THE one place a request leaves."""
     import httpx
     response = httpx.request(method, url, json=[task] if method == "POST" else None, auth=auth, timeout=TIMEOUT_SECONDS)
+    # TIMEOUT_SECONDS is OUR OWN disconnect: a call that passes it raises here and is reported as our error, never as the vendor refusing
     try:
         body = response.json()
     except Exception:
@@ -143,7 +148,7 @@ def _check(body: dict, http: int):
         raise Refused(tasks[0].get("status_code"), tasks[0].get("status_message"), http)
 
 
-def _send(host: str, kind: str, task, client_id=None, path: str = None) -> dict:
+def _send(host: str, kind: str, task, client_id=None, path: str = None, check: bool = True) -> dict:
     """ONE request. A paid one (the live host, a billed endpoint) is reserved
     in core/dataforseo_budget BEFORE it goes out — NotSent means nothing went —
     and settled with the response's own cost after. Raises Disabled without a
@@ -167,7 +172,10 @@ def _send(host: str, kind: str, task, client_id=None, path: str = None) -> dict:
             dataforseo_budget.unexpected(dataforseo_budget.owner(client_id), cost, kind)
     if paid:
         _note_balance()
-    _check(body, http)
+    if check:
+        _check(body, http)
+    elif http != 200:
+        raise Refused((body or {}).get("status_code"), (body or {}).get("status_message") or "no readable answer", http)
     return body
 
 
@@ -216,8 +224,6 @@ def _task(kind: str, **p) -> dict:
                 "depth": int(p.get("depth") or SERP_DEPTH)}
     if kind == "onpage":
         return {"url": p["url"]}
-    if kind == "goto":
-        return {"goto_urls": list(p["urls"])[:GOTO_BATCH]}
     if kind == "ranked_keywords":
         return {"target": p["domain"], "location_code": ISRAEL, "language_code": language, "limit": int(p.get("limit") or 10)}
     raise ValueError(kind)
@@ -239,8 +245,6 @@ def _parse(kind: str, body: dict):
     if kind == "serp":
         return [{"position": r.get("rank_absolute"), "type": r.get("type"), "domain": r.get("domain"), "url": r.get("url"),
                  "title": r.get("title")} for r in _rows(body)]
-    if kind == "goto":
-        return {str(r.get("goto")): r.get("url") for r in _results(body) if isinstance(r, dict) and r.get("goto")}
     if kind == "onpage":
         rows = _rows(body)
         first = rows[0] if rows else {}
@@ -274,37 +278,49 @@ def _site_of(url: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
-def unwrap(rows: list, client_id=None, tally: dict = None) -> list:
-    """Results rows with Google's redirect links resolved to the real page.
-    A row whose link could not be resolved (the converter gave none, our
-    ceiling stopped the call, the vendor refused it) keeps its position and
-    title and gets url None, domain None and `unresolved` = why. It is never
-    left reading as Google's own page. `tally` (the owner's probe) receives
-    what the resolution itself did and cost: {"wrapped", "resolved", "calls", "cost"}."""
-    wrapped = [r for r in rows or [] if GOTO.match(str(r.get("url") or ""))]
-    tally = tally if tally is not None else {}
-    tally.update(wrapped=len(wrapped), resolved=0, calls=0, cost=0.0)
-    if not wrapped:
-        return rows
-    links, found, why = list(dict.fromkeys(r["url"] for r in wrapped)), {}, ""
-    for start in range(0, len(links), GOTO_BATCH):
-        try:
-            body = _send("live", "goto", _task("goto", urls=links[start:start + GOTO_BATCH]), client_id)
-            found.update(_parse("goto", body))
-            tally["calls"] += 1
-            tally["cost"] = None if tally["cost"] is None or cost_of(body) is None else round(tally["cost"] + cost_of(body), 6)
-        except Exception as e:
-            why = type(e).__name__
-            print(f"[{SERVICE_NAME}] wrapped result links not resolved ({why})")
-            break
-    for row in wrapped:
-        real = found.get(row["url"])
-        if real and not GOTO.match(str(real)) and _site_of(real):
-            row.update(url=str(real), domain=_site_of(real))
-            tally["resolved"] += 1
-        else:
-            row.update(url=None, domain=None, unresolved=why or "no_address")
+def mark_wrapped(rows: list) -> list:
+    """Results rows as they may be reported. A row whose link is still
+    Google's redirect keeps its position and title and gets url None, domain
+    None and `unresolved`; it is never left reading as Google's own page. A
+    row with a real address takes its domain from that address."""
+    for row in rows or []:
+        url = str(row.get("url") or "")
+        if GOTO.match(url):
+            row.update(url=None, domain=None, unresolved="no_address")
+        elif _site_of(url):
+            row["domain"] = _site_of(url)
     return rows
+
+
+# ─── The queue: post now, collect later (no `enabled` check here: the callers decide) ───
+
+def _queue(keyword: str, language: str, client_id, depth: int) -> dict:
+    """Post ONE results task to the vendor's queue at normal priority (which
+    resolves Google's redirect links itself). {"id", "cost"}; billed now."""
+    task = {**_task("serp", keyword=keyword, language=language, depth=depth), "priority": 1}
+    body = _send("live", "serp_post", task, client_id, check=False)
+    first = ((body or {}).get("tasks") or [{}])[0]
+    if (body or {}).get("status_code") != OK:
+        raise Refused((body or {}).get("status_code"), (body or {}).get("status_message") or "no readable answer", 200)
+    if first.get("status_code") not in CREATED or not first.get("id"):
+        raise Refused(first.get("status_code"), first.get("status_message") or "the task was not created", 200)
+    return {"id": str(first["id"]), "cost": cost_of(body)}
+
+
+def _collected(task_id: str, client_id) -> dict:
+    """One look at a queued task (not charged). {"ready": True, "rows"} when
+    its results are there; otherwise {"ready": False, "code", "said",
+    "waiting"} with the vendor's own status — `waiting` True while that status
+    is one of its not-ready-yet codes."""
+    if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", str(task_id or "")):
+        raise ValueError("not a task id")
+    body = _send("live", "serp_get", None, client_id, path=ENDPOINTS["serp_get"].format(id=task_id), check=False)
+    first = ((body or {}).get("tasks") or [{}])[0]
+    code = first.get("status_code") or (body or {}).get("status_code")
+    if (body or {}).get("status_code") == OK and first.get("status_code") == OK:
+        return {"ready": True, "rows": mark_wrapped(_parse("serp", body))}
+    return {"ready": False, "code": code, "waiting": code in QUEUE_WAITING,
+            "said": str(first.get("status_message") or (body or {}).get("status_message") or "no readable answer")}
 
 
 # ─── Client work (live only; every one refuses while off) ────────────────────
@@ -327,9 +343,23 @@ def link_gap(domain: str, competitors: list, client_id=None) -> list:
 def serp_positions(keyword: str, language: str = "he", client_id=None, depth: int = SERP_DEPTH) -> list:
     """The live results for one phrase in Israel, `depth` results deep (a
     deeper read is billed per results page): position, type, domain, url, title.
-    Google's redirect links are resolved (`unwrap`); a row that could not be
-    carries `unresolved` and no domain."""
-    return unwrap(_work("serp", client_id, keyword=keyword, language=language, depth=depth), client_id)
+    A LIVE read leaves Google's redirect links wrapped: such a row carries
+    `unresolved` and no domain (`mark_wrapped`). The audit reads through the
+    queue instead (`queue_positions`), which resolves them."""
+    return mark_wrapped(_work("serp", client_id, keyword=keyword, language=language, depth=depth))
+
+
+def queue_positions(keyword: str, language: str = "he", client_id=None, depth: int = SERP_DEPTH) -> dict:
+    """Post the results read for one phrase in Israel to the vendor's queue:
+    {"id", "cost"}. The results come later through `collect_positions`."""
+    _require_enabled()
+    return _queue(keyword, language, client_id, depth)
+
+
+def collect_positions(task_id: str, client_id=None) -> dict:
+    """The results of a queued read, when they are ready (see `_collected`)."""
+    _require_enabled()
+    return _collected(task_id, client_id)
 
 
 def page_check(url: str, client_id=None) -> dict:
@@ -391,11 +421,17 @@ def probe_call(kind: str, host: str = "sandbox", **p) -> dict:
     started = time.monotonic()
     body = _send(host, kind, _task(kind, **p), None)
     data = _parse(kind, body)
-    out = {"cost": cost_of(body), "seconds": round(time.monotonic() - started, 2)}
-    if kind == "serp" and host == "live":
-        # the same resolution a client's read gets, with its own measured cost and time beside the results call's
-        out["links"] = {}
-        started = time.monotonic()
-        data = unwrap(data, None, out["links"])
-        out["links"]["seconds"] = round(time.monotonic() - started, 2)
-    return {**out, "data": data, "items": len(data) if isinstance(data, list) else None}
+    if kind == "serp":
+        data = mark_wrapped(data)
+    return {"cost": cost_of(body), "seconds": round(time.monotonic() - started, 2), "data": data,
+            "items": len(data) if isinstance(data, list) else None}
+
+
+def probe_queue(keyword: str, language: str = "he", depth: int = SERP_DEPTH) -> dict:
+    """The owner's ONE queued task (needs the login, not the setting): {"id", "cost"}."""
+    return _queue(keyword, language, None, depth)
+
+
+def probe_collect(task_id: str) -> dict:
+    """The owner's look at his queued task (not charged)."""
+    return _collected(task_id, None)
