@@ -2724,6 +2724,7 @@ a.media-item:hover { border-color: var(--accent); }
     <div class="brand-actions">
       <button type="button" class="sugg-btn approve" id="seoBoxBtn" onclick="seoReportAsk()"></button>
       <a class="media-chip" id="seoBoxView" target="_blank" rel="noopener" hidden data-i18n="seo_box_open">לפתוח את הדוח</a>
+      <a class="media-chip" id="seoAuditView" target="_blank" rel="noopener" hidden></a>
       <a class="media-chip" id="seoBoxWord" hidden data-i18n="seo_box_word">הורדה כ-Word</a>
       <a class="media-chip" id="seoBoxExcel" hidden data-i18n="seo_box_excel">הורדה כ-Excel</a>
     </div>
@@ -14541,6 +14542,26 @@ async function loadSeoReport() {
     if (ready) a.href = href;
   });
   box.hidden = false;
+  loadSeoAudit();
+}
+// The SEO audit beside it (GET /api/client/seo-audit, core/seo_audit): its one measured line and the link.
+// Both texts come from the server in the client's language.
+async function loadSeoAudit() {
+  const link = document.getElementById('seoAuditView');
+  if (!link) return;
+  let d = null;
+  try {
+    const res = await fetch('/api/client/seo-audit', { credentials: 'same-origin' });
+    const body = await res.json();
+    d = res.ok && body.success ? body.data : null;
+  } catch (e) { d = null; }
+  const ready = !!(d && d.has_audit);
+  link.hidden = !ready;
+  if (!ready) return;
+  link.href = d.view_url;
+  link.textContent = d.open_label;
+  const sub = document.getElementById('seoBoxSub');
+  if (sub && d.summary) sub.textContent = d.summary;
 }
 function seoReportAsk() {
   const d = SEO_STATE || {};

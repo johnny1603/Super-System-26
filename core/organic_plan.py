@@ -199,10 +199,45 @@ def _positions(client_id: int, keywords: list) -> dict:
         return {}
 
 
+def audit_waits(client_id: int) -> bool:
+    """True while the full SEO audit (core/seo_audit) CAN run for this client
+    and has not yet: no target and no phrase is proposed before it (the
+    owner, 2026-12-03). Where it cannot run (the paid data source is off, no
+    site) the plan goes on as before, judgment-based and labelled so."""
+    from core import seo_audit
+    try:
+        return not seo_audit.refusal(client_id) and not seo_audit.has_audit(client_id)
+    except Exception:
+        return False
+
+
+def audit_gate(client_id: int, lang: str) -> str:
+    """The calm line for a client whose audit is still to come, or "" when
+    nothing waits. Starts the audit when the owner allowed automatic starts;
+    otherwise the owner is told it is his to start."""
+    if not audit_waits(client_id):
+        return ""
+    from core import seo_audit
+    try:
+        if seo_audit.start_if_due(client_id).get("started"):
+            return ""
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: audit did not start ({type(e).__name__})")
+    try:
+        from core.agent_base import agent_alert
+        agent_alert(SERVICE_NAME, [f"client {client_id}: the organic plan waits for the SEO audit — run it "
+                                   f"(scripts/seo_audit_run.sh {client_id}); no target is proposed before it"])
+    except Exception:
+        pass
+    return pick(TEXT["audit_first"], lang)
+
+
 def build_state(client_id: int, lang: str = None) -> dict:
     """Step 1. Reuses the free organic report (built if missing or stale)."""
     from core import client_language as _cl
     lang = _cl.resolve(client_id, lang)   # the CLIENT's language, never a fixed "he"
+    if audit_waits(client_id):
+        raise PlanError("audit_first")
     from core import seo_report
     report = seo_report.latest(client_id)
     if not report or not seo_report.fresh_enough(report):
@@ -213,6 +248,11 @@ def build_state(client_id: int, lang: str = None) -> dict:
                    for c in (data.get("competitors") or [])][:5]
     words = _client_words(client_id)
     positions = _positions(client_id, words)
+    measured = _audit_state(client_id)
+    if measured:
+        # the audit's own readings win over anything inferred: who is really on page one, where the site really is
+        competitors = measured["competitors"] or competitors
+        positions = measured["positions"] or positions
     value = current(client_id)
     value["state"] = {"built_at": _now().isoformat(), "domain": report.get("domain", ""),
                       "summary": (report.get("report") or {}).get("summary", ""),
@@ -412,6 +452,19 @@ def advance(client_id: int, lang: str = None) -> dict:
     return runner(client_id, lang)
 
 
+def _audit_state(client_id: int) -> dict:
+    """{"competitors": page-one occupants, "positions": {phrase: position}} from the stored SEO audit, {} without one."""
+    try:
+        from core import seo_audit
+        latest = (seo_audit.stored(client_id) or {}).get("latest") or {}
+    except Exception:
+        return {}
+    if not latest:
+        return {}
+    return {"competitors": [a["domain"] for a in (latest.get("page_one") or {}).get("actual") or []][:5],
+            "positions": {r["phrase"]: r["position"] for r in latest.get("positions") or [] if r.get("state") == "ranking"}}
+
+
 def _business(client_id: int) -> dict:
     try:
         from agents import seo_agent
@@ -432,6 +485,11 @@ class PlanError(Exception):
 # ─── Words ───────────────────────────────────────────────────────────────────
 
 TEXT = {
+    "audit_first": _five("לפני שמדברים על ביטויים ויעדים אני מכין דוח מצב מלא של האתר: איפה הוא מופיע היום, מי בעמוד הראשון ומה מצב האתר עצמו. אעדכן כאן כשהוא מוכן.",
+                         "Before we talk phrases and targets I am preparing a full state report of the site: where it appears today, who is on the first page and the state of the site itself. I will update you here when it is ready.",
+                         "Avant de parler d'expressions et d'objectifs, je prépare un état des lieux complet du site : où il apparaît aujourd'hui, qui est en première page et l'état du site lui-même. Je vous préviens ici dès qu'il est prêt.",
+                         "قبل الحديث عن العبارات والأهداف أُعدّ تقرير حالة كاملًا للموقع: أين يظهر اليوم، من في الصفحة الأولى وما حالة الموقع نفسه. سأبلغكم هنا عندما يجهز.",
+                         "Прежде чем говорить о фразах и целях, я готовлю полный отчёт о состоянии сайта: где он появляется сегодня, кто на первой странице и в каком состоянии сам сайт. Сообщу здесь, когда он будет готов."),
     "next_state": _five("הצעד הראשון בקידום האורגני הוא דוח מצב: מה האתר מראה היום ומי המתחרים. אכין אותו, ורק אחריו נדבר על ביטויים.",
                         "The first organic step is a state report: what the site shows today and who the competitors are. I'll prepare it; only then do we talk keywords.",
                         "La première étape est un état des lieux : ce que montre le site aujourd'hui et qui sont les concurrents. Je le prépare ; ensuite seulement on parle mots-clés.",

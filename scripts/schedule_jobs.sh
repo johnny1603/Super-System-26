@@ -67,6 +67,7 @@ job action-reaper GET "*/5 * * * *" "/api/actions/reap" active "Ends approved ac
 job drive-usage-scan GET "30 3 * * *" "/api/drive/usage-scan" active "Daily Shared Drive storage scan (DRIVE_SHARED_ALERT_GB alert on status change)"
 job drive-assets-scan GET "15 4 * * *" "/api/drive/assets/scan" active "Daily scan of every connected client Drive folder: new or changed files only, inside the free indexing cap"
 job governance-weekly-sync GET "5 9,18,21 * * *" "/api/governance/weekly-sync" active "Weekly sync (client-governance): presents the week on each client's day (Thu 18:00, Fri 09:00 before Shabbat, Sat 21:00 after it), escalates a week left unanswered for a day to the owner"
+job seo-audit-rerun GET "40 3 * * *" "/api/seo-audit/run-due" active "Re-runs ONE SEO audit older than a week per night, only for a client that already has one (never a first audit)"
 job credits-check GET "7 * * * *" "/api/credits/check" active "Hourly Claude credits estimate: one owner notice per threshold crossing (warn only)"
 job tiktok-uploads GET "* * * * *" "/api/tiktok/uploads/run" active "Moves durable Drive to TikTok-inbox uploads forward, chunk by chunk, inside the request (no work when none is due)"
 # END JOBS

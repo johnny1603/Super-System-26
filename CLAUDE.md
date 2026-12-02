@@ -1037,7 +1037,16 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `core/dataforseo_budget` first (fails CLOSED, `NotSent` before anything goes out, metered from the response's own
   `cost`; never worded as the vendor refusing — that is `Refused`, verbatim). **Hebrew search volumes stay with
   Google Keyword Planner** (`PLANNER_LANGUAGES`; `tests/test_dataforseo.py`). The sandbox returns dummy data and is
-  reachable only through the owner's probe (`core/dataforseo_probe`, `scripts/dataforseo_probe.sh`). Cards in `core/seo_report_actions`; rule in
+  reachable only through the owner's probe (`core/dataforseo_probe`, `scripts/dataforseo_probe.sh`).
+- **The SEO audit (2026-12-03, `core/seo_audit.py`, docs/SEO-AUDIT.md)**: the product the paid connector serves; its ONLY
+  input is the client id (never ask a client for a keyword, a domain or a competitor — the probe script is plumbing).
+  Six parts (phrases, live positions, real page-one occupants beside the ones the client named, technical crawl, link
+  gap, strategy). Every figure is `{state, value, source, at}` and a value exists only when `measured`; `not_sent` (our
+  ceiling) and `refused` (their words) are never mixed; not found = `not_ranking`, never a position; Search Console
+  figures are `not_connected`, never estimated. A strategy without a DATED abandon condition is refused; the internal
+  time estimate never reaches a client view. Runs before organic targets (`organic_plan.audit_gate`), first run is the
+  owner's (`scripts/seo_audit_run.sh`, setting `seo_audit_auto_start` off), weekly re-runs keep history.
+  `tests/test_seo_audit.py` (`--show` prints a sample). Cards in `core/seo_report_actions`; rule in
   `support_agent.STUDIO_RULE`; app_settings `seo_report:<id>`. `tests/test_seo_report.py`.
 - **Content team (2026-11-15, `docs/CONTENT-TEAM.md`)**: מאיה + ליאור = ONE weekly plan
   (`core/content_team`, app_settings `content_plan:<id>`): `media_agent.plan_week` (brand kit +

@@ -63,6 +63,9 @@ DEFAULT_SETTINGS = {
     # core/dataforseo_connector: real keyword volumes + backlink data (a PAID
     # service). OFF; on also needs the owner's DATAFORSEO_LOGIN/PASSWORD.
     "dataforseo_enabled": False,
+    # core/seo_audit: may the FIRST audit of an organic client start by itself in onboarding?
+    # OFF = the owner starts it (scripts/seo_audit_run.sh). Re-runs of an existing audit are scheduled either way.
+    "seo_audit_auto_start": False,
     # dashboard/assets/agent-life.js POSES (docs/AGENT-LIFE.md §Pose frames): אורי's
     # idle animation from drawn pose frames (a test before the other six get sets).
     # false = today's layered animation for him too. Every other agent ignores it.
@@ -439,7 +442,7 @@ def get_settings() -> dict:
                                        # Media tab's "new since your last visit" mark
                                        "drive_pull:", "drive_pull_lock:", "media_seen:",
                                        # branding attempts + brand kit (core/branding)
-                                       "branding:", "brand_kit:", "seo_report:", "content_plan:", "social_queue:", "post_drafts:", "slide_templates:", "drive_folders:", "drive_assets:", "drive_assets_lock:", "asset_feedback:", "brand_brief:", "governance:", "media_library:", "media_deletions:", "working_copies:", "pose_approvals:", "business_avatars:", "media_orders:", "google_page:", "target_inputs:", "conversion_measurement:", "search_reports:", "intake_reset:", "intake_sla", "domain_key:", "domain_file:", "domain_settings", "reported_sales:", "campaign_watch:",
+                                       "branding:", "brand_kit:", "seo_report:", "seo_audit:", "content_plan:", "social_queue:", "post_drafts:", "slide_templates:", "drive_folders:", "drive_assets:", "drive_assets_lock:", "asset_feedback:", "brand_brief:", "governance:", "media_library:", "media_deletions:", "working_copies:", "pose_approvals:", "business_avatars:", "media_orders:", "google_page:", "target_inputs:", "conversion_measurement:", "search_reports:", "intake_reset:", "intake_sla", "domain_key:", "domain_file:", "domain_settings", "reported_sales:", "campaign_watch:",
                                        "avatar_photos:", "invite_resume:", "quarter_goals:", "manager_initiative:",
                                        "organic_plan:", "competitor_watch:", "production_progress:")):
             continue

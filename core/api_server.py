@@ -7476,6 +7476,58 @@ def client_seo_report_view(request: Request):
     from core import seo_report
     return HTMLResponse(seo_report.page_html(_stored_seo_report(client_id)), headers=seo_report.page_headers())
 
+# ─── The SEO audit (core/seo_audit): where the site stands, re-run on a schedule ───
+@app.get("/api/client/seo-audit")
+def client_seo_audit(request: Request):
+    # The organic box: is there an audit, its one measured line, where to open it
+    client_id = _require_session(request)
+    from core import seo_audit
+    return {"success": True, "data": seo_audit.status(client_id)}
+
+@app.get("/api/client/seo-audit/view")
+def client_seo_audit_view(request: Request):
+    # The audit as the client reads it: one printable page under the same script-less sandbox CSP as the report.
+    client_id = _require_session(request)
+    from core import seo_audit, seo_report
+    try:
+        view = seo_audit.client_view(client_id)
+    except Exception as e:
+        print(f"[seo_audit] client {client_id}: stored audit unreadable ({type(e).__name__})")
+        raise HTTPException(status_code=503, detail={"code": "ERR_UNAVAILABLE"})
+    if not view.get("has_audit"):
+        raise HTTPException(status_code=404, detail={"code": "ERR_NOT_FOUND"})
+    return HTMLResponse(seo_audit.page_html(view), headers=seo_report.page_headers())
+
+@app.get("/api/seo-audit/run-due", dependencies=_admin_only)
+def seo_audit_run_due():
+    # Cloud Scheduler job seo-audit-rerun (X-Admin-Key): re-runs ONE audit older than a week, for a client that
+    # already has one. Never starts a first audit. Plain `def`: the run lives inside this request.
+    from core import seo_audit
+    return {"success": True, "data": seo_audit.run_due()}
+
+@app.post("/api/admin/seo-audit/run/{client_id}", dependencies=_admin_only)
+def admin_seo_audit_run(client_id: int):
+    # The owner starts (or repeats) one client's audit. Its only input is the client id. Spends from the paid
+    # data balance, behind the daily ceiling. Answers the reason by name when it cannot run.
+    from core import seo_audit
+    try:
+        audit = seo_audit.run(client_id)
+    except seo_audit.AuditError as e:
+        raise HTTPException(status_code=409, detail={"code": e.code, "detail": e.detail})
+    return {"success": True, "data": {"built_at": audit["built_at"], "view": seo_audit.client_view(client_id)}}
+
+@app.get("/api/admin/seo-audit/{client_id}", dependencies=_admin_only)
+def admin_seo_audit(client_id: int, html: int = 0):
+    # What is stored for one client: the raw audit (every figure with its state) + the client's view; html=1 = the page.
+    from core import seo_audit, seo_report
+    value = seo_audit.stored(client_id)
+    if not value:
+        raise HTTPException(status_code=404, detail={"code": "ERR_NOT_FOUND", "why": seo_audit.refusal(client_id)})
+    view = seo_audit.client_view(client_id, value=value)
+    if html:
+        return HTMLResponse(seo_audit.page_html(view), headers=seo_report.page_headers())
+    return {"success": True, "data": {"stored": value, "view": view}}
+
 @app.get("/api/client/seo-report/export")
 def client_seo_report_export(request: Request, format: str = "docx"):
     # The same stored report as a file: Word, Excel or CSV (core/export_service). No model, no Google API.

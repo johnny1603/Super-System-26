@@ -1668,6 +1668,16 @@ def _load_context(client_id: int, client: dict, message: str, persona_id: str, r
         # and a package offer is the account manager's card only
         from core import reply_guards
         reply_guards.lane_payload(persona_id, part)
+        if persona_id == "website":
+            # The website specialist owns everything a client reads about organic: the SEO audit
+            # (core/seo_audit) goes to HIS chat only — the client's own view of it, no internal figure
+            try:
+                from core import seo_audit
+                audit_block = seo_audit.prompt_block(client_id)
+                if audit_block:
+                    part["seo_audit"] = audit_block
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] client {client_id}: seo audit block skipped ({type(e).__name__})")
         part["available_actions"] = [a for a in part.get("available_actions") or []
                                      if reply_guards.card_allowed(persona_id, a.get("name"))]
         return state, part

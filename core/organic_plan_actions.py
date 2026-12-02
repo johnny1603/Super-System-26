@@ -77,6 +77,10 @@ def build(aa) -> dict:
             return blocked
         value = organic_plan.current(client_id)
         step = organic_plan.stage(value)
+        if step == "state":
+            waiting = organic_plan.audit_gate(client_id, lang)      # the full audit comes before any phrase or target
+            if waiting:
+                return {"clarify": waiting}
         if step == "approve":
             return {"clarify": choose_line(value, lang)}
         if step == "ready":

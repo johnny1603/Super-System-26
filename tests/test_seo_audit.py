@@ -1,0 +1,494 @@
+"""The SEO audit (2026-12-03, core/seo_audit, docs/SEO-AUDIT.md).
+
+Its only input is a client id. These tests hold the owner's rules: nothing is
+asked of anyone; a figure that was not measured is said as missing and never
+filled in; our own "not sent" is never the vendor's "refused"; Hebrew volumes
+come from Keyword Planner; a phrase the site was not found for is "not
+ranking", never a position; the real page-one occupants are reported beside
+the competitors the client named; a strategy without a dated abandon condition
+is refused; the internal estimate never reaches the client.
+
+Stdlib only, no network. Run from the repo root:
+    python -I -B tests/test_seo_audit.py -v
+    python -I -B tests/test_seo_audit.py --show [path.html]   # prints a sample of what the client reads
+"""
+import os
+import sys
+import types
+import unittest
+from datetime import date, timedelta
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("SESSION_SECRET_KEY", "test-only-not-a-secret")
+
+for _name, _attrs in (("anthropic", {"Anthropic": lambda *a, **k: None}), ("httpx", {}),
+                      ("supabase", {"create_client": lambda *a, **k: None})):
+    if _name not in sys.modules:
+        _stub = types.ModuleType(_name)
+        _stub.__dict__.update(_attrs)
+        sys.modules[_name] = _stub
+
+from core import claude_json, client_language, client_speech, dataforseo_budget as budget     # noqa: E402
+from core import dataforseo_connector as dfs, organic_plan, pagespeed, seo_audit as sa, seo_report   # noqa: E402
+
+PHRASES = ["נעלי כלה", "נעלי כלה בעיצוב אישי", "נעלי כלה נוחות", "נעליים לחתונה תל אביב"]
+BY = (date.today() + timedelta(days=90)).isoformat()
+
+
+def _src(*parts) -> str:
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def serp(*rows):
+    return [{"position": n, "type": kind, "domain": domain, "url": f"https://{domain}/p", "title": f"{domain} title"}
+            for n, kind, domain in rows]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.store, self.calls, self.alerts = {}, [], []
+        self.serps = {
+            "נעלי כלה": serp((1, "organic", "bigshoes.co.il"), (2, "paid", "ads.co.il"), (3, "organic", "bridal.co.il"),
+                             (4, "organic", "www.noa-shoes.co.il"), (5, "organic", "zap.co.il")),
+            "נעלי כלה בעיצוב אישי": serp((1, "organic", "noa-shoes.co.il"), (2, "organic", "bridal.co.il")),
+            "נעלי כלה נוחות": serp((1, "organic", "bigshoes.co.il"), (2, "organic", "bridal.co.il")),
+            "נעליים לחתונה תל אביב": serp((1, "organic", "bigshoes.co.il")),
+        }
+        self.refs = {"noa-shoes.co.il": ["blog-a.co.il"], "bigshoes.co.il": ["blog-a.co.il", "mag.co.il", "wed.co.il"],
+                     "bridal.co.il": ["mag.co.il", "forum.co.il"], "zap.co.il": ["x.co.il"]}
+        self.planner = ({"נעלי כלה": {"volume": 5400}, "נעלי כלה נוחות": {"volume": 320}},
+                        {"source": "google_keyword_planner", "state": "answered"})
+        self.strategy = {"winnable": [{"phrase": "נעלי כלה בעיצוב אישי", "why": "האתר כבר במקום הראשון, שומרים עליו"},
+                                      {"phrase": "נעלי כלה נוחות", "why": "320 חיפושים בחודש ושני אתרים בלבד מעליכם"}],
+                         "not_worth": [{"phrase": "נעלי כלה", "why": "אתרים גדולים מחזיקים את העמוד הראשון"}],
+                         "steps": [{"what": "דף ייעודי לנעלי כלה נוחות", "why": "אין היום דף שעונה על החיפוש הזה"}],
+                         "internal_months": 4, "abandon": {"condition": "אם אף ביטוי לא זז מקום אחד.", "by": BY}}
+        patches = [(sa, "_db", None), (sa, "stored", lambda cid: dict(self.store.get(cid) or {})),
+                   (sa, "_store", lambda cid, value: self.store.__setitem__(cid, value)),
+                   (sa, "_domain", lambda cid: "noa-shoes.co.il"), (sa, "_grounding", lambda cid: {"business": {"name": "נועה"}}),
+                   (sa, "_agreed", lambda cid: PHRASES[:2]),
+                   (sa, "_believed", lambda cid: [{"name": "סטודיו לילי", "domain": "lily-studio.co.il"},
+                                                  {"name": "ברידל", "domain": "bridal.co.il"}]),
+                   (sa, "_zone", lambda cid: "Asia/Jerusalem"), (sa, "_alert", self.alerts.append),
+                   (sa, "_fetch", self.fetch),
+                   (seo_report, "coverage", lambda cid: {"readable": True, "covered": True}),
+                   (dfs, "enabled", lambda: True), (dfs, "serp_positions", self.serp_positions),
+                   (dfs, "page_check", self.page_check), (dfs, "summary", self.summary),
+                   (dfs, "referring_domains", self.referring), (dfs, "keyword_volumes", self.paid_volumes),
+                   (organic_plan, "_planner_volumes", lambda cid, words: self.calls.append(("planner", tuple(words))) or self.planner),
+                   (organic_plan, "_business", lambda cid: {"name": "נועה"}),
+                   (pagespeed, "measure", lambda url, strategy="mobile": {"score": 61, "lcp_ms": 3900, "strategy": strategy}),
+                   (claude_json, "safe_claude_json_call", self.model),
+                   (client_language, "resolve", lambda cid, lang=None: lang or "he")]
+        self.saved = [(module, name, getattr(module, name)) for module, name, _ in patches]
+        for module, name, value in patches:
+            if value is not None:
+                setattr(module, name, value)
+
+    def tearDown(self):
+        for module, name, value in self.saved:
+            setattr(module, name, value)
+
+    # the seams
+    def fetch(self, url):
+        self.calls.append(("fetch", url))
+        if url.endswith("robots.txt"):
+            return 200, "User-agent: *\nSitemap: https://noa-shoes.co.il/sitemap.xml"
+        return 200, "<urlset><url><loc>https://noa-shoes.co.il/about</loc></url><url><loc>https://other.co.il/x</loc></url></urlset>"
+
+    def serp_positions(self, phrase, lang="he", client_id=None, depth=10):
+        self.calls.append(("serp", phrase, lang, client_id, depth))
+        answer = self.serps[phrase]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def page_check(self, url, client_id=None):
+        self.calls.append(("page", url, client_id))
+        return {"url": url, "status_code": 200, "title": "נועה", "description": "", "canonical": url, "h1": ["x"],
+                "checks": {"no_description": True, "no_title": False, "broken_links": url.endswith("/about")}}
+
+    def summary(self, domain, client_id=None):
+        self.calls.append(("summary", domain, client_id))
+        return {"backlinks": 14, "referring_domains": 6}
+
+    def referring(self, domain, client_id=None):
+        self.calls.append(("refs", domain, client_id))
+        answer = self.refs[domain]
+        if isinstance(answer, Exception):
+            raise answer
+        return [{"domain": d, "rank": 100 - n} for n, d in enumerate(answer)]
+
+    def paid_volumes(self, *a, **k):
+        self.calls.append(("PAID_VOLUMES", a))
+        return {}
+
+    def model(self, system, user, **kw):
+        self.calls.append(("model", "strategy" if "abandon" in system else "phrases"))
+        if "abandon" in system:
+            self.strategy_payload = user
+            return self.strategy
+        return {"phrases": [{"phrase": PHRASES[2], "why": "מה שכלה מחפשת"}, {"phrase": PHRASES[3], "why": "העסק בתל אביב"},
+                            {"phrase": PHRASES[0], "why": "כפול"}]}
+
+
+class TheOnlyInputIsTheClient(Base):
+    def test_run_takes_a_client_id_and_derives_everything(self):
+        import inspect
+        self.assertEqual(list(inspect.signature(sa.run).parameters), ["client_id", "lang"])
+        audit = sa.run(27)
+        self.assertEqual(audit["domain"], "noa-shoes.co.il")
+        self.assertEqual([r["phrase"] for r in audit["phrases"]["rows"]], PHRASES)             # agreed first, then derived, no double
+        self.assertEqual([r["origin"] for r in audit["phrases"]["rows"]], ["agreed", "agreed", "derived", "derived"])
+        self.assertTrue(all(c[3] == 27 for c in self.calls if c[0] == "serp"))                  # every paid call is this client's
+        self.assertEqual({c[2] for c in self.calls if c[0] in ("page", "summary", "refs")}, {27})
+
+    def test_no_client_route_or_card_asks_for_a_keyword_a_domain_or_a_competitor(self):
+        server = _src("core", "api_server.py")
+        for route in ("/api/client/seo-audit", "/api/client/seo-audit/view", "/api/admin/seo-audit/run/{client_id}"):
+            body = server.split(f'"{route}"', 1)[1].split("\n@app.", 1)[0]
+            signature = body.split("):", 1)[0]
+            for asked in ("keyword", "domain", "competitor", "phrase", "url"):
+                self.assertNotIn(asked, signature, (route, asked))
+        self.assertNotIn("dataforseo_probe", _src("core", "seo_audit.py").split('"""', 2)[2])
+        for name in ("agent_actions.py", "seo_report_actions.py", "organic_plan_actions.py"):
+            self.assertNotIn("probe_call", _src("core", name))
+
+    def test_it_refuses_by_name_before_any_paid_call(self):
+        for patch, code in (((seo_report, "coverage", lambda cid: {"readable": True, "covered": False}), "not_covered"),
+                            ((dfs, "enabled", lambda: False), "connector_off"), ((sa, "_domain", lambda cid: ""), "no_site")):
+            module, name, value = patch
+            before = getattr(module, name)
+            setattr(module, name, value)
+            try:
+                with self.assertRaises(sa.AuditError) as caught:
+                    sa.run(27)
+                self.assertEqual(caught.exception.code, code)
+            finally:
+                setattr(module, name, before)
+        self.assertEqual(self.calls, [])
+
+
+class SourceDiscipline(Base):
+    def test_hebrew_volumes_are_keyword_planners_never_the_paid_source(self):
+        audit = sa.run(27)
+        self.assertEqual([c[0] for c in self.calls if c[0] in ("planner", "PAID_VOLUMES")], ["planner"])
+        rows = {r["phrase"]: r["volume"] for r in audit["phrases"]["rows"]}
+        self.assertEqual((rows["נעלי כלה"]["state"], rows["נעלי כלה"]["value"], rows["נעלי כלה"]["source"]), ("measured", 5400, "keyword_planner"))
+        self.assertEqual((rows[PHRASES[1]]["state"], rows[PHRASES[1]]["value"]), ("no_data", None))   # Google had none: said, not filled
+
+    def test_a_refused_volume_read_is_refused_for_every_phrase_with_googles_words(self):
+        self.planner = ({}, {"source": "google_keyword_planner", "state": "refused", "error": "The caller does not have permission"})
+        audit = sa.run(27)
+        for row in audit["phrases"]["rows"]:
+            self.assertEqual((row["volume"]["state"], row["volume"]["value"], row["volume"]["said"]),
+                             ("refused", None, "The caller does not have permission"))
+
+    def test_not_ranking_is_never_a_position(self):
+        audit = sa.run(27)
+        rows = {r["phrase"]: r for r in audit["positions"]}
+        self.assertEqual((rows["נעלי כלה"]["state"], rows["נעלי כלה"]["position"]), ("ranking", 4))     # the paid row is not a position; www. is the site
+        self.assertEqual(rows[PHRASES[2]]["state"], "not_ranking")
+        self.assertNotIn("position", rows[PHRASES[2]])
+        view = sa.client_view(27)
+        cells = {r["cells"][0]: r["cells"] for r in view["sections"][0]["rows"]}
+        self.assertEqual(cells[PHRASES[2]][3], sa.t("not_ranking", "he", n=sa.POSITION_DEPTH))
+        self.assertNotRegex(cells[PHRASES[2]][3], r"100|\b11\b")
+        self.assertIn(sa.t("summary", "he", r=2, t=4, d=10, at="")[:20], view["summary"])
+
+    def test_our_stop_and_their_refusal_are_never_mixed(self):
+        self.serps[PHRASES[2]] = budget.NotSent("client_cap", "x")
+        self.serps[PHRASES[3]] = dfs.Refused(40204, "Access denied. Visit Plans and Subscriptions to activate.")
+        audit = sa.run(27)
+        rows = {r["phrase"]: r for r in audit["positions"]}
+        self.assertEqual((rows[PHRASES[2]]["state"], rows[PHRASES[2]]["detail"]), ("not_sent", "client_cap"))
+        self.assertEqual((rows[PHRASES[3]]["state"], rows[PHRASES[3]]["detail"]),
+                         ("refused", "Access denied. Visit Plans and Subscriptions to activate."))
+        cells = {r["cells"][0]: r["cells"][3] for r in sa.client_view(27)["sections"][0]["rows"]}
+        self.assertEqual(cells[PHRASES[2]], sa.t("st_not_sent", "he"))
+        self.assertIn("Access denied. Visit Plans and Subscriptions to activate.", cells[PHRASES[3]])
+        self.assertNotIn("סירב", cells[PHRASES[2]])
+        self.assertEqual(audit["page_one"]["phrases_checked"], 2)               # only what was really read is counted
+
+    def test_search_console_is_said_as_not_connected_and_nothing_is_estimated(self):
+        audit = sa.run(27)
+        self.assertEqual((audit["search_console"]["state"], audit["search_console"]["value"]), ("not_connected", None))
+        self.assertEqual(audit["technical"]["indexation"]["state"], "not_connected")
+        real = next(s for s in sa.client_view(27)["sections"] if s["key"] == "real")
+        self.assertIn(sa.t("st_not_connected", "he"), real["lines"][0])
+        self.assertNotRegex(real["lines"][0], r"\d")
+
+    def test_every_measured_figure_has_its_source_and_time_in_the_clients_zone(self):
+        sa.run(27)
+        view = sa.client_view(27)
+        notes = [n for s in view["sections"] for n in s["notes"]]
+        self.assertGreaterEqual(len(notes), 5)
+        for note in notes:
+            self.assertRegex(note, r"\d{2}/\d{2}/\d{4} \d{2}:\d{2} \(")          # a time with its zone label
+        self.assertIn(sa.t("src_keyword_planner", "he"), notes[0])
+        self.assertRegex(view["by"], r"\(.+\)$")
+
+    def test_a_speed_test_that_gave_nothing_is_not_a_number(self):
+        def none(url, strategy="mobile"):
+            raise pagespeed.NotMeasured("Quota exceeded")
+        pagespeed.measure = none
+        audit = sa.run(27)
+        self.assertEqual((audit["technical"]["mobile_speed"]["state"], audit["technical"]["mobile_speed"]["value"]), ("refused", None))
+        lines = next(s for s in sa.client_view(27)["sections"] if s["key"] == "technical")["lines"]
+        self.assertTrue(any("Quota exceeded" in line for line in lines))
+
+
+class PageOneAndLinks(Base):
+    def test_the_real_occupants_beside_the_ones_the_client_named(self):
+        one = sa.run(27)["page_one"]
+        self.assertEqual([(a["domain"], a["phrases"]) for a in one["actual"][:2]], [("bigshoes.co.il", 3), ("bridal.co.il", 3)])
+        self.assertNotIn("noa-shoes.co.il", [a["domain"] for a in one["actual"]])
+        self.assertNotIn("ads.co.il", [a["domain"] for a in one["actual"]])                 # a paid result is not an occupant
+        self.assertEqual([b["domain"] for b in one["believed_not_on_page_one"]], ["lily-studio.co.il"])
+        self.assertEqual([a["domain"] for a in one["actual_not_named"]], ["bigshoes.co.il", "zap.co.il"])
+        lines = next(s for s in sa.client_view(27)["sections"] if s["key"] == "page_one")["lines"]
+        self.assertIn("סטודיו לילי", lines[0])
+        self.assertIn("bigshoes.co.il", lines[1])
+
+    def test_no_named_competitor_is_said_not_invented(self):
+        sa._believed = lambda cid: []
+        sa.run(27)
+        self.assertEqual(next(s for s in sa.client_view(27)["sections"] if s["key"] == "page_one")["lines"], [sa.t("named_none", "he")])
+
+    def test_the_gap_is_who_links_to_page_one_and_not_to_the_client(self):
+        links = sa.run(27)["backlinks"]
+        self.assertEqual([c[1] for c in self.calls if c[0] == "refs"], ["noa-shoes.co.il", "bigshoes.co.il", "bridal.co.il", "zap.co.il"])
+        self.assertEqual(links["gap"][0], {"domain": "mag.co.il", "links_to": ["bigshoes.co.il", "bridal.co.il"], "rank": 100})
+        self.assertNotIn("blog-a.co.il", [g["domain"] for g in links["gap"]])               # it already links to the client
+        self.assertEqual(sa.outreach_list(27)[0], {"site": "mag.co.il", "links_to": ["bigshoes.co.il", "bridal.co.il"]})
+        text = " ".join(next(s for s in sa.client_view(27)["sections"] if s["key"] == "links")["lines"])
+        self.assertIn("לא קונים קישורים", text)
+        self.assertNotRegex(_src("core", "seo_audit.py").split("T = {", 1)[1], r"(?i)buy links[^.]*recommend")
+
+    def test_without_the_clients_own_links_there_is_no_gap(self):
+        self.refs["noa-shoes.co.il"] = budget.NotSent("global_cap")
+        links = sa.run(27)["backlinks"]
+        self.assertEqual((links["gap_state"], links["gap"]), ("not_sent", []))
+        self.assertEqual([c[1] for c in self.calls if c[0] == "refs"], ["noa-shoes.co.il"])   # no competitor is read for nothing
+
+
+class Technical(Base):
+    def test_the_pages_are_the_sites_own_and_only_reported_checks_count(self):
+        tech = sa.run(27)["technical"]
+        urls = [p["url"] for p in tech["pages"]]
+        self.assertEqual(urls[0], "https://noa-shoes.co.il/")
+        self.assertIn("https://noa-shoes.co.il/about", urls)
+        self.assertNotIn("https://other.co.il/x", urls)
+        self.assertLessEqual(len(urls), sa.MAX_PAGES)
+        self.assertEqual(tech["summary"]["no_description"], {"pages": len(urls), "of": len(urls)})
+        self.assertEqual(tech["summary"]["broken_links"]["pages"], 1)
+        self.assertNotIn("is_redirect", tech["summary"])                        # the crawl did not report it: nothing is claimed
+        self.assertEqual((tech["robots"]["value"], tech["sitemap"]["value"]), (True, True))
+        self.assertEqual({c[1].split("/")[2] for c in self.calls if c[0] == "fetch"}, {"noa-shoes.co.il"})
+
+    def test_a_run_out_of_time_says_what_was_not_checked(self):
+        saved = sa.TIME_BUDGET_SECONDS
+        sa.TIME_BUDGET_SECONDS = -1
+        try:
+            audit = sa.run(27)
+        finally:
+            sa.TIME_BUDGET_SECONDS = saved
+        self.assertTrue(all(r["state"] == "not_run" for r in audit["positions"]))
+        self.assertEqual([c for c in self.calls if c[0] in ("serp", "page")], [])
+        self.assertEqual(audit["page_one"]["state"], "no_data")
+
+
+class TheStrategy(Base):
+    def test_it_is_written_from_states_not_from_filled_in_numbers(self):
+        sa.run(27)
+        self.assertIn('"state": "no_data", "value": null', self.strategy_payload)
+        self.assertIn('"state": "not_ranking", "value": null', self.strategy_payload)
+        self.assertIn("never fill it in, never estimate it", sa.STRATEGY_SYSTEM)
+        self.assertIn("Never suggest buying links", sa.STRATEGY_SYSTEM)
+
+    def test_no_dated_abandon_condition_no_strategy(self):
+        for bad in ({"condition": "אם לא זז", "by": ""}, {"condition": "אם לא זז", "by": "בעוד כמה חודשים"},
+                    {"condition": "אם לא זז", "by": sa._now().date().isoformat()},
+                    {"condition": "אם לא זז", "by": (sa._now().date() + timedelta(days=sa.MAX_DAYS_TO_ABANDON + 1)).isoformat()},
+                    {"condition": "", "by": BY}):
+            with self.assertRaises(sa.AuditError) as caught:
+                sa.clean_strategy({**self.strategy, "abandon": bad}, PHRASES)
+            self.assertEqual(caught.exception.code, "abandon_date", bad)
+        self.strategy = {**self.strategy, "abandon": {"condition": "אם לא זז", "by": ""}}
+        audit = sa.run(27)
+        self.assertEqual((audit["strategy"]["state"], audit["strategy"]["reason"]), ("refused", "abandon_date"))
+        self.assertEqual(len(self.alerts), 1)
+        section = next(s for s in sa.client_view(27)["sections"] if s["key"] == "strategy")
+        self.assertEqual((section["lines"], section["blocks"]), ([sa.t("strategy_none", "he")], []))
+
+    def test_only_audited_phrases_and_never_a_promise(self):
+        raw = {**self.strategy, "winnable": self.strategy["winnable"] + [{"phrase": "ביטוי שלא נבדק", "why": "x"},
+                                                                         {"phrase": PHRASES[3], "why": "נבטיח מקום ראשון"}]}
+        kept = sa.clean_strategy(raw, PHRASES)
+        self.assertEqual([w["phrase"] for w in kept["winnable"]], [PHRASES[1], PHRASES[2]])
+
+    def test_the_internal_estimate_never_reaches_the_client(self):
+        audit = sa.run(27)
+        self.assertEqual((audit["strategy"]["internal"]["months"], audit["strategy"]["committed_months"]), (4.0, 5.0))   # 4 x 1.15 -> up to the half
+        view = sa.client_view(27)
+        text = str(view) + sa.page_html(view) + str(sa.prompt_block(27))
+        self.assertIn(sa.t("months", "he", n="5"), text)
+        for hidden in ("internal", "buffer", "1.15", "15%", "כ-4 חודשים", "4.0"):
+            self.assertNotIn(hidden, text, hidden)
+        self.assertIn(sa._day(BY, "he"), text)                                   # the abandon date, a real one
+        self.assertIn(sa.t("judgment", "he"), text)
+
+
+class WhatTheClientReads(Base):
+    def test_plain_words_in_five_languages_and_no_vendor(self):
+        sa.run(27)
+        for lang in sa.LANGS:
+            view = sa.client_view(27, lang)
+            page = sa.page_html(view)
+            fixed = " ".join(str(v.get(lang)) for v in sa.T.values())
+            for text in (fixed, page):
+                self.assertNotRegex(text, r"(?i)dataforseo|semrush|ahrefs|\bserp\b|backlink|\bctr\b|keyword planner|page ?speed insights", lang)
+            self.assertEqual(client_speech.find(fixed, lang), [], lang)           # the terms table finds nothing to replace
+            self.assertIn('dir="rtl"' if lang in ("he", "ar") else 'dir="ltr"', page)
+        self.assertEqual({len(v) for v in sa.T.values()}, {5})
+        for key in ("serp", "backlink", "meta_description", "canonical", "sitemap", "robots_file", "indexation"):
+            self.assertIn(key, client_speech.TERMS)
+            self.assertEqual(set(client_speech.SHORT[key]), set(sa.LANGS))
+        self.assertEqual(client_speech.plain("בדקנו את ה-SERP ואת הבאקלינקים", "he").count("SERP"), 0)
+
+    def test_the_page_is_served_without_script_and_only_to_its_client(self):
+        server = _src("core", "api_server.py")
+        view = server.split('@app.get("/api/client/seo-audit/view")', 1)[1].split("\n@app.", 1)[0]
+        self.assertIn("client_id = _require_session(request)", view)
+        self.assertIn("headers=seo_report.page_headers()", view)
+        sa.run(27)
+        self.assertNotIn("<script", sa.page_html(sa.client_view(27)))
+        from core import admin_view, chat_parity
+        self.assertIn("client_seo_audit_view", admin_view.READ_ENDPOINTS)
+        self.assertIn("GET /api/client/seo-audit/view", chat_parity.PARITY)
+
+    def test_only_the_website_specialist_gets_it(self):
+        agent = _src("agents", "support_agent.py")
+        self.assertEqual(agent.count("seo_audit.prompt_block(client_id)"), 1)
+        at = agent.index("seo_audit.prompt_block(client_id)")
+        self.assertIn('if persona_id == "website":', agent[at - 500:at])
+        sa.run(27)
+        self.assertIn("never estimate it", sa.prompt_block(27)["rule"])
+
+
+class OverTime(Base):
+    def test_a_rerun_shows_movement_and_claims_none_without_two_readings(self):
+        sa.run(27)
+        first = {r["cells"][0]: r["cells"][4] for r in sa.client_view(27)["sections"][0]["rows"]}
+        self.assertEqual(set(first.values()), {sa.t("move_first", "he")})
+        self.serps["נעלי כלה"] = serp((1, "organic", "bigshoes.co.il"), (2, "organic", "noa-shoes.co.il"))
+        self.serps[PHRASES[2]] = serp((7, "organic", "noa-shoes.co.il"))
+        self.serps[PHRASES[1]] = serp((1, "organic", "bridal.co.il"))
+        self.serps[PHRASES[3]] = budget.NotSent("client_cap")
+        sa.run(27)
+        moved = {r["cells"][0]: r["cells"][4] for r in sa.client_view(27)["sections"][0]["rows"]}
+        self.assertEqual(moved["נעלי כלה"], sa.t("move_up", "he", a=4, b=2))
+        self.assertEqual(moved[PHRASES[2]], sa.t("move_in", "he", b=7))
+        self.assertEqual(moved[PHRASES[1]], sa.t("move_out", "he", a=1))
+        self.assertEqual(moved[PHRASES[3]], "")                                   # not read this time: no movement is claimed
+        self.assertEqual(len(self.store[27]["history"]), 2)
+
+    def test_the_schedule_reruns_old_audits_and_never_starts_a_first_one(self):
+        sa.run(27)
+        self.store[27]["latest"]["built_at"] = "2026-01-01T00:00:00+00:00"
+        rows = [{"key": "seo_audit:27", "value": self.store[27]}, {"key": "seo_audit:x", "value": {}}]
+        query = types.SimpleNamespace(execute=lambda: types.SimpleNamespace(data=rows))
+        sa._db = lambda: types.SimpleNamespace(table=lambda t: types.SimpleNamespace(
+            select=lambda cols: types.SimpleNamespace(like=lambda col, pattern: query)))
+        self.assertEqual(sa.run_due()["ran"], [27])
+        rows[0]["value"] = self.store[27]
+        self.assertEqual(sa.run_due(), {"ran": [], "failed": [], "waiting": 0})
+        self.assertIn('job seo-audit-rerun GET "40 3 * * *" "/api/seo-audit/run-due"', _src("scripts", "schedule_jobs.sh"))
+        self.assertIn('@app.get("/api/seo-audit/run-due", dependencies=_admin_only)', _src("core", "api_server.py"))
+
+    def test_a_first_audit_waits_for_the_owner_unless_he_allowed_automatic_starts(self):
+        from core import admin_service
+        self.assertIs(admin_service.DEFAULT_SETTINGS["seo_audit_auto_start"], False)
+        saved = admin_service.get_setting
+        try:
+            admin_service.get_setting = lambda key, default=None: False
+            self.assertEqual(sa.start_if_due(27), {"started": False, "why": "waits_for_owner"})
+            self.assertEqual(self.calls, [])
+            admin_service.get_setting = lambda key, default=None: True
+            self.assertTrue(sa.start_if_due(27)["started"])
+            self.assertEqual(sa.start_if_due(27)["why"], "exists")
+        finally:
+            admin_service.get_setting = saved
+
+
+class BeforeTheTargets(Base):
+    def test_no_phrase_and_no_target_before_the_audit(self):
+        self.assertTrue(organic_plan.audit_waits(27))
+        with self.assertRaises(organic_plan.PlanError) as caught:
+            organic_plan.build_state(27, "he")
+        self.assertEqual(caught.exception.code, "audit_first")
+        from core import admin_service
+        saved, alert = admin_service.get_setting, []
+        from core import agent_base
+        saved_alert = agent_base.agent_alert
+        admin_service.get_setting = lambda key, default=None: False
+        agent_base.agent_alert = lambda source, lines: alert.extend(lines)
+        try:
+            self.assertEqual(organic_plan.audit_gate(27, "he"), organic_plan.TEXT["audit_first"]["he"])
+        finally:
+            admin_service.get_setting, agent_base.agent_alert = saved, saved_alert
+        self.assertIn("seo_audit_run.sh 27", alert[0])
+        sa.run(27)
+        self.assertFalse(organic_plan.audit_waits(27))
+        self.assertEqual(organic_plan.audit_gate(27, "he"), "")
+        state = organic_plan._audit_state(27)
+        self.assertEqual(state["competitors"][:2], ["bigshoes.co.il", "bridal.co.il"])
+        self.assertEqual(state["positions"], {"נעלי כלה": 4, PHRASES[1]: 1})
+
+    def test_where_the_audit_cannot_run_the_plan_goes_on_as_before(self):
+        dfs.enabled = lambda: False
+        self.assertFalse(organic_plan.audit_waits(27))
+        self.assertEqual(organic_plan.audit_gate(27, "he"), "")
+        actions = _src("core", "organic_plan_actions.py")
+        self.assertIn("organic_plan.audit_gate(client_id, lang)", actions.split("def prepare_advance(", 1)[1].split("\n    def ", 1)[0])
+
+    def test_the_store_goes_with_the_client(self):
+        for name in ("client_deletion.py", "deletion_guard.py", "admin_service.py"):
+            self.assertIn("seo_audit:", _src("core", name), name)
+
+
+def show(path: str = ""):
+    """A sample of what the client reads, from the fixture above (no network, no client)."""
+    case = WhatTheClientReads("test_plain_words_in_five_languages_and_no_vendor")
+    case.setUp()
+    try:
+        case.serps[PHRASES[3]] = budget.NotSent("client_cap")
+        sa.run(27)
+        view = sa.client_view(27)
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(sa.page_html(view))
+        print(view["title"], "\n" + view["by"], "\n" + view["summary"])
+        for section in view["sections"]:
+            print("\n== " + section["title"])
+            for line in section["lines"]:
+                print("  " + line)
+            for block in section.get("blocks") or []:
+                print("  [" + block["title"] + "]")
+                for item in block["items"]:
+                    print("    " + item)
+            for row in section["rows"]:
+                print("  | " + " | ".join(str(c) for c in row["cells"]))
+            for note in section["notes"]:
+                print("  (" + note + ")")
+    finally:
+        case.tearDown()
+
+
+if __name__ == "__main__":
+    if "--show" in sys.argv:
+        show(sys.argv[sys.argv.index("--show") + 1] if len(sys.argv) > sys.argv.index("--show") + 1 else "")
+    else:
+        unittest.main()

@@ -226,6 +226,9 @@ PARITY = {
                                                   "the chat is build_seo_report"),
     "GET /api/client/seo-report/export": (NOT_CHAT, "a file download of the stored report (Word / Excel / CSV); a "
                                                     "chat cannot hand over a file"),
+    "GET /api/client/seo-audit": (NOT_CHAT, _PAGE_LOAD),
+    "GET /api/client/seo-audit/view": (NOT_CHAT, "the stored audit as a printable page; in the chat the website specialist "
+                                                 "answers from the same audit (payload seo_audit)"),
     "GET /api/client/home-focus": (NOT_CHAT, _PAGE_LOAD),
     "POST /api/client/invite": (NOT_CHAT, "a home invitation card's click; it only opens that agent's chat with the "
                                           "client's own opening line, and the chat applies the same prerequisites "

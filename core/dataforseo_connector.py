@@ -204,7 +204,8 @@ def _task(kind: str, **p) -> dict:
     if kind == "search_volume":
         return {"keywords": p["keywords"], "location_code": ISRAEL, "language_code": language}
     if kind == "serp":
-        return {"keyword": str(p["keyword"])[:700], "location_code": ISRAEL, "language_code": language, "depth": SERP_DEPTH}
+        return {"keyword": str(p["keyword"])[:700], "location_code": ISRAEL, "language_code": language,
+                "depth": int(p.get("depth") or SERP_DEPTH)}
     if kind == "onpage":
         return {"url": p["url"]}
     if kind == "ranked_keywords":
@@ -231,8 +232,10 @@ def _parse(kind: str, body: dict):
     if kind == "onpage":
         rows = _rows(body)
         first = rows[0] if rows else {}
-        return {"status_code": first.get("status_code"), "onpage_score": first.get("onpage_score"),
-                "title": (first.get("meta") or {}).get("title"), "checks": first.get("checks") or {},
+        meta = first.get("meta") or {}
+        return {"url": first.get("url"), "status_code": first.get("status_code"), "onpage_score": first.get("onpage_score"),
+                "title": meta.get("title"), "description": meta.get("description"), "canonical": meta.get("canonical"),
+                "h1": (meta.get("htags") or {}).get("h1") or [], "checks": first.get("checks") or {},
                 "page_timing": first.get("page_timing") or {}}
     if kind == "ranked_keywords":
         # NO VOLUME is kept, on purpose: this is "which phrases a domain ranks for and where" (competitor analysis).
@@ -267,9 +270,10 @@ def link_gap(domain: str, competitors: list, client_id=None) -> list:
     return _work("domain_intersection", client_id, domain=domain, competitors=competitors)
 
 
-def serp_positions(keyword: str, language: str = "he", client_id=None) -> list:
-    """The live first results page for one phrase in Israel: position, domain, url, title."""
-    return _work("serp", client_id, keyword=keyword, language=language)
+def serp_positions(keyword: str, language: str = "he", client_id=None, depth: int = SERP_DEPTH) -> list:
+    """The live results for one phrase in Israel, `depth` results deep (a
+    deeper read is billed per results page): position, type, domain, url, title."""
+    return _work("serp", client_id, keyword=keyword, language=language, depth=depth)
 
 
 def page_check(url: str, client_id=None) -> dict:
