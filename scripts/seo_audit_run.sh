@@ -87,7 +87,8 @@ for section in view.get("sections") or []:
 if run:
     p, g, q = run.get("phrases") or {}, run.get("pages") or {}, run.get("queue") or {}
     print(f"\n[owner only] our working time in both stages: {run.get('seconds')} s (finishing stage budget {run.get('finish_time_budget_seconds')} s), positions read {run.get('read_depth')} deep")
-    print(f"[owner only] waited for the queue: {q.get('waited_minutes')} min (bound {q.get('bound_minutes')} min); closed by the bound: {q.get('closed_by_bound')} phrases")
+    print(f"[owner only] send to finish: {q.get('waited_minutes')} min (bound {q.get('bound_minutes')} min); closed by the bound: {q.get('closed_by_bound')} phrases")
+    print(f"[owner only] queued reads seen back: {q.get('reads_returned')}; the first {q.get('first_returned_minutes')} min after sending, the LAST {q.get('last_returned_minutes')} min after sending (upper bounds: seen at the look that found them)")
     print(f"[owner only] phrases: {p.get('checked')} of {p.get('total')} checked, {p.get('not_checked_in_this_run')} not checked in this run, {p.get('other')} other (not sent / refused / unreadable)")
     print(f"[owner only] pages: {g.get('checked')} of {g.get('total')} crawled, {g.get('not_checked_in_this_run')} not checked in this run, {g.get('other')} other")
 if data.get("in_flight"):

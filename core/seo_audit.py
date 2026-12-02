@@ -819,7 +819,8 @@ def _finish(client_id: int, pending: dict) -> dict:
     # OWNER ONLY: our own working time in the two stages, and how long the queue was waited for
     audit["seconds"] = round(float(pending.get("seconds_start") or 0) + (time.time() - clock_start), 1)
     audit["queue"] = {"waited_minutes": round(_age_minutes(pending), 1), "bound_minutes": COLLECT_BOUND_MINUTES,
-                      "closed_by_bound": sum(1 for r in audit["positions"] if r.get("detail") == "queue_bound")}
+                      "closed_by_bound": sum(1 for r in audit["positions"] if r.get("detail") == "queue_bound"),
+                      **_returns(pending)}
     try:
         before = stored(client_id)
     except Exception:
@@ -834,6 +835,20 @@ def _finish(client_id: int, pending: dict) -> dict:
     if _say(client_id, t("told_ready" if len(history) <= 1 else "told_updated", lang)):
         _promise(client_id, made=False)              # kept only when the line really reached the chat
     return audit
+
+
+def _returns(pending: dict) -> dict:
+    """OWNER ONLY: when the queued reads were SEEN back, in minutes after
+    sending — the first and the last. Each is an upper bound: a read is seen
+    at the look that found it ready, and the looks are minutes apart."""
+    try:
+        sent = datetime.fromisoformat(pending["started_at"])
+        seen = sorted((datetime.fromisoformat(t["collected_at"]) - sent).total_seconds() / 60
+                      for t in pending.get("tasks") or [] if t.get("collected_at"))
+    except (KeyError, ValueError, TypeError):
+        return {}
+    return {"reads_returned": len(seen), "first_returned_minutes": round(seen[0], 1) if seen else None,
+            "last_returned_minutes": round(seen[-1], 1) if seen else None}
 
 
 def run(client_id: int, lang: str = None) -> dict:

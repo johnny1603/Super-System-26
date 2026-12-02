@@ -554,6 +554,10 @@ class TwoStages(Base):
         self.assertEqual(rows[PHRASES[0]]["state"], "ranking")                   # what came back is reported
         self.assertEqual(done["run"]["phrases"], {"total": 4, "checked": 2, "not_checked_in_this_run": 1, "other": 1})
         self.assertEqual((done["run"]["queue"]["closed_by_bound"], done["run"]["queue"]["bound_minutes"]), (1, 180))
+        # the owner's open question: send to the LAST read returning (two came back, at the first look)
+        self.assertEqual(done["run"]["queue"]["reads_returned"], 2)
+        self.assertIsInstance(done["run"]["queue"]["last_returned_minutes"], float)
+        self.assertLessEqual(done["run"]["queue"]["first_returned_minutes"], done["run"]["queue"]["last_returned_minutes"])
         view = sa.client_view(27)
         cells = {r["cells"][0]: r["cells"][3] for r in view["sections"][0]["rows"]}
         self.assertEqual(cells[PHRASES[2]], sa.t("st_not_run", "he"))

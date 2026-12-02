@@ -247,6 +247,19 @@ class TheCeilingComesFirst(Base):
         self.assertEqual((look["ready"], look["items"], look["rows_without_address"], look["sample"][0]["domain"]), (True, 1, 0, "a.co.il"))
         self.assertAlmostEqual(self.ledger()["by_client"][budget.INTERNAL], 0.006)             # one paid call in all
 
+    def test_the_switch_is_the_owners_one_step_and_sends_nothing(self):
+        server = _src("core", "api_server.py")
+        route = server.split('@app.post("/api/admin/dataforseo/switch", dependencies=_admin_only)', 1)[1].split("\n@app.", 1)[0]
+        self.assertIn("admin_service.update_settings({dataforseo_connector.SETTING: bool(req.on)})", route)
+        for word in ("seo_audit", "probe", "_send", "queue"):
+            self.assertNotIn(word, route.split('"""')[0].split("from core import")[1], word)   # it flips the setting, nothing else
+        script = _src("scripts", "dataforseo_switch.sh")
+        self.assertIn("/api/admin/dataforseo/switch", script)
+        self.assertNotIn("DATAFORSEO_", script)
+        self.assertNotIn("echo \"$AK\"", script)
+        from core import admin_service
+        self.assertIs(admin_service.DEFAULT_SETTINGS[dfs.SETTING], False)                       # off until his hand turns it
+
     def test_the_caps_are_the_owners_and_fit_one_full_audit(self):
         # the owner, 2026-12-03: a ceiling that clips a running audit puts "not sent" inside a client's first deliverable
         self.assertEqual((budget.PER_CLIENT_PER_DAY_USD, budget.GLOBAL_PER_DAY_USD), (3.00, 10.00))

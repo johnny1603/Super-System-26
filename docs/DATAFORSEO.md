@@ -42,8 +42,15 @@ THE RULE that does not change with the method (`mark_wrapped`): a row whose link
 keeps its position and title and gets `url` None, `domain` None and `unresolved`. It is never reported as
 Google's page and never guessed. A row with a real address takes its domain from that address.
 
-Not yet seen live: the queue itself. `bash scripts/dataforseo_probe.sh queue "KEYWORD"` posts ONE task and
-measures its price and its wait before any full audit runs.
+Seen live (the owner's queue probe, 2026-12-03, one phrase 100 deep): ready within 915.9 s of posting (an
+upper bound, looks 20 s apart), 86 rows, **0 without their real address**, $0.006 at posting. Not yet
+measured: whether twenty phrases come back together or one behind the other — the first audit reports it
+(`queue.last_returned_minutes`).
+
+## Turning client work on
+
+`bash scripts/dataforseo_switch.sh on` (and `off`, `status`). It sets the admin setting `dataforseo_enabled`;
+with the login in Cloud Run that is the whole switch. It sends nothing and starts no audit.
 
 ## The spend ceiling (`core/dataforseo_budget`)
 

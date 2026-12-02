@@ -3166,6 +3166,24 @@ class DataforseoProbeRequest(BaseModel):
     confirm: str = ""         # live only: the typed word SPEND
 
 
+class DataforseoSwitchRequest(BaseModel):
+    on: bool
+
+@app.get("/api/admin/dataforseo/switch", dependencies=_admin_only)
+def admin_dataforseo_switch_status():
+    # Is client work on the paid SEO-data connector switched on: the setting, the login, both. Never a secret.
+    from core import dataforseo_connector
+    return {"success": True, "data": dataforseo_connector.status()}
+
+@app.post("/api/admin/dataforseo/switch", dependencies=_admin_only)
+def admin_dataforseo_switch(req: DataforseoSwitchRequest):
+    # The owner turns client work on the paid connector ON or OFF (the admin setting dataforseo_enabled) — the one
+    # switch, by his own hand (scripts/dataforseo_switch.sh). It sends nothing and starts no audit. Other running
+    # instances read the new value within a minute (admin_service.get_setting cache).
+    from core import dataforseo_connector
+    admin_service.update_settings({dataforseo_connector.SETTING: bool(req.on)})
+    return {"success": True, "data": dataforseo_connector.status()}
+
 @app.post("/api/admin/dataforseo/probe", dependencies=_admin_only)
 def admin_dataforseo_probe(req: DataforseoProbeRequest):
     # The owner's own check, in his order (core/dataforseo_probe): `free` = the two unbilled reads (Israel/Hebrew
