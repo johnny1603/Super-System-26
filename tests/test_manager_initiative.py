@@ -216,6 +216,61 @@ class APromiseThatIsNotKept(Base):
         self.assertEqual(len([a for a in self.alerts if "OPEN for more than" in a]), 1)
 
 
+class ADeliveryPromise(Base):
+    """The owner, 2026-12-03: a promise is a promise whether it was about a
+    price or a report. One mechanism watches both."""
+
+    def tick(self, now):
+        saved = mi._db
+        rows = [{"key": f"{mi.PREFIX}{cid}", "value": {"items": items}} for cid, items in self.store.items()]
+        query = types.SimpleNamespace(execute=lambda: types.SimpleNamespace(data=rows))
+        mi._db = lambda: types.SimpleNamespace(table=lambda t: types.SimpleNamespace(
+            select=lambda cols: types.SimpleNamespace(like=lambda col, pattern: query)))
+        mi._now = lambda: now
+        try:
+            return mi.run_due(40, now)
+        finally:
+            mi._db = saved
+
+    def make(self):
+        return mi.promise_made(27, "seo_audit_report", "website", "that the organic report is on its way", 24 * 3600,
+                               remedy="Run the audit again.", now=NOW)
+
+    def test_open_past_its_bound_escalates_in_the_words_of_a_broken_price_promise(self):
+        self.assertTrue(self.make()["recorded"])
+        self.assertEqual(self.make()["why"], "already_promised")                    # one open promise a topic
+        self.assertEqual(self.tick(NOW + timedelta(hours=23, minutes=59))["overdue"], [])
+        self.assertEqual(self.alerts, [])
+        self.assertEqual(self.tick(NOW + timedelta(hours=24, minutes=1))["overdue"], [27])
+        self.assertEqual(len(self.alerts), 1)
+        self.assertTrue(self.alerts[0].startswith("client 27: PROMISE NOT KEPT — the website chat told the client"))
+        self.assertIn("within 24 hours", self.alerts[0])
+        self.assertIn("NOT been told anything failed", self.alerts[0])
+        self.assertIn("Run the audit again.", self.alerts[0])
+        self.assertEqual(self.posts, [])                                            # nothing is written to the client
+        mi._overdue_alerted.clear()                                                 # another instance, a restart: still once
+        self.assertEqual(self.tick(NOW + timedelta(hours=30))["overdue"], [])
+        self.assertEqual(len(self.alerts), 1)
+
+    def test_kept_in_time_is_silent(self):
+        self.make()
+        self.assertTrue(mi.promise_kept(27, "seo_audit_report", now=NOW + timedelta(hours=2)))
+        self.assertEqual(self.tick(NOW + timedelta(days=3))["overdue"], [])
+        self.assertEqual(self.alerts, [])
+        self.assertFalse(mi.promise_kept(27, "seo_audit_report"))                   # nothing open to close
+
+    def test_it_is_not_the_managers_to_open_and_the_price_promise_is_untouched(self):
+        self.make()
+        mi.request(27, "website", ask="Add organic SEO", card="upgrade_to_organic", now=NOW)
+        self.assertEqual(len(mi.owed(27)), 1)                                       # the delivery promise is not in the agents' data
+        opened = mi.open_now(27, NOW)
+        self.assertEqual([o["state"] for o in opened], ["opened"])                  # only the price promise is opened
+        self.assertEqual(len(self.posts), 1)
+        states = {("delivery" if i.get("kind") == "delivery" else "price"): i["state"] for i in self.store[27]}
+        self.assertEqual(states, {"delivery": "promised", "price": "opened"})
+        self.assertNotIn("seo_audit_report", [i["topic"] for i in mi.owed(27)])
+
+
 class Wiring(unittest.TestCase):
     def test_the_minute_tick_runs_it(self):
         tick = _src("core", "api_server.py").split("def tiktok_uploads_run(", 1)[1].split("\n@app.", 1)[0]

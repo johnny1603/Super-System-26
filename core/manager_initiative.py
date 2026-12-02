@@ -31,6 +31,13 @@ A promise that is not kept is the failure this module exists to prevent: an
 item still waiting after OVERDUE_SECONDS, or failed MAX_TRIES times, alerts the
 owner by name, once.
 
+A PROMISE IS A PROMISE, WHETHER IT WAS ABOUT A PRICE OR A REPORT (the owner,
+2026-12-03). The same store and the same tick also hold a DELIVERY promise:
+something a specialist told the client is on its way (`promise_made`), kept by
+the thing itself reaching the client (`promise_kept`) and not by the manager
+opening anything. One that is still open past its own bound escalates here
+with the same words — PROMISE NOT KEPT — and the client is never told it failed.
+
 Never raises into a chat turn. Nothing here has run against production.
 """
 import threading
@@ -225,6 +232,65 @@ def request(client_id: int, from_persona: str, ask: str = "", card: str = "", me
     return {"queued": True, "id": item["id"]}
 
 
+# ─── A delivery promise: kept by the thing itself reaching the client ────────
+
+def promise_made(client_id: int, topic: str, from_persona: str, told: str, due_seconds: int, remedy: str = "",
+                 now: datetime = None) -> dict:
+    """Record that the client was TOLD something is coming. `told`: what they
+    were told, in English, for the owner ("its organic report is on the way
+    and we will update them when it is ready"). `due_seconds`: how long until
+    it is a broken promise. `remedy`: what the owner does then. One open
+    promise per topic. Raises when it cannot be stored — the caller says so."""
+    now = now or _now()
+    with _lock:
+        value = _read(client_id)
+        items = list(value.get("items") or [])
+        for item in items:
+            if item.get("kind") == "delivery" and item.get("topic") == topic and item.get("state") == "promised":
+                return {"recorded": False, "why": "already_promised", "id": item.get("id")}
+        item = {"id": uuid.uuid4().hex[:12], "kind": "delivery", "topic": topic, "from": from_persona or "",
+                "ask": (told or "")[:400], "state": "promised", "promised_at": now.isoformat(),
+                "due_seconds": int(due_seconds), "remedy": (remedy or "")[:300]}
+        value["items"] = (items + [item])[-KEEP:]
+        _write(client_id, value)
+    print(f"[{SERVICE_NAME}] client {client_id}: the client was told {topic} is coming (from {from_persona})")
+    return {"recorded": True, "id": item["id"]}
+
+
+def promise_kept(client_id: int, topic: str, now: datetime = None) -> bool:
+    """The thing reached the client: every open delivery promise on this topic
+    is closed. True when one was. A promise already reported broken stays
+    reported (the owner was told the truth at the time) and gets `kept_at`."""
+    now, closed = now or _now(), False
+    with _lock:
+        value = _read(client_id)
+        for item in value.get("items") or []:
+            if item.get("kind") == "delivery" and item.get("topic") == topic and item.get("state") in ("promised", "broken"):
+                closed = closed or item.get("state") == "promised"
+                item.update(kept_at=now.isoformat(), **({"state": "kept"} if item.get("state") == "promised" else {}))
+        _write(client_id, value)
+    return closed
+
+
+def _delivery_due(client_id: int, items: list, now: datetime) -> list:
+    """Delivery promises past their bound: the owner is told, in the words a
+    broken price promise gets, ONCE (the mark is stored on the item, so a
+    restart or another instance does not say it twice)."""
+    late = [i for i in items if i.get("kind") == "delivery" and i.get("state") == "promised"
+            and _age(i.get("promised_at") or "", now) > int(i.get("due_seconds") or 0)]
+    for item in late:
+        try:
+            _settle(client_id, item["id"], state="broken", broken_at=now.isoformat())
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] client {client_id}: broken promise not marked ({type(e).__name__})")
+            continue                                  # not marked = it would be said again every minute: say it next pass
+        hours = round(int(item.get("due_seconds") or 0) / 3600, 1)
+        _alert([f"client {client_id}: PROMISE NOT KEPT — the {item.get('from')} chat told the client {item.get('ask')}, "
+                f"and nothing reached the client within {hours:g} hours. The client has NOT been told anything failed. "
+                f"{item.get('remedy') or 'Keep it with the client by hand.'}"])
+    return late
+
+
 # ─── The manager's side: he opens it ─────────────────────────────────────────
 
 def _claim(client_id: int, item_id: str, now: datetime):
@@ -375,11 +441,14 @@ def run_due(budget_s: float = 40.0, now: datetime = None) -> dict:
     for row in rows:
         value = row.get("value") if isinstance(row.get("value"), dict) else {}
         owed = [i for i in value.get("items") or [] if i.get("state") in ("waiting", "opening")]
-        if not owed:
-            continue
         try:
             client_id = int(str(row["key"]).split(":", 1)[1])
         except (ValueError, IndexError):
+            continue
+        # a delivery promise (a report on its way) past its own bound: the same escalation as a price promise
+        if _delivery_due(client_id, value.get("items") or [], now or _now()):
+            out["overdue"].append(client_id)
+        if not owed:
             continue
         if time.monotonic() - started > budget_s:
             out["waiting"].append(client_id)
@@ -410,4 +479,4 @@ def owed(client_id: int) -> list:
     """What the manager still owes or recently opened — for the agents' data
     and the admin. Never raises."""
     return [{k: i.get(k) for k in ("id", "topic", "from", "state", "promised_at", "opened_at") if i.get(k)}
-            for i in _safe_items(client_id)]
+            for i in _safe_items(client_id) if i.get("kind") != "delivery"]      # a delivery promise is not the manager's to open

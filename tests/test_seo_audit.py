@@ -51,6 +51,7 @@ class Base(unittest.TestCase):
         self.store, self.calls, self.alerts, self.found = {}, [], [], []
         self.flight, self.not_ready = {}, {}          # audits in flight; phrase -> (the vendor's code, its words) while not ready
         self.said = []                                # (client, line) posted in the website specialist's chat
+        self.promises = []                            # (client, "made" | "kept") handed to the promise watcher
         self.serps = {
             "נעלי כלה": serp((1, "organic", "bigshoes.co.il"), (2, "paid", "ads.co.il"), (3, "organic", "bridal.co.il"),
                              (4, "organic", "www.noa-shoes.co.il"), (5, "organic", "zap.co.il")),
@@ -74,6 +75,7 @@ class Base(unittest.TestCase):
                     else self.flight.__setitem__(int(cid), value)),
                    (sa, "_pending_clients", lambda: sorted(self.flight)),
                    (sa, "_say", lambda cid, text: self.said.append((cid, text)) or True),
+                   (sa, "_promise", lambda cid, made: self.promises.append((cid, "made" if made else "kept"))),
                    (sa, "_domain", lambda cid: "noa-shoes.co.il"), (sa, "_grounding", lambda cid: {"business": {"name": "נועה"}}),
                    (sa, "_agreed", lambda cid: PHRASES[:2]),
                    (sa, "_believed", lambda cid: [{"name": "סטודיו לילי", "domain": "lily-studio.co.il"},
@@ -449,6 +451,58 @@ class TwoStages(Base):
         sa.collect(27)
         self.assertEqual(self.said[2:], [(27, sa.T["told_updated"]["he"])])
 
+    def test_the_line_at_sending_is_a_promise_and_is_watched_like_one(self):
+        # the owner, 2026-12-03: a client told "we will update you" must not be left holding it in silence
+        self.assertEqual((sa.TOLD_PROMISE_HOURS, sa.PROMISE_TOPIC), (24, "seo_audit_report"))
+        self.not_ready = {p: WAITING for p in PHRASES}
+        sa.run(27)
+        self.assertEqual(self.promises, [(27, "made")])
+        self.not_ready = {}
+        sa.collect(27)
+        self.assertEqual(self.promises, [(27, "made"), (27, "kept")])              # kept by the report line reaching the chat
+        self.not_ready = {p: WAITING for p in PHRASES}
+        sa.run(27)                                                               # a re-run: nothing was told, nothing is promised
+        self.assertEqual(self.promises.count((27, "made")), 1)
+
+    def test_a_dropped_audit_leaves_the_promise_open_for_the_watcher(self):
+        def boom(*a, **k):
+            raise RuntimeError("down")
+        saved, sa.build_technical = sa.build_technical, boom
+        try:
+            sa.start(27)
+            for _ in range(sa.FINISH_ATTEMPTS):
+                with self.assertRaises(RuntimeError):
+                    sa.collect(27)
+            sa.collect(27)
+        finally:
+            sa.build_technical = saved
+        self.assertEqual(self.promises, [(27, "made")])                           # never closed: it escalates at its bound
+        self.assertEqual(self.said, [(27, sa.T["told_sent"]["he"])])              # and the client is told nothing more
+
+    def test_the_promise_goes_through_the_one_mechanism_that_watches_promises(self):
+        from core import manager_initiative as mi
+        made, kept, alerts = [], [], []
+        saved = (mi.promise_made, mi.promise_kept, sa._alert)
+        mi.promise_made = lambda cid, topic, persona, told, due, remedy="", now=None: made.append((cid, topic, persona, due, remedy))
+        mi.promise_kept = lambda cid, topic, now=None: kept.append((cid, topic))
+        sa._alert = alerts.append
+        try:
+            real = next(v for m, n, v in self.saved if m is sa and n == "_promise")
+            real(27, True)
+            real(27, False)
+            self.assertEqual(made, [(27, "seo_audit_report", "website", 24 * 3600, made[0][4])])
+            self.assertIn("seo_audit_run.sh 27", made[0][4])
+            self.assertEqual(kept, [(27, "seo_audit_report")])
+
+            def boom(*a, **k):
+                raise RuntimeError("db down")
+            mi.promise_made = boom
+            real(27, True)                                                       # cannot be recorded: said now, nothing would watch it
+            self.assertEqual(len(alerts), 1)
+            self.assertIn("could NOT be recorded", alerts[0])
+        finally:
+            mi.promise_made, mi.promise_kept, sa._alert = saved
+
     def test_the_line_at_sending_carries_no_number_and_no_progress(self):
         for lang, text in sa.T["told_sent"].items():
             self.assertNotRegex(text, r"\d|%", lang)                             # true at five minutes and at two hours
@@ -456,6 +510,7 @@ class TwoStages(Base):
             self.assertEqual(client_speech.find(text, lang), [], lang)
         source = _src("core", "seo_audit.py")
         self.assertEqual(source.count('t("told_sent"'), 1)                        # one place says it: start(), a first audit only
+        self.assertNotIn("told_failed", source)                                  # the client is never told an audit failed
         self.assertIn('persona_channel("website")', source)                      # in the website specialist's own chat
 
     def test_a_line_that_cannot_be_posted_never_stops_an_audit(self):

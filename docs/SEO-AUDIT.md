@@ -85,7 +85,13 @@ organic plan answers with its one calm line); a re-run in flight = the previous 
 **What the client is told.** Two lines in the website specialist's chat, and nothing between them: once when
 a FIRST audit is sent (it started, it takes time — no number, no progress, never repeated), and once when a
 report is there to read (ready, or updated after a re-run). A re-run says nothing at sending: the client
-already holds a whole report. An audit that was dropped says nothing; the owner is alerted.
+already holds a whole report. An audit that was dropped says nothing to the client; the owner is alerted.
+
+**The line at sending is a promise, and it is watched.** It is recorded in `core/manager_initiative`
+(`promise_made`, topic `seo_audit_report`) — the same store and the same minute tick that watch the account
+manager's price promise — and closed when the report line reaches the chat (`promise_kept`). If nothing reached
+the client within **24 hours** of that line (`TOLD_PROMISE_HOURS`), the owner gets PROMISE NOT KEPT, once, in
+the words a broken price promise gets. The client is not told anything failed.
 
 ## When it runs
 

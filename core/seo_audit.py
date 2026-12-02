@@ -71,6 +71,10 @@ TIME_BUDGET_SECONDS = 240      # the FINISHING stage (pages, links, strategy) li
 COLLECT_BOUND_MINUTES = 180
 FINISH_ATTEMPTS = 2            # a finishing stage that keeps failing is dropped and said, not retried forever (it spends)
 PENDING_PREFIX = "seo_audit_pending:"
+# A client who was told an audit is coming holds a PROMISE. If nothing reached them this long after that line,
+# the owner hears it exactly as he hears a broken price promise (core/manager_initiative). The client is not told.
+TOLD_PROMISE_HOURS = 24
+PROMISE_TOPIC = "seo_audit_report"
 AUTO_START_SETTING = "seo_audit_auto_start"     # admin setting, default OFF: until on, the first run is the owner's
 MEASURED, NO_DATA, NOT_SENT, REFUSED, NOT_CONNECTED, NOT_RUN, ERROR = (
     "measured", "no_data", "not_sent", "refused", "not_connected", "not_run", "error")
@@ -685,6 +689,28 @@ def _say(client_id: int, text: str) -> bool:
         return False
 
 
+def _promise(client_id: int, made: bool):
+    """The line at sending is a promise: recorded when it is said, closed when
+    the report line reaches the client — through the one mechanism that
+    watches promises. Never raises; a promise that could not be RECORDED is
+    said to the owner now, because nothing would watch it."""
+    try:
+        from core import manager_initiative
+        if made:
+            manager_initiative.promise_made(
+                client_id, PROMISE_TOPIC, "website",
+                "that we are going over their site and will update them the moment the organic report is ready",
+                TOLD_PROMISE_HOURS * 3600,
+                remedy=f"Run the audit again (bash scripts/seo_audit_run.sh {int(client_id)}) or write to the client by hand.")
+        else:
+            manager_initiative.promise_kept(client_id, PROMISE_TOPIC)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: promise {'not recorded' if made else 'not closed'} ({type(e).__name__})")
+        if made:
+            _alert(f"client {client_id}: the client was told an organic report is coming and the promise could NOT be "
+                   f"recorded ({type(e).__name__}) — nothing will escalate it by itself; watch this audit by hand")
+
+
 def _alert(text: str):
     try:
         from core.agent_base import agent_alert
@@ -737,6 +763,8 @@ def start(client_id: int, lang: str = None) -> dict:
         # it started and that it takes time. No number, no progress, never repeated — then silence until it is ready.
         # A re-run says nothing here: the client already holds a whole report.
         pending["told_at"] = _now().isoformat() if _say(client_id, t("told_sent", lang)) else ""
+        if pending["told_at"]:
+            _promise(client_id, made=True)
     _store_pending(client_id, pending)
     return pending
 
@@ -803,7 +831,8 @@ def _finish(client_id: int, pending: dict) -> dict:
     _store(client_id, {"latest": audit, "history": history[-HISTORY_KEPT:]})
     _store_pending(client_id, None)
     # the notification: one line when the report is there to read — after it is stored, never before
-    _say(client_id, t("told_ready" if len(history) <= 1 else "told_updated", lang))
+    if _say(client_id, t("told_ready" if len(history) <= 1 else "told_updated", lang)):
+        _promise(client_id, made=False)              # kept only when the line really reached the chat
     return audit
 
 
