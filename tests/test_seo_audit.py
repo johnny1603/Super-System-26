@@ -195,8 +195,10 @@ class SourceDiscipline(Base):
         view = sa.client_view(27)
         cells = {r["cells"][0]: r["cells"] for r in view["sections"][0]["rows"]}
         self.assertEqual(cells[PHRASES[2]][3], sa.t("not_ranking", "he", n=sa.POSITION_DEPTH))
-        self.assertNotRegex(cells[PHRASES[2]][3], r"100|\b11\b")
-        self.assertIn(sa.t("summary", "he", r=2, t=4, d=10, at="")[:20], view["summary"])
+        self.assertEqual(sa.POSITION_DEPTH, 100)                                # the owner: movement from 80 to 25 must be visible
+        self.assertTrue(all(c[4] == 100 for c in self.calls if c[0] == "serp"))
+        self.assertNotRegex(cells[PHRASES[2]][3], r"\b101\b|מקום")               # "not found in the first 100", never a made-up place
+        self.assertIn(sa.t("summary", "he", r=2, t=4, d=100, at="")[:20], view["summary"])
 
     def test_our_stop_and_their_refusal_are_never_mixed(self):
         self.serps[PHRASES[2]] = budget.NotSent("client_cap", "x")
@@ -406,6 +408,7 @@ class OverTime(Base):
         rows[0]["value"] = self.store[27]
         self.assertEqual(sa.run_due(), {"ran": [], "failed": [], "waiting": 0})
         self.assertIn('job seo-audit-rerun GET "40 3 * * *" "/api/seo-audit/run-due"', _src("scripts", "schedule_jobs.sh"))
+        self.assertEqual(sa.RERUN_DAYS, 30)                                      # monthly
         self.assertIn('@app.get("/api/seo-audit/run-due", dependencies=_admin_only)', _src("core", "api_server.py"))
 
     def test_a_first_audit_waits_for_the_owner_unless_he_allowed_automatic_starts(self):

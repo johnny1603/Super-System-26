@@ -92,7 +92,8 @@ class TheCeilingComesFirst(Base):
         self.assertEqual(self.counters, {"dataforseo": 1, "dataforseo:27": 1})
 
     def test_a_client_past_its_cap_is_not_sent_and_the_others_still_are(self):
-        self.store[budget.LEDGER_KEY.format(day=budget.day())] = {"usd": 0.95, "calls": 9, "by_client": {"27": 0.95}}
+        spent = budget.PER_CLIENT_PER_DAY_USD - 0.05
+        self.store[budget.LEDGER_KEY.format(day=budget.day())] = {"usd": spent, "calls": 9, "by_client": {"27": spent}}
         with self.assertRaises(budget.NotSent) as caught:
             dfs.summary("a.co.il", client_id=27)
         self.assertEqual(caught.exception.reason, "client_cap")
@@ -162,11 +163,15 @@ class TheCeilingComesFirst(Base):
         self.assertAlmostEqual(self.ledger()["usd"], 0.4)
         self.assertTrue(any("more than" in a for a in self.alerts))
 
-    def test_the_numbers_are_marked_as_proposed(self):
+    def test_the_caps_are_the_owners_and_fit_one_full_audit(self):
+        # the owner, 2026-12-03: a ceiling that clips a running audit puts "not sent" inside a client's first deliverable
+        self.assertEqual((budget.PER_CLIENT_PER_DAY_USD, budget.GLOBAL_PER_DAY_USD), (3.00, 10.00))
         source = _src("core", "dataforseo_budget.py")
-        for name in ("PER_CLIENT_PER_DAY_USD", "GLOBAL_PER_DAY_USD", "BALANCE_ALERT_USD"):
-            line = next(row for row in source.splitlines() if row.startswith(name))
-            self.assertIn("PROPOSED", line, name)
+        self.assertIn("THE OWNER'S NUMBERS (2026-12-03), to be re-proposed once the probe has measured real prices", source)
+        self.assertIn("PROPOSED", next(row for row in source.splitlines() if row.startswith("BALANCE_ALERT_USD")))
+        from core import seo_audit
+        audit_calls = seo_audit.MAX_PHRASES + seo_audit.MAX_PAGES + 2 + seo_audit.MAX_COMPETITORS
+        self.assertLessEqual(audit_calls, budget.CLIENT_CALLS_PER_DAY)
         self.assertLess(budget.PER_CLIENT_PER_DAY_USD, budget.GLOBAL_PER_DAY_USD)
         self.assertLessEqual(budget.RESERVE_USD, budget.PER_CLIENT_PER_DAY_USD)
 

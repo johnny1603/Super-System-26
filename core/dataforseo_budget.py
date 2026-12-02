@@ -19,16 +19,18 @@ Two layers, both before the request:
 2. CALLS (core/api_call_counters, atomic): a hard bound that holds even when
    two requests race the ledger's read-modify-write.
 
-THE NUMBERS ARE PROPOSED TO THE OWNER, NOT DECIDED (he approves or changes
-them before the connector is switched on for any client). Changed HERE only.
+THE TWO DAILY CAPS ARE THE OWNER'S (2026-12-03); he asked for them to be
+re-proposed once the probe has measured real prices. The balance line is still
+a proposal. Changed HERE only.
 
 The day is the server's date (UTC on Cloud Run).
 """
 import time
 
 SERVICE_NAME = "dataforseo_budget"
-PER_CLIENT_PER_DAY_USD = 1.00       # PROPOSED: one client's paid calls a day
-GLOBAL_PER_DAY_USD = 5.00           # PROPOSED: every client and the owner's own probes together, a day
+# THE OWNER'S NUMBERS (2026-12-03), to be re-proposed once the probe has measured real prices:
+PER_CLIENT_PER_DAY_USD = 3.00       # one client's paid calls a day — must comfortably fit ONE full SEO audit (35-40 calls, deep reads)
+GLOBAL_PER_DAY_USD = 10.00          # every client and the owner's own probes together, a day — the real guard against a loop
 BALANCE_ALERT_USD = 25.00           # PROPOSED: the owner is told once when the account balance drops below this
 RESERVE_USD = 0.10                  # held for one call until its real cost is known — our allowance, NOT a price
 CLIENT_CALLS_PER_DAY = 60           # the hard bound behind the client's cap
@@ -194,7 +196,7 @@ def status() -> dict:
     out = {"day": day(), "per_client_per_day_usd": PER_CLIENT_PER_DAY_USD, "global_per_day_usd": GLOBAL_PER_DAY_USD,
            "reserve_usd": RESERVE_USD, "balance_alert_usd": BALANCE_ALERT_USD,
            "client_calls_per_day": CLIENT_CALLS_PER_DAY, "global_calls_per_day": GLOBAL_CALLS_PER_DAY,
-           "numbers": "proposed to the owner; our own guard, not the vendor's limit",
+           "numbers": "the owner's daily caps (2026-12-03), to be re-proposed after measured prices; our own guard, not the vendor's limit",
            "source": "measured from each response's own cost field; a call with no answer counts as the reserve"}
     try:
         ledger = _ledger()

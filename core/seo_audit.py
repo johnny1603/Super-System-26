@@ -55,10 +55,12 @@ MAX_PHRASES = 20
 MAX_DERIVED = 12
 MAX_PAGES = 10
 MAX_COMPETITORS = 3            # page-one occupants whose links are compared with the client's
-POSITION_DEPTH = 10            # results read per phrase: the first page. Deeper is billed per page — the owner's call.
+# Results read per phrase. 100, the owner's decision (2026-12-03): a small business starts outside the first page on
+# nearly every phrase, and at 10 a move from 80 to 25 would read "not found" twice — no movement for months.
+POSITION_DEPTH = 100
 OUTREACH_ROWS = 20
 HISTORY_KEPT = 26              # snapshots kept for movement over time
-RERUN_DAYS = 7
+RERUN_DAYS = 30                # audits run monthly (the owner, 2026-12-03)
 MAX_DAYS_TO_ABANDON = 180
 TIME_BUDGET_SECONDS = 240      # a run lives inside one request
 AUTO_START_SETTING = "seo_audit_auto_start"     # admin setting, default OFF: until on, the first run is the owner's

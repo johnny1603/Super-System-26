@@ -7500,7 +7500,7 @@ def client_seo_audit_view(request: Request):
 
 @app.get("/api/seo-audit/run-due", dependencies=_admin_only)
 def seo_audit_run_due():
-    # Cloud Scheduler job seo-audit-rerun (X-Admin-Key): re-runs ONE audit older than a week, for a client that
+    # Cloud Scheduler job seo-audit-rerun (X-Admin-Key): re-runs ONE audit older than a month, for a client that
     # already has one. Never starts a first audit. Plain `def`: the run lives inside this request.
     from core import seo_audit
     return {"success": True, "data": seo_audit.run_due()}

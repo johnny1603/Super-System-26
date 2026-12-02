@@ -27,8 +27,8 @@ written = the call is not sent).
 
 | Guard | Value | Status |
 |---|---|---|
-| One client, a day | `PER_CLIENT_PER_DAY_USD` = $1.00 | proposed |
-| Everyone together, a day | `GLOBAL_PER_DAY_USD` = $5.00 | proposed |
+| One client, a day | `PER_CLIENT_PER_DAY_USD` = $3.00 | the owner's (2026-12-03): fits one full audit; re-propose after measured prices |
+| Everyone together, a day | `GLOBAL_PER_DAY_USD` = $10.00 | the owner's (2026-12-03): the guard against a loop; re-propose after measured prices |
 | Balance alert | `BALANCE_ALERT_USD` = $25.00 | proposed |
 | Held per call until its cost is known | `RESERVE_USD` = $0.10 | our allowance, not a price |
 | Hard call bound behind the caps | 60 a client / 300 in all, a day | derived |

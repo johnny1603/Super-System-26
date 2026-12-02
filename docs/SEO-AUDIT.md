@@ -52,15 +52,15 @@ sitemap, robots_file, indexation).
   plan continues as before, judgment-based and labelled so.
 - **The first audit is the owner's** until the admin setting `seo_audit_auto_start` is on:
   `bash scripts/seo_audit_run.sh CLIENT_ID`.
-- **Re-runs**: job `seo-audit-rerun` (03:40 daily) re-runs ONE audit older than 7 days, only for a client that
+- **Re-runs**: job `seo-audit-rerun` (03:40 daily) re-runs ONE audit older than 30 days (monthly), only for a client that
   already has one. Each run adds a snapshot (26 kept) and the client sees movement per phrase; movement is
   claimed only between two real readings.
 
 ## Limits worth knowing
 
 - One run lives in one request (`TIME_BUDGET_SECONDS` 240); what did not fit is `not_run`.
-- `POSITION_DEPTH` is 10: beyond the first page the site is "not found in the first 10 results". Reading
-  deeper is billed per results page — the owner's decision once prices are measured.
+- `POSITION_DEPTH` is 100 (the owner, 2026-12-03): a site that moves from 80 to 25 shows as movement. Beyond
+  100 it is "not found in the first 100 results".
 - The crawl covers the listed pages, not the whole site; it says so.
 - The link gap compares the 100 strongest linking sites of each domain.
 - The list of sites to approach is given to the website specialist; it does not create outreach rows by
