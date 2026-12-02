@@ -75,6 +75,12 @@ for section in view.get("sections") or []:
         print("  | " + " | ".join(str(c) for c in row["cells"]))
     for note in section.get("notes") or []:
         print("  (" + note + ")")
+run = data.get("run") or {}
+if run:
+    p, g = run.get("phrases") or {}, run.get("pages") or {}
+    print(f"\n[owner only] run time: {run.get('seconds')} s of a {run.get('time_budget_seconds')} s budget, positions read {run.get('read_depth')} deep")
+    print(f"[owner only] phrases: {p.get('checked')} of {p.get('total')} checked, {p.get('not_checked_in_this_run')} not checked in this run, {p.get('other')} other (not sent / refused / unreadable)")
+    print(f"[owner only] pages: {g.get('checked')} of {g.get('total')} crawled, {g.get('not_checked_in_this_run')} not checked in this run, {g.get('other')} other")
 strategy = ((data.get("stored") or {}).get("latest") or {}).get("strategy") or {}
 if strategy.get("internal"):
     print(f"\n[owner only] internal estimate: {strategy['internal'].get('months')} months; the client reads {strategy.get('committed_months')}")

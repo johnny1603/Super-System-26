@@ -7514,7 +7514,8 @@ def admin_seo_audit_run(client_id: int):
         audit = seo_audit.run(client_id)
     except seo_audit.AuditError as e:
         raise HTTPException(status_code=409, detail={"code": e.code, "detail": e.detail})
-    return {"success": True, "data": {"built_at": audit["built_at"], "view": seo_audit.client_view(client_id)}}
+    return {"success": True, "data": {"built_at": audit["built_at"], "run": seo_audit.run_facts(audit),
+                                      "view": seo_audit.client_view(client_id)}}
 
 @app.get("/api/admin/seo-audit/{client_id}", dependencies=_admin_only)
 def admin_seo_audit(client_id: int, html: int = 0):
@@ -7526,7 +7527,7 @@ def admin_seo_audit(client_id: int, html: int = 0):
     view = seo_audit.client_view(client_id, value=value)
     if html:
         return HTMLResponse(seo_audit.page_html(view), headers=seo_report.page_headers())
-    return {"success": True, "data": {"stored": value, "view": view}}
+    return {"success": True, "data": {"stored": value, "run": seo_audit.run_facts(value["latest"]), "view": view}}
 
 @app.get("/api/client/seo-report/export")
 def client_seo_report_export(request: Request, format: str = "docx"):

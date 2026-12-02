@@ -103,7 +103,10 @@ def step(name, r):
     if "cost_usd" in r:
         print(f"    cost by the response's own field: ${r.get('cost_usd')}"
               + ("   (sandbox: dummy data, nothing charged)" if r.get("dummy_data") else "") + f"   rows: {r.get('items')}")
+        if r.get("seconds") is not None:
+            print(f"    time: {r.get('seconds')} s for the call" + (f"   asked: depth {r['asked']['depth']}" if (r.get("asked") or {}).get("depth") else ""))
         if r.get("link_resolution") is not None:
+            print(f"    time resolving the links: {r['link_resolution'].get('seconds')} s")
             lr = r["link_resolution"]
             print(f"    of which the results call: ${r.get('results_call_usd')}   resolving Google's redirect links: ${lr.get('cost')}"
                   f"   ({lr.get('resolved')} of {lr.get('wrapped')} wrapped links resolved, {lr.get('calls')} extra call)")

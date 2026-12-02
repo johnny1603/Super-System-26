@@ -27,6 +27,7 @@ MODES = ("free", "sandbox", "live")
 SAMPLE_ROWS = 5
 # OUR ASSUMPTION of what one full SEO audit for one client asks (not a vendor figure): 20 phrases' live positions,
 # 10 pages crawled, the ranked phrases of the client and three competitors, the backlink totals of the same four.
+SERP_DEPTH = 100       # the results call is probed as deep as the audit reads (seo_audit.POSITION_DEPTH; a test holds them equal)
 AUDIT_CALLS = {"serp": 20, "onpage": 10, "labs": 4, "backlinks": 4}
 
 
@@ -106,14 +107,14 @@ def endpoints(mode: str, keyword: str, domain: str, url: str = "") -> dict:
     url = str(url or "").strip() or (f"https://{domain}/" if domain else "")
     if not keyword or not domain:
         raise ValueError("a keyword and a domain are required")
-    params = {"serp": {"keyword": keyword, "language": "he"}, "onpage": {"url": url},
+    params = {"serp": {"keyword": keyword, "language": "he", "depth": SERP_DEPTH}, "onpage": {"url": url},
               "labs": {"domain": domain, "language": "he", "limit": 10}, "backlinks": {"domain": domain}}
     out = {}
     for name in ENDPOINTS:
         def call(name=name):
             got = dfs.probe_call(KINDS[name], mode, **params[name])
             out = {"asked": params[name], "cost_usd": got["cost"], "items": got["items"], "sample": _sample(got["data"]),
-                   "dummy_data": mode == "sandbox"}
+                   "dummy_data": mode == "sandbox", "seconds": got.get("seconds")}
             links = got.get("links")
             if links is not None:
                 # Google's redirect links: what resolving them cost, measured, beside the results call itself

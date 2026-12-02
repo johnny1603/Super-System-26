@@ -357,6 +357,13 @@ class Technical(Base):
         finally:
             sa.TIME_BUDGET_SECONDS = saved
         self.assertTrue(all(r["state"] == "not_run" for r in audit["positions"]))
+        facts = sa.run_facts(audit)                                              # the owner reads what the run did not get to
+        self.assertEqual(facts["phrases"], {"total": 4, "checked": 0, "not_checked_in_this_run": 4, "other": 0})
+        self.assertEqual((facts["time_budget_seconds"], facts["read_depth"]), (240, 100))
+        self.assertIsInstance(facts["seconds"], float)
+        self.assertNotIn("seconds", str(sa.client_view(27)))                     # never the client's
+        from core import dataforseo_probe
+        self.assertEqual(dataforseo_probe.SERP_DEPTH, sa.POSITION_DEPTH)         # the probe times the read the audit makes
         self.assertEqual([c for c in self.calls if c[0] in ("serp", "page")], [])
         self.assertEqual(audit["page_one"]["state"], "no_data")
 

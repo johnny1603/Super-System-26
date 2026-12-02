@@ -655,6 +655,7 @@ def run(client_id: int, lang: str = None) -> dict:
         audit["search_console"] = fig(NOT_CONNECTED, source="search_console")
         audit["strategy"] = build_strategy(client_id, lang, audit)
     audit["built_at"] = _now().isoformat()
+    audit["seconds"] = round((_now() - started).total_seconds(), 1)        # the whole run, measured (owner only)
     try:
         before = stored(client_id)
     except Exception:
@@ -665,6 +666,19 @@ def run(client_id: int, lang: str = None) -> dict:
                                   for r in audit["positions"]}})
     _store(client_id, {"latest": audit, "history": history[-HISTORY_KEPT:]})
     return audit
+
+
+def run_facts(audit: dict) -> dict:
+    """OWNER ONLY: how long the run took against its time budget and what it
+    did not get to. Never part of a client view."""
+    def count(rows, done):
+        rows = rows or []
+        return {"total": len(rows), "checked": sum(1 for r in rows if r.get("state") in done),
+                "not_checked_in_this_run": sum(1 for r in rows if r.get("state") == NOT_RUN),
+                "other": sum(1 for r in rows if r.get("state") not in done and r.get("state") != NOT_RUN)}
+    return {"seconds": audit.get("seconds"), "time_budget_seconds": TIME_BUDGET_SECONDS, "read_depth": POSITION_DEPTH,
+            "phrases": count(audit.get("positions"), ("ranking", "not_ranking")),
+            "pages": count((audit.get("technical") or {}).get("pages"), (MEASURED,))}
 
 
 def run_due(limit: int = 1) -> dict:

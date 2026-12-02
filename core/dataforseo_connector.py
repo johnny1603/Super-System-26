@@ -387,11 +387,15 @@ def probe_call(kind: str, host: str = "sandbox", **p) -> dict:
         raise ValueError(f"{kind} on {host}")
     if kind == "search_volume" and (p.get("language") or "he") in PLANNER_LANGUAGES:
         raise WrongSource("Hebrew search volumes are never read here, not even to try it")
+    import time
+    started = time.monotonic()
     body = _send(host, kind, _task(kind, **p), None)
     data = _parse(kind, body)
-    out = {"cost": cost_of(body)}
+    out = {"cost": cost_of(body), "seconds": round(time.monotonic() - started, 2)}
     if kind == "serp" and host == "live":
-        # the same resolution a client's read gets, with its own measured cost beside the results call's
+        # the same resolution a client's read gets, with its own measured cost and time beside the results call's
         out["links"] = {}
+        started = time.monotonic()
         data = unwrap(data, None, out["links"])
+        out["links"]["seconds"] = round(time.monotonic() - started, 2)
     return {**out, "data": data, "items": len(data) if isinstance(data, list) else None}

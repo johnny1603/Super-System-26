@@ -189,7 +189,8 @@ class TheCeilingComesFirst(Base):
                    (ok(cost=0.001, result=[{"goto": wrapped[0]["url"], "url": "https://a.co.il/x"}]), 200)]
         dfs._http = lambda method, url, task, auth: self.sent.append((method, url, task)) or answers[len(self.sent) - 1]
         got = dfs.probe_call("serp", "live", keyword="x")
-        self.assertEqual((got["cost"], got["links"]), (0.002, {"wrapped": 1, "resolved": 1, "calls": 1, "cost": 0.001}))
+        self.assertEqual((got["cost"], got["links"]), (0.002, {"wrapped": 1, "resolved": 1, "calls": 1, "cost": 0.001, "seconds": got["links"]["seconds"]}))
+        self.assertIsInstance(got["seconds"], float)                                           # each call is timed for the owner
         self.assertEqual(got["data"][0]["domain"], "a.co.il")
 
     def test_a_results_page_without_redirect_links_costs_no_second_call(self):
