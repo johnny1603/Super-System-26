@@ -8,7 +8,8 @@
 #   bash scripts/serp_compare.sh 27 reread                             # fetch the QUEUED answers anew by task id (free), keep them whole
 #   bash scripts/serp_compare.sh 27 reparse                            # read the stored whole answers again (free, calls nobody)
 #   bash scripts/serp_compare.sh 27 live SPEND                         # REAL MONEY: only the live reads again, 0.002 USD a phrase
-# Listed cost: 0.0086 USD a phrase, 0.0258 USD for three; the code refuses anything listed above 0.20 USD.
+# A run reads each phrase three ways, all ten deep: live, the standard queue, the high-priority queue.
+# Listed cost: 0.0038 USD a phrase, 0.0114 USD for three; the code refuses anything listed above 0.20 USD.
 # It is no audit: no stored audit is touched and no client is told. Never prints the admin key. Run in Cloud Shell.
 set -u
 
@@ -19,8 +20,8 @@ case "$ID" in ''|*[!0-9]*) echo "$USAGE"; exit 1 ;; esac
 case "$MODE" in cost|show|collect|reread|reparse|live|start) ;; *) echo "$USAGE"; exit 1 ;; esac
 
 if [ "$MODE" = "cost" ]; then
-  echo "Per phrase: live depth 10 = 0.002 USD, queued depth 10 = 0.0006 USD, queued depth 100 = 0.006 USD (vendor price list, read 2026-12-05)."
-  echo "Three phrases: 0.0258 USD. The code refuses a run listed above 0.20 USD. Nothing was sent."
+  echo "Per phrase: live depth 10 = 0.002 USD, standard queue depth 10 = 0.0006 USD, high-priority queue depth 10 = 0.0012 USD (vendor price list, read 2026-12-05)."
+  echo "Three phrases: 0.0114 USD. The code refuses a run listed above 0.20 USD. Nothing was sent."
   echo "Only the live reads again (live SPEND): 0.002 USD a phrase, 0.006 USD for three. reread and reparse are free."
   exit 0
 fi
@@ -43,7 +44,7 @@ fi
 if [ "$MODE" = "start" ]; then
   if [ "${3:-}" != "SPEND" ] || [ $# -lt 4 ] || [ $# -gt 6 ]; then
     echo "$USAGE"
-    echo "A start spends real money (about 0.026 USD for three phrases): the word SPEND and one to three phrases are required."
+    echo "A start spends real money (about 0.011 USD for three phrases): the word SPEND and one to three phrases are required."
     rm -f "$BODY"
     exit 1
   fi
@@ -80,8 +81,8 @@ d = body.get("data") or {}
 if not d:
     print("Nothing stored yet (or no readable answer): " + str(body.get("detail") or ""))
     sys.exit()
-READS = ("live_10", "queue_10", "queue_100")
-TITLES = {"live_10": "LIVE depth 10", "queue_10": "QUEUED depth 10", "queue_100": "QUEUED depth 100"}
+TITLES = {"live_10": "LIVE depth 10", "queue_10": "QUEUE standard 10", "queue_hi_10": "QUEUE high 10", "queue_100": "QUEUE std 100"}
+READS = tuple(n for n in TITLES if any(n in e for e in d.get("phrases") or []))
 W = 46
 print(f"\nStarted {d.get('started_at_israel')} (Israel time)   domain {d.get('domain')}   "
       f"cost: listed {d.get('listed_cost_usd')} USD, metered {d.get('metered_cost_usd')} USD   still queued: {d.get('waiting')}")

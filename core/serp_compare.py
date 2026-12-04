@@ -18,8 +18,12 @@ CEILING_USD = 0.20
 # The vendor's pricing page, read 2026-12-05: one results page of ten is $0.002 live and $0.0006 in the standard
 # queue; a deeper read is billed per ten results. Used ONLY to say the cost beforehand; the money is metered from
 # each answer's own cost.
-LISTED_USD = {"live_10": 0.002, "queue_10": 0.0006, "queue_100": 0.006}
-READS = ("live_10", "queue_10", "queue_100")
+LISTED_USD = {"live_10": 0.002, "queue_10": 0.0006, "queue_hi_10": 0.0012, "queue_100": 0.006}
+# What a run sends (the owner, 2026-12-05): live, the standard queue and the HIGH-PRIORITY queue, all ten deep, so he
+# can decide how audits read positions. A run stored before that also holds a queued read 100 deep.
+READS = ("live_10", "queue_10", "queue_hi_10")
+ALL_READS = READS + ("queue_100",)
+PRIORITY = {"queue_10": 1, "queue_hi_10": 2}
 
 
 def _now() -> str:
@@ -27,7 +31,7 @@ def _now() -> str:
 
 
 def listed_cost(phrases: int) -> float:
-    return round(phrases * sum(LISTED_USD.values()), 4)
+    return round(phrases * sum(LISTED_USD[name] for name in READS), 4)
 
 
 def _db():
@@ -63,12 +67,14 @@ def start(client_id: int, phrases: list, lang: str = "he", domain: str = "") -> 
     run = {"client_id": int(client_id), "domain": str(domain or "").strip().lower() or _domain(client_id), "language": lang,
            "started_at": started, "started_at_israel": seo_audit.israel_time(started), "listed_cost_usd": listed_cost(len(phrases)),
            "ceiling_usd": CEILING_USD, "phrases": [],
-           "sent": {name: {k: v for k, v in dfs._task("serp", keyword="-", language=lang, depth=100 if name == "queue_100" else 10).items()
-                           if k != "keyword"} for name in READS}}
+           "sent": {name: {**{k: v for k, v in dfs._live_task("-", lang, 10).items() if k != "keyword"},
+                           **({"method": "live"} if name == "live_10" else {"method": "queue", "priority": PRIORITY[name]})}
+                    for name in READS}}
     spent = 0.0
     for phrase in phrases:
         entry = {"phrase": phrase}
-        calls = (("queue_100", lambda p=phrase: dfs.probe_queue(p, lang, 100)), ("queue_10", lambda p=phrase: dfs.probe_queue(p, lang, 10)),
+        calls = (("queue_10", lambda p=phrase: dfs.probe_queue(p, lang, 10, priority=1)),
+                 ("queue_hi_10", lambda p=phrase: dfs.probe_queue(p, lang, 10, priority=2)),
                  ("live_10", lambda p=phrase: dfs.compare_live(p, lang)))
         for name, call in calls:
             at = _now()
@@ -100,7 +106,7 @@ def reparse(client_id: int) -> dict:
     if not run:
         return {}
     for entry in run.get("phrases") or []:
-        for name in READS:
+        for name in ALL_READS:
             read = entry.get(name) or {}
             if isinstance(read.get("raw"), dict):
                 read.update(dfs.full_items(read["raw"]), reparsed_at=_now())
@@ -139,7 +145,7 @@ def collect(client_id: int, again: bool = False) -> dict:
     if not run:
         return {}
     for entry in run.get("phrases") or []:
-        for name in ("queue_10", "queue_100"):
+        for name in ("queue_10", "queue_hi_10", "queue_100"):
             read = entry.get(name) or {}
             if not read.get("id") or (read.get("state") != "queued" and not (again and read.get("state") == "measured")):
                 continue
@@ -166,7 +172,7 @@ def view(client_id: int, run: dict = None) -> dict:
     if not run:
         return {}
     domain = run.get("domain") or ""
-    seen = sorted({i.get("domain") for e in run.get("phrases") or [] for name in READS for i in (e.get(name) or {}).get("items") or []
+    seen = sorted({i.get("domain") for e in run.get("phrases") or [] for name in ALL_READS for i in (e.get(name) or {}).get("items") or []
                    if i.get("domain")})
     try:
         hosts = seo_method.read_hosts(domain, seo_method._known_hosts(client_id), [], seo_method.same_name(domain, seen)) if domain else {}
@@ -186,6 +192,6 @@ def view(client_id: int, run: dict = None) -> dict:
                                  "organic_link_still_wrapped": sum(1 for i in items if i.get("type") == "organic"
                                                                    and (i.get("unresolved") or i.get("host_from")))}
         return read
-    out["phrases"] = [{**entry, **{name: shown(entry.get(name)) for name in READS}} for entry in run.get("phrases") or []]
-    out["waiting"] = sum(1 for e in run.get("phrases") or [] for name in READS if (e.get(name) or {}).get("state") == "queued")
+    out["phrases"] = [{**entry, **{name: shown(entry.get(name)) for name in ALL_READS if name in entry}} for entry in run.get("phrases") or []]
+    out["waiting"] = sum(1 for e in run.get("phrases") or [] for name in ALL_READS if (e.get(name) or {}).get("state") == "queued")
     return out

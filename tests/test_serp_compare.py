@@ -68,6 +68,8 @@ class TheRequest(unittest.TestCase):
         with mock.patch.object(dfs, "_send", lambda host, kind, task, client_id, **k: sent.append((kind, task)) or body(PAGE)):
             dfs.compare_live("x")
         self.assertEqual((sent[0][0], sent[0][1]["device"], sent[0][1]["se_domain"]), ("serp_advanced", "desktop", "google.co.il"))
+        self.assertIs(sent[0][1]["resolve_goto_urls"], True)             # a live read asks the vendor to resolve the wrapped links
+        self.assertIn('RESOLVE_WRAPPED = "resolve_goto_urls"', _src("core", "dataforseo_connector.py"))
 
     def test_every_element_is_kept_with_its_type_both_ranks_host_and_address(self):
         got = dfs.full_items(body(PAGE, se_domain="google.co.il", check_url="https://google.co.il/search?q=x", pages_count=1, items_count=6,
@@ -152,19 +154,19 @@ class TheWholeAnswerIsKept(unittest.TestCase):
         self.assertNotIn("raw", out["phrases"][0]["live_10"])
         self.assertTrue(out["phrases"][0]["live_10"]["raw_stored"])
         sc.collect(27)
-        self.assertIn("raw", self.stored["run"]["phrases"][0]["queue_100"])
+        self.assertIn("raw", self.stored["run"]["phrases"][0]["queue_hi_10"])
 
     def test_a_wrongly_read_run_is_recovered_without_a_paid_call(self):
         sc.start(27, ["x"])
         sc.collect(27)
         for name in sc.READS:                                              # as tonight's run: read wrongly, nothing kept whole
             self.stored["run"]["phrases"][0][name].update(items=[{"type": "organic", "domain": None, "url": None}])
-        for name in ("queue_10", "queue_100"):
+        for name in ("queue_10", "queue_hi_10"):
             self.stored["run"]["phrases"][0][name].pop("raw")
         self.sent.clear()
         out = sc.collect(27, again=True)                                    # the queued answers, anew by task id
         self.assertEqual(set(self.sent), {"serp_get_advanced"})             # the unbilled read only
-        self.assertEqual(out["phrases"][0]["queue_100"]["client"]["organic"][0]["position"], 2)
+        self.assertEqual(out["phrases"][0]["queue_hi_10"]["client"]["organic"][0]["position"], 2)
         self.sent.clear()
         out = sc.reparse(27)                                                # the live one from its stored whole answer
         self.assertEqual(self.sent, [])
@@ -196,7 +198,7 @@ class TheComparison(unittest.TestCase):
                    mock.patch.object(sc, "_domain", lambda cid: MAIN),
                    mock.patch.object(sm, "_known_hosts", lambda cid: []),
                    mock.patch.object(sm, "_fetch_host", lambda url: (200, url, "")),
-                   mock.patch.object(dfs, "probe_queue", lambda p, lang, depth: self.calls.append(("queue", p, depth)) or {"id": f"aaaaaaaa-{depth:04d}", "cost": 0.0006 * depth / 10}),
+                   mock.patch.object(dfs, "probe_queue", lambda p, lang, depth, priority=1: self.calls.append(("queue", p, priority)) or {"id": f"aaaaaaaa-{priority:04d}", "cost": 0.0006 * priority}),
                    mock.patch.object(dfs, "compare_live", lambda p, lang: self.calls.append(("live", p, 10)) or {"cost": 0.002, **dfs.full_items(body(PAGE))}),
                    mock.patch.object(dfs, "compare_collect", lambda task_id: {"ready": True, **dfs.full_items(body(PAGE))})]
         for p in patches:
@@ -204,7 +206,7 @@ class TheComparison(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_three_phrases_cost_under_the_ceiling_and_a_fourth_is_refused_before_anything_is_sent(self):
-        self.assertEqual(sc.listed_cost(3), 0.0258)
+        self.assertEqual(sc.listed_cost(3), 0.0114)
         self.assertLess(sc.listed_cost(sc.MAX_PHRASES), sc.CEILING_USD)
         with self.assertRaises(ValueError):
             sc.start(27, ["a", "b", "c", "d"])
@@ -214,20 +216,33 @@ class TheComparison(unittest.TestCase):
 
     def test_each_phrase_is_read_three_ways_and_laid_side_by_side(self):
         out = sc.start(27, ["נעל בעיצוב אישי"])
-        self.assertEqual(sorted(self.calls), [("live", "נעל בעיצוב אישי", 10), ("queue", "נעל בעיצוב אישי", 10), ("queue", "נעל בעיצוב אישי", 100)])
+        self.assertEqual(sorted(self.calls), [("live", "נעל בעיצוב אישי", 10), ("queue", "נעל בעיצוב אישי", 1), ("queue", "נעל בעיצוב אישי", 2)])
         entry = out["phrases"][0]
-        self.assertEqual((entry["live_10"]["state"], entry["queue_10"]["state"], entry["queue_100"]["state"]), ("measured", "queued", "queued"))
+        self.assertEqual((entry["live_10"]["state"], entry["queue_10"]["state"], entry["queue_hi_10"]["state"]), ("measured", "queued", "queued"))
         self.assertEqual(entry["live_10"]["client"]["organic"][0]["position"], 2)
-        self.assertEqual((out["waiting"], out["metered_cost_usd"]), (2, 0.0086))
+        self.assertEqual((out["waiting"], out["metered_cost_usd"]), (2, 0.0038))
         out = sc.collect(27)
         self.assertEqual(out["waiting"], 0)
         self.assertEqual([out["phrases"][0][n]["client"]["organic"][0]["position"] for n in sc.READS], [2, 2, 2])
-        self.assertEqual(len(out["phrases"][0]["queue_100"]["items"]), 6)                     # every element, not the organic ones only
+        self.assertEqual(len(out["phrases"][0]["queue_hi_10"]["items"]), 6)                     # every element, not the organic ones only
 
     def test_sending_stops_at_the_ceiling(self):
-        with mock.patch.object(sc, "CEILING_USD", 0.007), mock.patch.object(sc, "listed_cost", lambda n: 0.0):
+        with mock.patch.object(sc, "CEILING_USD", 0.003), mock.patch.object(sc, "listed_cost", lambda n: 0.0):
             entry = sc.start(27, ["a"])["phrases"][0]
-        self.assertEqual((entry["queue_100"]["state"], entry["queue_10"]["state"], entry["live_10"]["state"]), ("queued", "queued", "not_sent"))
+        self.assertEqual((entry["queue_hi_10"]["state"], entry["queue_10"]["state"], entry["live_10"]["state"]), ("queued", "queued", "not_sent"))
+
+    def test_the_three_ways_are_live_standard_queue_and_high_priority_queue_all_ten_deep(self):
+        self.assertEqual(sc.READS, ("live_10", "queue_10", "queue_hi_10"))
+        out = sc.start(27, ["x"])
+        self.assertEqual({n: (out["sent"][n]["depth"], out["sent"][n].get("priority"), out["sent"][n]["method"]) for n in sc.READS},
+                         {"live_10": (10, None, "live"), "queue_10": (10, 1, "queue"), "queue_hi_10": (10, 2, "queue")})
+        sent = []
+        with mock.patch.object(dfs, "_send", lambda host, kind, task, client_id, **k: sent.append(task) or
+                               {"status_code": 20000, "cost": 0.0012, "tasks": [{"status_code": 20100, "id": "aaaaaaaa-0002"}]}):
+            dfs._queue("x", "he", None, 10, priority=2)
+            dfs._queue("x", "he", None, 10)
+        self.assertEqual((sent[0]["priority"], sent[0]["resolve_goto_urls"]), (2, True))     # a high-priority task must ask
+        self.assertEqual((sent[1]["priority"], "resolve_goto_urls" in sent[1]), (1, False))   # the standard queue resolves by default
 
     def test_real_money_needs_the_typed_word_and_the_data_leaves_with_the_client(self):
         server = _src("core", "api_server.py")
