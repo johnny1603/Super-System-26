@@ -1088,7 +1088,9 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   single read passes `seo_audit.suspect_reason` (most first organic results = subdomains of one site, or titles not
   in the phrase's script): a SUSPECT read never counts toward agreement (`audit.suspect_reads`). The old two-phrase
   agreement check between the ways is gone. Search Console as a second source is
-  DESIGNED in docs/SEO-METHOD.md, not built.
+  DESIGNED in docs/SEO-METHOD.md, not built. THE CAUSE by the vendor's support: POISONED result pages; every results
+  read sends `resolve_poisoned_results` (`dataforseo_connector._task("serp")`, + one results page of cost per read;
+  restored results carry `from_web`). It replaces none of the above.
   **AN AUDIT READS POSITIONS LIVE by default (2026-12-05).** Setting `seo_audit_position_mode` live|queued (default
   live), `seo_audit_live_depth` auto|10|20|30|100 (the depth of the ONE deeper read; auto = first audit 100, later 30). THE SHAPE:
   the three deciding reads are `AGREE_DEPTH` (10) deep; only a phrase decided "not in the first ten" gets one deeper

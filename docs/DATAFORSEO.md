@@ -48,6 +48,13 @@ to the turnaround time, with a maximum turnaround time of 260 seconds" (so a liv
 It is NOT the separate link converter above, which stays gone. A link that still comes back wrapped is named by its
 displayed address and the row says so. Not yet run live with the parameter.
 
+**Poisoned result pages (2026-12-05).** Every results read sends `resolve_poisoned_results: true`
+(`dataforseo_connector.RESOLVE_POISONED`, inside `_task("serp")`, so no read can go out without it). Verified in the
+vendor's documentation before use: boolean, default false, "the cost of the task is increased by the price of one
+SERP page", not usable with udm=web / udm=14. A restored organic result carries `from_web` in its `checks`; we store
+it per result (`from_web`). The "regular" result form the audit reads documents no `checks`, so there the mark may
+never arrive: a count of 0 restored does not say a page was clean. Not yet run live with the parameter.
+
 THE RULE that does not change with the method (`mark_wrapped`): a row whose link is still Google's redirect
 keeps its position and title and gets `url` None, `domain` None and `unresolved`. It is never reported as
 Google's page and never guessed. A row with a real address takes its domain from that address.

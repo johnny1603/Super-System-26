@@ -152,6 +152,16 @@ browser session, not signed in.
 - "נעלי אנימה": all three roughly agree: the client in the first three, its same-name host at 6 to 7. (The queued
   audit of 2026-12-04 had stored 54 for it.)
 
+**The cause, by the vendor's support (2026-12-05): poisoned result pages.** Google answers automated requests with
+normal-looking pages in which most of the organic results are replaced by unrelated ones. The vendor says this affects
+roughly 20 to 30 percent of the pages it reads, since 2026-09-26. Its fix is the request parameter
+`resolve_poisoned_results` (read in its documentation 2026-12-05: a boolean, default false; it adds the price of one
+results page to the task; it cannot be used with udm=web or udm=14; restored organic results are marked `from_web` in
+the result's `checks`). **The audit of 2026-12-04 and the comparison of that night were read WITHOUT it.** Since
+2026-12-05 every position read sends it - live and queued, the audit and the comparison - and the mark is stored per
+organic result where the vendor returns it. The vendor itself says a small share of pages stays poisoned after its
+own retries: so the three reads, the decision by agreement and the plausibility check all stay.
+
 So the problem is not live against queued. The vendor sometimes returns the real Israeli page and sometimes another
 variant of it, whatever the way of reading. Reads that agree with each other can still both be wrong (the second
 phrase).
