@@ -20,7 +20,7 @@ def _src(*parts) -> str:
         return f.read()
 
 
-def state(google="none", meta="not_connected", site="connected"):
+def state(google="none", meta="not_connected", site="live"):
     def c(s):
         return {"state": s, "running": 1 if s == "running" else 0, "paused": 1 if s == "paused_only" else 0}
     return {"site": site, "campaigns": {"google": c(google), "meta": c(meta)}}
@@ -31,8 +31,16 @@ THE_SENTENCE = "האתר כבר באוויר והקמפיינים בגוגל ו�
 
 class WhatIsSeen(unittest.TestCase):
     def setUp(self):
-        self.saved = sc._section
-        self.sections = {}
+        self.saved, self.saved_fetch = sc._section, sc._fetch_site
+        self.sections, self.fetched, self.site_status = {}, [], 200
+        sc._site_checks.clear()
+
+        def fetch(url):
+            self.fetched.append(url)
+            if isinstance(self.site_status, Exception):
+                raise self.site_status
+            return self.site_status
+        sc._fetch_site = fetch
 
         def section(client_id, name):
             value = self.sections.get(name)
@@ -42,14 +50,37 @@ class WhatIsSeen(unittest.TestCase):
         sc._section = section
 
     def tearDown(self):
-        sc._section = self.saved
+        sc._section, sc._fetch_site = self.saved, self.saved_fetch
+        sc._site_checks.clear()
+
+    def test_a_site_is_live_only_when_it_answers_a_real_visit(self):
+        # the owner, 2026-12-05: connected is our access to the site, not the site
+        self.sections = {"website": {"connected": True, "site_url": "https://noa-shoes.co.il"}}
+        self.assertEqual(sc.seen(27)["site"], "live")
+        self.assertEqual(self.fetched, ["https://noa-shoes.co.il"])
+        self.assertEqual(sc.seen(27)["site"], "live")
+        self.assertEqual(len(self.fetched), 1)                                   # remembered: three messages, one request
+        for failure in (503, 404, TimeoutError("slow"), ConnectionError("down")):
+            sc._site_checks.clear()
+            self.site_status = failure
+            seen = sc.seen(27)
+            self.assertEqual(seen["site"], "not_live", failure)                  # connected and not answering = not live
+            self.assertEqual(sc.guard("האתר באוויר.", seen)[1][0]["claims"], ["site_live"])
+            self.assertIn("NOT answer", sc.block(seen)["website"])
+
+    def test_a_connected_site_with_no_address_to_visit_is_not_live(self):
+        self.sections = {"website": {"connected": True, "site_url": ""}}
+        self.assertEqual((sc.seen(27)["site"], self.fetched), ("not_live", []))
+        self.assertFalse(sc.site_answers("ftp://x.example"))
+        self.assertFalse(sc.site_answers(None))
+        self.assertIn("timeout=SITE_CHECK_SECONDS", _src("core", "state_claims.py"))
 
     def test_each_state_is_read_from_the_platform_list(self):
-        self.sections = {"website": {"connected": True},
+        self.sections = {"website": {"connected": True, "site_url": "https://noa-shoes.co.il"},
                          "google_campaigns": {"connected": True, "count_by_status": {"PAUSED": 2}},
                          "meta_campaigns": {"connected": True, "count_by_status": {"ACTIVE": 1, "PAUSED": 3}}}
         seen = sc.seen(27)
-        self.assertEqual(seen["site"], "connected")
+        self.assertEqual(seen["site"], "live")
         self.assertEqual(seen["campaigns"]["google"], {"state": "paused_only", "running": 0, "paused": 2})
         self.assertEqual(seen["campaigns"]["meta"], {"state": "running", "running": 1, "paused": 3})
         self.assertFalse(sc.campaigns_running(seen, "google"))
@@ -101,7 +132,9 @@ class TheCheck(unittest.TestCase):
     def test_a_site_said_to_be_live_needs_a_site(self):
         self.assertEqual(sc.guard("האתר באוויר.", state(site="not_connected"))[1][0]["claims"], ["site_live"])
         self.assertEqual(sc.guard("האתר באוויר.", state(site="unknown"))[1][0]["claims"], ["site_live"])
-        self.assertEqual(sc.guard("האתר באוויר.", state(site="connected"))[1], [])
+        self.assertEqual(sc.guard("האתר באוויר.", state(site="connected"))[1][0]["claims"], ["site_live"])   # connected is not live
+        self.assertEqual(sc.guard("האתר באוויר.", state(site="not_live"))[1][0]["claims"], ["site_live"])
+        self.assertEqual(sc.guard("האתר באוויר.", state(site="live"))[1], [])
 
     def test_five_languages(self):
         for sentence in ("The campaigns are running.", "Your Google ads are live.", "Les campagnes sont en ligne.",
@@ -135,9 +168,15 @@ class TheCheck(unittest.TestCase):
 
 
 class EveryUnpromptedMessageIsGuarded(unittest.TestCase):
-    """The same bug in three doorways: the manager's opening, the morning briefing, the login moment."""
+    """The same bug in four doorways: the manager's opening, the morning briefing, the login moment, a feature announcement."""
 
     def test_each_gives_the_model_what_is_seen_states_the_rule_and_checks_the_text(self):
+        announce = _src("agents", "engagement_agent.py").split("def run_feature_announcement(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('payload["seen_now"] = state_claims.block(seen)', announce)
+        self.assertIn("+ state_claims.RULE)", announce)
+        self.assertIn('state_claims.guard((result.get("message")', announce)
+        self.assertIn('state_claims.report(client_id, "feature_announcement", removed)', announce)
+        self.assertLess(announce.index("state_claims.guard("), announce.index("log_communication(client_id"))   # checked before it is stored
         for parts, fn in ((("core", "manager_initiative.py"), "def _opening("),
                           (("agents", "morning_briefing.py"), "def run_for_client("),
                           (("agents", "engagement_agent.py"), "def run_login_moment(")):

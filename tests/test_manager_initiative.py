@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
         mi._post = lambda cid, text: self.posts.append((cid, text)) or True
         mi._knowledge = lambda cid: {"business": "נעלי כלה בעיצוב אישי"}
         mi._now = lambda: NOW
-        self.seen = {"site": "connected", "campaigns": {"google": {"state": "none", "running": 0, "paused": 0},
+        self.seen = {"site": "live", "campaigns": {"google": {"state": "none", "running": 0, "paused": 0},
                                                          "meta": {"state": "not_connected", "running": 0, "paused": 0}}}
         mi._seen = lambda cid: self.seen
         mi._overdue_alerted.clear()

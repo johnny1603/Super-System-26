@@ -1021,9 +1021,10 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   about a price. We protected the price and left reality unguarded: the manager's own opening told client 27 "the
   site is live and the Google and Meta campaigns are running" with no campaign in the account - composed from what
   was BOUGHT, CONNECTED and PLANNED. A false claim about a client's own business is the more damaging of the two.
-  Every message we write UNPROMPTED (the manager's opening, the morning briefing, the login moment - a new one joins
+  Every message we write UNPROMPTED (the manager's opening, the morning briefing, the login moment, a feature announcement - a new one joins
   them) gives the model `seen_now` (`seen` -> `block`: the two campaign lists and the website, read through
-  client_state's own cache; unreadable = not known = may not be claimed), appends `state_claims.RULE`, and passes the
+  client_state's own cache; unreadable = not known = may not be claimed; a site is `live` only when ONE real anonymous
+  visit to its home page answers below 400 just now - connected-but-down, a timeout or a failed check = not live), appends `state_claims.RULE`, and passes the
   text through `guard`: a sentence saying a campaign runs or a site is live with nothing seen behind it is REMOVED
   (never rewritten; nothing left = the caller's fixed line) and the owner hears once (`report`). The check is a net of
   word patterns in five languages, measured not trusted. **A label says what its fact proves and no more:** every

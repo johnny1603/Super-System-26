@@ -716,11 +716,15 @@ def run_feature_announcement(client_id: int, language: str = None) -> dict:
         "team_note": announcement.get("note", ""),
         "title": announcement.get("title", ""),
     }
+    # The fourth message we write unprompted (core/state_claims): what is live is seen by code, never composed
+    from core import state_claims
+    seen = _seen_now(client_id)
+    payload["seen_now"] = state_claims.block(seen)
     system = cached_system(FEATURE_ANNOUNCEMENT_SYSTEM.format(
         persona_name=persona.get("name", "uallak"),
         persona_voice=persona.get("voice", "Warm, direct, practical."),
         language_rule=LANGUAGE_RULE,
-    ))
+    ) + state_claims.RULE)
     try:
         result = timed_step(
             AGENT_NAME, "feature_announcement_llm",
@@ -734,8 +738,10 @@ def run_feature_announcement(client_id: int, language: str = None) -> dict:
         print(f"[{AGENT_NAME}] announcement generation failed for client {client_id}: {e}")
         return {"success": False, "message": "", "sent": False}
 
-    message = (result.get("message") or "").strip()
+    message, removed = state_claims.guard((result.get("message") or "").strip(), seen)
+    state_claims.report(client_id, "feature_announcement", removed)
     if not message:
+        # nothing left to say (or nothing written): not sent, so it stays pending for the next login
         return {"success": True, "message": "", "sent": False}
 
     # Into the OWNING persona's thread, so it shows up as an unread dot on that

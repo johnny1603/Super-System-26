@@ -100,7 +100,7 @@ class Base(unittest.TestCase):
             "_db", "_client", "_post_chat", "_log", "_conversions", "_open_cards", "_google_ads_health",
             "_llm", "_send_whatsapp", "_whatsapp_configured", "_send_email", "_alert", "_action_title",
             "_active_clients", "_now", "_seen")}
-        self.seen = {"site": "connected", "campaigns": {"google": {"state": "running", "running": 1, "paused": 0},
+        self.seen = {"site": "live", "campaigns": {"google": {"state": "running", "running": 1, "paused": 0},
                                                          "meta": {"state": "not_connected", "running": 0, "paused": 0}}}
         mb._seen = lambda cid: self.seen
         mb._db = lambda: self.db
@@ -429,7 +429,7 @@ class LoginMomentDedupe(unittest.TestCase):
         self.calls.clear()
         self.saved = (self.ea._acted_within, self.ea._collect_login_facts, mb.briefing_today)
         self.saved_seen = self.ea._seen_now
-        self.ea._seen_now = lambda cid: {"site": "connected", "campaigns": {}}
+        self.ea._seen_now = lambda cid: {"site": "live", "campaigns": {}}
         self.ea._acted_within = lambda *a: False
         self.seen_since = []
 
