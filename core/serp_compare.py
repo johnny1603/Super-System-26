@@ -18,7 +18,10 @@ CEILING_USD = 0.20
 # The vendor's pricing page, read 2026-12-05: one results page of ten is $0.002 live and $0.0006 in the standard
 # queue; a deeper read is billed per ten results. Used ONLY to say the cost beforehand; the money is metered from
 # each answer's own cost.
-LISTED_USD = {"live_10": 0.002, "queue_10": 0.0006, "queue_hi_10": 0.0012, "queue_100": 0.006}
+# Since 2026-12-05 every read sends resolve_poisoned_results, which by the vendor's documentation adds "the price of
+# one SERP page" to the task: each figure below is the read's own price plus one page of ten at the same rate (our
+# reading of that sentence; the money is metered from the vendor's own `cost`, whatever it turns out to be).
+LISTED_USD = {"live_10": 0.004, "queue_10": 0.0012, "queue_hi_10": 0.0024, "queue_100": 0.0066}
 # What a run sends (the owner, 2026-12-05): live, the standard queue and the HIGH-PRIORITY queue, all ten deep, so he
 # can decide how audits read positions. A run stored before that also holds a queued read 100 deep.
 READS = ("live_10", "queue_10", "queue_hi_10")
@@ -167,7 +170,7 @@ def collect(client_id: int, again: bool = False) -> dict:
 def view(client_id: int, run: dict = None) -> dict:
     """The stored comparison, with where the client stands in each read - by THE SAME matcher the audit uses
     (`seo_audit.locate`), against every host of the client."""
-    from core import seo_audit, seo_method
+    from core import dataforseo_connector as dfs, seo_audit, seo_method
     run = run if run is not None else _load(client_id)
     if not run:
         return {}
@@ -180,7 +183,7 @@ def view(client_id: int, run: dict = None) -> dict:
         hosts = {"main": domain, "own": [domain], "rows": [], "detail": type(e).__name__}
     out = dict(run, hosts=hosts, position_means="position among the organic results (the vendor's rank_group); "
                                                 "`absolute` is the place among all elements of the page (rank_absolute)")
-    def shown(read: dict, phrase: str) -> dict:
+    def shown(read: dict, phrase: str, name: str = "") -> dict:
         # the whole answer stays in the store; the view says only that it is there
         raw = (read or {}).get("raw")
         read = {**{k: v for k, v in (read or {}).items() if k != "raw"}, "raw_stored": isinstance(raw, dict)}
@@ -192,12 +195,20 @@ def view(client_id: int, run: dict = None) -> dict:
             items = read.get("items") or []
             read["client"] = seo_audit.locate(items, domain, hosts)
             read["suspect"] = seo_audit.suspect_reason(items, phrase)          # the same plausibility check the audit runs
+            organic = [i for i in items if i.get("type") == "organic"]
+            # how many organic results the vendor marked as RESTORED from a poisoned page (`from_web` in `checks`)
+            read["restored"] = {"organic": len(organic), "from_web": sum(1 for i in organic if i.get("from_web")),
+                                "checks_reported": sum(1 for i in organic if "checks" in i),
+                                # asked = the request of this read carried the parameter: the vendor's echo of the
+                                # task when the answer holds one, else what the run recorded it sent
+                                "asked": bool((first.get("data") or {}).get(dfs.RESOLVE_POISONED)
+                                              or ((run.get("sent") or {}).get(name) or {}).get(dfs.RESOLVE_POISONED))}
             read["addresses"] = {"elements": len(items), "with_host": sum(1 for i in items if i.get("domain")),
                                  "organic": sum(1 for i in items if i.get("type") == "organic"),
                                  "organic_with_host": sum(1 for i in items if i.get("type") == "organic" and i.get("domain")),
                                  "organic_link_still_wrapped": sum(1 for i in items if i.get("type") == "organic"
                                                                    and (i.get("unresolved") or i.get("host_from")))}
         return read
-    out["phrases"] = [{**entry, **{name: shown(entry.get(name), entry.get("phrase") or "") for name in ALL_READS if name in entry}} for entry in run.get("phrases") or []]
+    out["phrases"] = [{**entry, **{name: shown(entry.get(name), entry.get("phrase") or "", name) for name in ALL_READS if name in entry}} for entry in run.get("phrases") or []]
     out["waiting"] = sum(1 for e in run.get("phrases") or [] for name in ALL_READS if (e.get(name) or {}).get("state") == "queued")
     return out

@@ -98,6 +98,17 @@ SERP_DEVICE = "desktop"
 # So a live read gets a longer disconnect of our own than the other calls. In the standard queue the vendor resolves
 # them by default; a high-priority task must ask.
 RESOLVE_WRAPPED = "resolve_goto_urls"
+# POISONED RESULT PAGES (the vendor's support, 2026-12-05): Google answers automated requests with normal-looking
+# pages in which most organic results are replaced by unrelated ones - by the vendor's word roughly 20 to 30 percent
+# of read pages since 2026-09-26. The vendor's fix is this request parameter. Read in its documentation 2026-12-05
+# (Google Organic live advanced, live regular and task_post): a boolean, default false; "if set to true, the cost of
+# the task is increased by the price of one SERP page"; "cannot be used together with udm=web or udm=14 in the url
+# or search_param fields" (we send neither field); "restored organic results are marked with the from_web value in
+# the checks array" (that sentence is on the advanced and task_post pages, not on the regular one).
+# SENT IN EVERY RESULTS READ. It does not replace the three reads or the plausibility check: the vendor itself says a
+# share of pages stays poisoned after its own retries.
+RESOLVE_POISONED = "resolve_poisoned_results"
+RESTORED_MARK = "from_web"
 LIVE_TIMEOUT_SECONDS = 150
 SERP_SE_DOMAIN = "google.co.il"
 TIMEOUT_SECONDS = 60
@@ -271,7 +282,8 @@ def _task(kind: str, **p) -> dict:
         return {"keywords": p["keywords"], "location_code": ISRAEL, "language_code": language}
     if kind == "serp":
         return {"keyword": str(p["keyword"])[:700], "location_code": ISRAEL, "language_code": language,
-                "device": SERP_DEVICE, "se_domain": SERP_SE_DOMAIN, "depth": int(p.get("depth") or SERP_DEPTH)}
+                "device": SERP_DEVICE, "se_domain": SERP_SE_DOMAIN, "depth": int(p.get("depth") or SERP_DEPTH),
+                RESOLVE_POISONED: True}
     if kind == "onpage":
         return {"url": p["url"]}
     if kind == "ranked_keywords":
@@ -317,7 +329,7 @@ def _parse(kind: str, body: dict):
         # stored lists had holes (the elements between were not organic). docs/SEO-METHOD.md.
         return [{"position": r.get("rank_group") if isinstance(r.get("rank_group"), int) else r.get("rank_absolute"),
                  "absolute": r.get("rank_absolute"), "page": r.get("page"), "type": r.get("type"), "domain": r.get("domain"),
-                 "url": r.get("url"), "title": r.get("title")} for r in _rows(body)]
+                 "url": r.get("url"), "title": r.get("title"), **_restored(r)} for r in _rows(body)]
     if kind == "onpage":
         rows = _rows(body)
         first = rows[0] if rows else {}
@@ -375,11 +387,21 @@ def _inside(node: dict, out: list, depth: int = 0) -> list:
     return out
 
 
+def _restored(r: dict) -> dict:
+    """{"from_web": True} for a result the vendor RESTORED from a poisoned page (its `checks` array carries the mark).
+    Nothing when the mark is absent: the "regular" result form documents no `checks` at all, so absence there says
+    nothing either way."""
+    checks = r.get("checks")
+    return {RESTORED_MARK: True} if isinstance(checks, (list, tuple)) and RESTORED_MARK in checks else {}
+
+
 def _element(r: dict) -> dict:
     """One element of a results page as the comparison stores it: type, both rank fields, page, host, full address;
     and for an element that is not an organic result, every site it refers to (`inside`)."""
     out = {"type": r.get("type"), "position": r.get("rank_group"), "absolute": r.get("rank_absolute"), "page": r.get("page"),
-           **_address(r), "title": str(r.get("title") or "")[:160]}
+           **_address(r), "title": str(r.get("title") or "")[:160], **_restored(r)}
+    if isinstance(r.get("checks"), (list, tuple)):
+        out["checks"] = [str(c) for c in r["checks"]][:12]
     if r.get("type") != "organic":
         inside = _inside(r, [])
         if inside:

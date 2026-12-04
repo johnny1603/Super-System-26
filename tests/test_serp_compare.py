@@ -71,6 +71,55 @@ class TheRequest(unittest.TestCase):
         self.assertIs(sent[0][1]["resolve_goto_urls"], True)             # a live read asks the vendor to resolve the wrapped links
         self.assertIn('RESOLVE_WRAPPED = "resolve_goto_urls"', _src("core", "dataforseo_connector.py"))
 
+    def test_every_position_read_asks_the_vendor_to_resolve_poisoned_pages(self):
+        self.assertEqual((dfs.RESOLVE_POISONED, dfs.RESTORED_MARK), ("resolve_poisoned_results", "from_web"))
+        for depth in (10, 30, 100):
+            self.assertIs(dfs._task("serp", keyword="x", language="he", depth=depth)["resolve_poisoned_results"], True)
+        self.assertIs(dfs._live_task("x", "he", 10)["resolve_poisoned_results"], True)
+        sent = []
+        with mock.patch.object(dfs, "_send", lambda host, kind, task, client_id, **k: sent.append(task) or
+                               {"status_code": 20000, "cost": 0.0012, "tasks": [{"status_code": 20100, "id": "aaaaaaaa-0002"}]}):
+            dfs.probe_queue("x", "he", 10, priority=2)
+            dfs.probe_queue("x", "he", 100)
+        with mock.patch.object(dfs, "_send", lambda host, kind, task, client_id, **k: sent.append(task) or body(PAGE)):
+            dfs.compare_live("x")
+        self.assertEqual([t["resolve_poisoned_results"] for t in sent], [True, True, True])     # queued high, queued standard, live
+        # the parameter cannot go with udm=web / udm=14 in `url` or `search_param`: we send neither field
+        self.assertTrue(all("url" not in t and "search_param" not in t for t in sent))
+        # it is set in the ONE place every results task is built, so no read can go out without it
+        source = _src("core", "dataforseo_connector.py")
+        self.assertEqual(source.count("RESOLVE_POISONED: True"), 1)
+        self.assertIn("RESOLVE_POISONED: True}\n    if kind == \"onpage\":", source)
+
+    def test_a_restored_result_is_stored_and_counted_per_read(self):
+        items = [{"type": "organic", "rank_group": 1, "rank_absolute": 1, "domain": "a.co.il", "url": "https://a.co.il/", "title": "א", "checks": ["from_web"]},
+                 {"type": "organic", "rank_group": 2, "rank_absolute": 2, "domain": "b.co.il", "url": "https://b.co.il/", "title": "ב", "checks": ["is_video"]},
+                 {"type": "organic", "rank_group": 3, "rank_absolute": 3, "domain": "c.co.il", "url": "https://c.co.il/", "title": "ג", "checks": None},
+                 {"type": "organic", "rank_group": 4, "rank_absolute": 4, "domain": "d.co.il", "url": "https://d.co.il/", "title": "ד"}]
+        answer = {"status_code": 20000, "cost": 0.004, "tasks": [{"status_code": 20000, "id": "aaaaaaaa-0009", "data": {"resolve_poisoned_results": True},
+                                                                   "result": [{"keyword": "x", "items": items}]}]}
+        full = dfs.full_items(answer)["items"]
+        self.assertEqual([i.get("from_web") for i in full], [True, None, None, None])           # per organic result; absent = not marked
+        self.assertEqual(full[1]["checks"], ["is_video"])
+        self.assertEqual([r.get("from_web") for r in dfs._parse("serp", answer)], [True, None, None, None])   # the audit's reader keeps it too
+        run = {"domain": "a.co.il", "sent": {}, "phrases": [{"phrase": "x",
+               "live_10": {"state": "measured", "items": full, "raw": answer},
+               "queue_10": {"state": "measured", "items": [{k: v for k, v in i.items() if k not in ("from_web", "checks")} for i in full], "raw": {"tasks": [{}]}}}]}
+        with mock.patch.object(sc.seo_method if hasattr(sc, "seo_method") else __import__("core.seo_method", fromlist=["x"]), "client_hosts",
+                               lambda cid, domain, pages, seen: {"main": domain, "own": [domain], "rows": []}):
+            shown = sc.view(27, run)["phrases"][0]
+        self.assertEqual(shown["live_10"]["restored"], {"organic": 4, "from_web": 1, "checks_reported": 2, "asked": True})   # a null `checks` reports nothing
+        self.assertEqual(shown["queue_10"]["restored"], {"organic": 4, "from_web": 0, "checks_reported": 0, "asked": False})   # read without it: said, not "clean"
+        script = _src("scripts", "serp_compare.sh")
+        self.assertIn("RESTORED FROM A POISONED PAGE", script)
+        self.assertIn("WITHOUT resolve_poisoned_results", script)
+
+    def test_the_method_records_the_cause_and_that_the_first_audit_was_read_without_the_parameter(self):
+        method = _src("docs", "SEO-METHOD.md")
+        for said in ("poisoned result pages", "2026-09-26", "`resolve_poisoned_results`", "read WITHOUT it", "20 to 30 percent"):
+            self.assertIn(said, method)
+        self.assertIn("the three reads, the decision by agreement and the plausibility check all stay", method)
+
     def test_every_element_is_kept_with_its_type_both_ranks_host_and_address(self):
         got = dfs.full_items(body(PAGE, se_domain="google.co.il", check_url="https://google.co.il/search?q=x", pages_count=1, items_count=6,
                                   item_types=["organic", "images", "video"]))
@@ -220,7 +269,7 @@ class TheComparison(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_three_phrases_cost_under_the_ceiling_and_a_fourth_is_refused_before_anything_is_sent(self):
-        self.assertEqual(sc.listed_cost(3), 0.0114)
+        self.assertEqual(sc.listed_cost(3), 0.0228)          # each read: its own price + one results page for resolving poisoned pages
         self.assertLess(sc.listed_cost(sc.MAX_PHRASES), sc.CEILING_USD)
         with self.assertRaises(ValueError):
             sc.start(27, ["a", "b", "c", "d"])

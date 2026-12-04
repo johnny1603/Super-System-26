@@ -1429,6 +1429,14 @@ class ThreeReads(LiveBase):
         self.assertEqual({len(r["reads"]) for r in audit["positions"]}, {3})
         self.assertEqual(self.row(audit, PHRASES[1])["position"], 1)
 
+    def test_the_audit_stores_how_many_results_of_a_read_were_restored_from_a_poisoned_page(self):
+        source = _src("core", "seo_audit.py")
+        self.assertEqual(source.count('"restored": sum(1 for r in organic if r.get("from_web"))'), 2)   # a sound read and a suspect one
+        self.assertIn('**({"from_web": True} if r.get("from_web") else {})', source)                    # kept per first-page result
+        # the audit's reads go through the one task builder, which always asks
+        from core import dataforseo_connector as connector
+        self.assertIs(connector._task("serp", keyword="x")[connector.RESOLVE_POISONED], True)
+
     def test_the_deciding_reads_are_ten_deep_and_only_a_phrase_outside_them_gets_one_deeper_read(self):
         for deep_depth in (100, 30):                                                        # a baseline, a later audit
             self.calls.clear()

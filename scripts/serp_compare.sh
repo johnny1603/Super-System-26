@@ -7,9 +7,10 @@
 #   bash scripts/serp_compare.sh 27 show                               # print what is stored (free)
 #   bash scripts/serp_compare.sh 27 reread                             # fetch the QUEUED answers anew by task id (free), keep them whole
 #   bash scripts/serp_compare.sh 27 reparse                            # read the stored whole answers again (free, calls nobody)
-#   bash scripts/serp_compare.sh 27 live SPEND                         # REAL MONEY: only the live reads again, 0.002 USD a phrase
+#   bash scripts/serp_compare.sh 27 live SPEND                         # REAL MONEY: only the live reads again, 0.004 USD a phrase
 # A run reads each phrase three ways, all ten deep: live, the standard queue, the high-priority queue.
-# Listed cost: 0.0038 USD a phrase, 0.0114 USD for three; the code refuses anything listed above 0.20 USD.
+# Every read asks the vendor to resolve poisoned result pages (resolve_poisoned_results), which adds the price of one
+# results page to each read. Listed cost: 0.0076 USD a phrase, 0.0228 USD for three; the code refuses anything listed above 0.20 USD.
 # It is no audit: no stored audit is touched and no client is told. Never prints the admin key. Run in Cloud Shell.
 set -u
 
@@ -20,9 +21,10 @@ case "$ID" in ''|*[!0-9]*) echo "$USAGE"; exit 1 ;; esac
 case "$MODE" in cost|show|collect|reread|reparse|live|start) ;; *) echo "$USAGE"; exit 1 ;; esac
 
 if [ "$MODE" = "cost" ]; then
-  echo "Per phrase: live depth 10 = 0.002 USD, standard queue depth 10 = 0.0006 USD, high-priority queue depth 10 = 0.0012 USD (vendor price list, read 2026-12-05)."
-  echo "Three phrases: 0.0114 USD. The code refuses a run listed above 0.20 USD. Nothing was sent."
-  echo "Only the live reads again (live SPEND): 0.002 USD a phrase, 0.006 USD for three. reread and reparse are free."
+  echo "Per phrase: live depth 10 = 0.004 USD, standard queue depth 10 = 0.0012 USD, high-priority queue depth 10 = 0.0024 USD."
+  echo "Each is the vendor's listed price (read 2026-12-05) plus one results page at the same rate: every read now asks the vendor to resolve poisoned result pages, and its documentation says that adds the price of one page. The real charge is the vendor's own cost figure."
+  echo "Three phrases: 0.0228 USD. The code refuses a run listed above 0.20 USD. Nothing was sent."
+  echo "Only the live reads again (live SPEND): 0.004 USD a phrase, 0.012 USD for three. reread and reparse are free."
   exit 0
 fi
 
@@ -35,7 +37,7 @@ BODY=$(mktemp)
 if [ "$MODE" = "live" ]; then
   if [ "${3:-}" != "SPEND" ]; then
     echo "$USAGE"
-    echo "Sending the live reads again spends real money (0.002 USD a phrase, 0.006 USD for three): the word SPEND is required."
+    echo "Sending the live reads again spends real money (0.004 USD a phrase, 0.012 USD for three): the word SPEND is required."
     rm -f "$BODY"
     exit 1
   fi
@@ -151,6 +153,14 @@ for e in d.get("phrases") or []:
         s = reads[n].get("suspect") or {}
         if reads[n].get("state") == "measured":
             print(f"   {TITLES[n]:17} " + (f"SUSPECT - {s.get('reason')} ({s.get('share')})" if s else "looks like a results page for this phrase"))
+    print("\n   RESTORED FROM A POISONED PAGE (organic results the vendor marked from_web):")
+    for n in READS:
+        r = reads[n].get("restored")
+        if r:
+            note = "" if r.get("asked") else "   [this read was sent WITHOUT resolve_poisoned_results]"
+            if r.get("asked") and not r.get("checks_reported"):
+                note = "   [the answer carries no checks on its organic results: 0 does not say the page was clean]"
+            print(f"   {TITLES[n]:17} {r.get('from_web')} of {r.get('organic')} organic results{note}")
     print("\n   VENDOR TASK IDS (for the vendor's support):")
     for n in READS:
         r = reads[n]

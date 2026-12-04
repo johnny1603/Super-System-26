@@ -581,7 +581,8 @@ def _position_row(phrase: str, got: list, domain: str, at: str, depth: int = POS
     if doubt:
         # not used for a position: no place, no first-page table, nobody "above" comes from a read like this
         row.update(state=SUSPECT, detail=doubt["reason"], suspect=doubt,
-                   read={"items": len(got or []), "organic": len(organic), "hidden": len(blind)})
+                   read={"items": len(got or []), "organic": len(organic), "hidden": len(blind),
+                         "restored": sum(1 for r in organic if r.get("from_web"))})
         return row
     found = locate([r for r in got or [] if r not in blind], domain)
     own = found["organic"][0] if found["organic"] else None
@@ -595,7 +596,8 @@ def _position_row(phrase: str, got: list, domain: str, at: str, depth: int = POS
     else:
         row["state"] = "not_ranking"
     row["page_one"] = [{"position": int(r["position"]), "domain": _host(r.get("domain") or r.get("url")),
-                        "title": str(r.get("title") or "")[:120]} for r in readable if int(r["position"]) <= 10]
+                        "title": str(r.get("title") or "")[:120], **({"from_web": True} if r.get("from_web") else {})}
+                       for r in readable if int(r["position"]) <= 10]
     row["page_one_hidden"] = sum(1 for r in blind if int(r["position"]) <= 10)
     # What KIND of results the page shows (every type the read returned, counted) and the address of each first-page
     # result: the arena reading (core/seo_method) needs both. Stored beside the page, never replacing it.
@@ -603,7 +605,10 @@ def _position_row(phrase: str, got: list, domain: str, at: str, depth: int = POS
     for r in got or []:
         if r.get("type"):
             kinds[str(r["type"])] = kinds.get(str(r["type"]), 0) + 1
-    row["read"] = {"items": len(got or []), "organic": len(organic), "hidden": len(blind)}
+    # `restored` = organic results the vendor marked as restored from a poisoned page (`from_web`). The result form
+    # the audit reads documents no such mark: 0 here does not say the page was clean.
+    row["read"] = {"items": len(got or []), "organic": len(organic), "hidden": len(blind),
+                   "restored": sum(1 for r in organic if r.get("from_web"))}
     row["serp"] = {"types": kinds, "urls": {str(int(r["position"])): str(r.get("url") or "")[:300] for r in readable
                                            if int(r["position"]) <= 10 and r.get("url")}}
     # WHO STANDS ABOVE THE SITE for this phrase: every readable domain placed better than it — all of the results we
