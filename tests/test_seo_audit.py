@@ -685,7 +685,7 @@ class TwoStages(Base):
         self.assertEqual(sa.client_view(27), {"has_audit": False})               # told that it started; still nothing half-built to read
         self.not_ready = {}
         sa.collect_due()
-        self.assertEqual(self.said[1:], [(27, sa.T["told_ready"]["he"])])
+        self.assertEqual(self.said[1:], [(27, sa.T["told_ready"]["he"] + " [[go:organic_report]]")])   # with the way to the report itself
         self.assertTrue(self.store[27]["latest"])                                # the notice comes after the report is stored
         # a re-run: the client already holds a whole report, so nothing is said at sending; one line when it is updated
         self.not_ready = {p: WAITING for p in PHRASES}
@@ -693,7 +693,7 @@ class TwoStages(Base):
         self.assertEqual(len(self.said), 2)
         self.not_ready = {}
         sa.collect(27)
-        self.assertEqual(self.said[2:], [(27, sa.T["told_updated"]["he"])])
+        self.assertEqual(self.said[2:], [(27, sa.T["told_updated"]["he"] + " [[go:organic_report]]")])
 
     def test_the_line_at_sending_is_a_promise_and_is_watched_like_one(self):
         # the owner, 2026-12-03: a client told "we will update you" must not be left holding it in silence

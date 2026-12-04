@@ -1262,6 +1262,8 @@ async def dashboard_data(request: Request):
         # source of names and faces; the page holds no copy of its own
         "manager": manager_identity.for_client(client, client.get("language") or "he"),
         "manager_options": manager_identity.options(client.get("language") or "he"),
+        # the places a chat message may send the client to (core/destinations: the ONE registry)
+        "destinations": _destinations_table(),
         "monthly_fee": monthly_fee,
         "next_billing_date": next_billing_date,
         # Internal no-billing account: the billing UI says so instead of
@@ -1297,6 +1299,10 @@ async def dashboard_data(request: Request):
         "tour_completed": tour_completed,
     }} if not _simulating_new(request) else _new_client_dashboard(request, client, accounts, activity)
 
+def _destinations_table() -> dict:
+    from core import destinations
+    return destinations.table()
+
 def _new_client_dashboard(request: Request, client: dict, accounts: list, activity: list) -> dict:
     # The same answer rebuilt, then passed through the day-one view (core/new_client_view)
     from core import new_client_view
@@ -1306,6 +1312,7 @@ def _new_client_dashboard(request: Request, client: dict, accounts: list, activi
                        "profile_image": client.get("profile_image"), "timezone": _client_timezone(client)},
             "manager": manager_identity.for_client(client, client.get("language") or "he"),
             "manager_options": manager_identity.options(client.get("language") or "he"),
+            "destinations": _destinations_table(),
             "monthly_fee": None, "next_billing_date": None, "billing_exempt": bool(client.get("billing_exempt")),
             "features": _round2_features(client.get("id")), "pose_frames": _pose_frames(), "admin_view": True}
     return {"success": True, "data": new_client_view.dashboard(data)}
@@ -1708,6 +1715,14 @@ def _client_chat_answer(req, client_id, persona, channel, message, turn, backgro
             except Exception:
                 previous = []
             result["reply"] = chat_approval.loop_guard(client_id, result["reply"], result["action"], previous, lang)
+        # A place the reply names is one the client's screen really has, and the reply carries the way there
+        # (core/destinations): the same text goes to the browser and to the stored thread
+        from core import destinations
+        placed = destinations.outbound(result["reply"], client_id, f"chat reply to client {client_id} ({persona})", lang)
+        if not placed.strip():
+            from core import chat_fallback
+            placed = chat_fallback.technical_reply(persona, lang)
+        result["reply"] = placed
         log_communication(client_id, "outbound", channel, result["reply"])
     # poll: work continues in the background (an article draft) and its
     # outcome will be posted into this persona's thread — the window

@@ -1031,6 +1031,15 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   campaign is created PAUSED, so `campaign_created` is not "launched" - `client_journey.campaign_on` (we switched one
   on, or the platform lists one running) is the ONE answer for the milestone, the chats' `milestones_reached` and the
   home page's "already started". `tests/test_state_claims.py`.
+- **A place we name is a place the client reaches in one tap (2026-12-05, `core/destinations.py`, docs/DESTINATIONS.md)**:
+  `REGISTRY` is the ONE list of places a client can be sent to (view, section, the dashboard's translation key of the
+  on-screen name; a test reads the page and fails on a view, element or name that differs). A message that sends the
+  client somewhere carries `destinations.mark(key)`; `dashboard/assets/take-me.js` draws the "קח אותי" button + a link
+  with the on-screen name and shows the place in the same page (the organic report opens itself, in a sandboxed frame).
+  Naming a place is a STATE CLAIM: `destinations.outbound` runs after the model on the chat reply and inside
+  `log_communication` for `dashboard_chat*` - a real name gets its button, a known wrong name (`ALIASES`) is replaced by
+  the registry's, an invented place is removed, the owner hears once per case. Never write a place name into a server
+  line or a prompt: add the place to the registry and carry its mark. `tests/test_destinations.py`.
 - **No invented number before purchase (2026-11-28, `core/sales_truth.py`)**: uallak holds NO market
   or industry data, so the sales chat cannot state one. `market_reality` and `kpis` no longer exist on
   a proposal; `sales_truth.enforce` (last step of `qa_agent_content._enforce_invariants`, both ship

@@ -248,6 +248,13 @@ def log_communication(client_id: int, direction: str, channel: str, content: str
         if not checked and str(content or "").strip():
             return {}
         content = checked
+        if str(channel or "").startswith("dashboard_chat"):
+            # A place we name is a place the client can reach in one tap (core/destinations): a real place gets its
+            # button, a wrong name is corrected, an invented place is removed. Nothing left = nothing is stored.
+            from core import destinations
+            content = destinations.outbound(content, client_id, f"message to client {client_id} ({channel})")
+            if not content.strip():
+                return {}
     result = _db().table("client_communications").insert({
         "client_id": client_id,
         "direction": direction,

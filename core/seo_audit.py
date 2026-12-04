@@ -1128,7 +1128,9 @@ def _finish(client_id: int, pending: dict) -> dict:
     _store(client_id, {"latest": audit, "history": history[-HISTORY_KEPT:]})
     _store_pending(client_id, None)
     # the notification: one line when the report is there to read — after it is stored, never before
-    if _say(client_id, t("told_ready" if len(history) <= 1 else "told_updated", lang)):
+    # the line carries the way to the report itself (core/destinations): a button, and the place by its on-screen name
+    from core import destinations
+    if _say(client_id, t("told_ready" if len(history) <= 1 else "told_updated", lang) + destinations.mark("organic_report")):
         _promise(client_id, made=False)              # kept only when the line really reached the chat
     return audit
 
@@ -1547,16 +1549,18 @@ T = {
                        "Nous passons maintenant en revue votre site et ce qui se passe autour de lui dans la recherche. Cela prend du temps — nous vous prévenons dès que c'est prêt.",
                        "نراجع الآن موقعكم وما يحدث حوله في البحث. هذا يستغرق وقتًا — سنبلغكم فور جاهزيته.",
                        "Сейчас мы изучаем ваш сайт и то, что происходит вокруг него в поиске. Это требует времени — сообщим, как только всё будет готово."),
-    "told_ready": _five("הדוח האורגני שלכם מוכן. הוא מחכה לכם באזור האורגני, ואפשר לשאול אותי עליו כאן.",
-                        "Your organic report is ready. It is waiting for you in the organic section, and you can ask me about it here.",
-                        "Votre rapport organique est prêt. Il vous attend dans la section organique, et vous pouvez m'interroger à son sujet ici.",
-                        "تقريركم العضوي جاهز. ينتظركم في القسم العضوي، ويمكنكم سؤالي عنه هنا.",
-                        "Ваш органический отчёт готов. Он ждёт вас в органическом разделе, и здесь можно задать мне вопросы о нём."),
-    "told_updated": _five("הדוח האורגני שלכם עודכן במדידה חדשה. הוא מחכה לכם באזור האורגני, כולל מה שזז מאז הבדיקה הקודמת.",
-                          "Your organic report has been updated with a new measurement. It is waiting in the organic section, including what moved since the previous check.",
-                          "Votre rapport organique a été mis à jour avec une nouvelle mesure. Il vous attend dans la section organique, avec ce qui a bougé depuis le contrôle précédent.",
-                          "تم تحديث تقريركم العضوي بقياس جديد. ينتظركم في القسم العضوي، مع ما تغيّر منذ الفحص السابق.",
-                          "Ваш органический отчёт обновлён новым измерением. Он ждёт вас в органическом разделе, вместе с тем, что изменилось с прошлой проверки."),
+    # No place is named in words here: the line carries the destination itself (core/destinations), drawn under it as a
+    # button and the place's on-screen name. ("the organic area" was a place no screen had - client 27, 2026-12-04.)
+    "told_ready": _five("הדוח האורגני שלכם מוכן. אפשר לפתוח אותו מכאן, ולשאול אותי עליו כאן.",
+                        "Your organic report is ready. You can open it from here, and ask me about it here.",
+                        "Votre rapport organique est prêt. Vous pouvez l'ouvrir d'ici, et m'interroger à son sujet ici.",
+                        "تقريركم العضوي جاهز. يمكنكم فتحه من هنا، وسؤالي عنه هنا.",
+                        "Ваш органический отчёт готов. Его можно открыть отсюда и здесь же задать мне вопросы о нём."),
+    "told_updated": _five("הדוח האורגני שלכם עודכן במדידה חדשה, כולל מה שזז מאז הבדיקה הקודמת. אפשר לפתוח אותו מכאן.",
+                          "Your organic report has been updated with a new measurement, including what moved since the previous check. You can open it from here.",
+                          "Votre rapport organique a été mis à jour avec une nouvelle mesure, avec ce qui a bougé depuis le contrôle précédent. Vous pouvez l'ouvrir d'ici.",
+                          "تم تحديث تقريركم العضوي بقياس جديد، مع ما تغيّر منذ الفحص السابق. يمكنكم فتحه من هنا.",
+                          "Ваш органический отчёт обновлён новым измерением, вместе с тем, что изменилось с прошлой проверки. Его можно открыть отсюда."),
     "open": _five("לפתוח את הדוח האורגני", "Open the organic report", "Ouvrir le rapport organique", "فتح التقرير العضوي", "Открыть органический отчёт"),
 }
 

@@ -15,6 +15,7 @@
      (docs/AGENT-LIFE.md): deferred, no library, off under reduced motion and on a hidden tab -->
 <link rel="stylesheet" href="/assets/agent-life.css">
 <script src="/assets/agent-life.js" defer></script>
+<script src="/assets/take-me.js"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;700;900&display=swap');
 
@@ -4281,6 +4282,10 @@ const DASH_I18N = {
   seo_box_btn_refresh: { he:'לעדכן את הדוח', en:'Update the report', fr:'Mettre à jour le rapport', ar:'تحديث التقرير', ru:'Обновить отчёт' },
   seo_box_btn_upgrade: { he:'מה כולל הקידום האורגני?', en:'What does organic SEO include?', fr:'Que comprend le référencement naturel ?', ar:'ماذا يشمل التحسين المجاني؟', ru:'Что входит в органическое продвижение?' },
   seo_box_open: { he:'לפתוח את הדוח', en:'Open the report', fr:'Ouvrir le rapport', ar:'فتح التقرير', ru:'Открыть отчёт' },
+  // "take me there" under a chat message that sends the client somewhere (assets/take-me.js, core/destinations)
+  go_take_me: { he:'קח אותי', en:'Take me there', fr:'M\'y emmener', ar:'خذني إلى هناك', ru:'Перейти туда' },
+  go_close: { he:'סגירה', en:'Close', fr:'Fermer', ar:'إغلاق', ru:'Закрыть' },
+  go_report_missing: { he:'הדוח לא זמין להצגה כרגע.', en:'The report cannot be shown right now.', fr:'Le rapport ne peut pas être affiché pour le moment.', ar:'لا يمكن عرض التقرير الآن.', ru:'Отчёт сейчас нельзя показать.' },
   seo_box_word: { he:'הורדה כ-Word', en:'Download as Word', fr:'Télécharger en Word', ar:'تنزيل بصيغة Word', ru:'Скачать в Word' },
   seo_box_excel: { he:'הורדה כ-Excel', en:'Download as Excel', fr:'Télécharger en Excel', ar:'تنزيل بصيغة Excel', ru:'Скачать в Excel' },
   seo_chat_build: { he:'אני רוצה את דוח הקידום האורגני של העסק שלי', en:'I want the organic SEO report for my business', fr:'Je veux le rapport de référencement naturel de mon entreprise', ar:'أريد تقرير تحسين محركات البحث لعملي', ru:'Хочу отчёт по органическому продвижению моего бизнеса' },
@@ -5054,6 +5059,7 @@ async function loadDashboard() {
     // The account manager: apply the client's saved choice (or the default),
     // and offer the one-time picker until they've chosen
     initManager(d.manager, d.manager_options);
+  if (window.uallakTakeMe) uallakTakeMe.setRegistry(d.destinations);
 
     // Concierge data for the greeting + chips
     chatData.name = (d.client && d.client.name) || '';
@@ -7838,7 +7844,10 @@ function appendMsg(msgsEl, text, cls, at) {
   // Per-message direction: replies match the client's language (Arabic/Hebrew
   // render RTL, English/French/Russian LTR)
   msg.dir = 'auto';
-  msg.innerHTML = linkify(text);
+  // a message that sends the client somewhere carries its destination: out of the text, drawn as a button + link
+  const go = window.uallakTakeMe ? uallakTakeMe.split(text) : { text: text, keys: [] };
+  msg.innerHTML = linkify(go.text);
+  if (go.keys.length) uallakTakeMe.decorate(msg, go.keys);
   msgsEl.appendChild(msg);
   if (!/\btyping\b/.test(cls || '')) {
     stampMsg(msg, at || new Date());
@@ -8740,7 +8749,7 @@ async function downloadWindowConversation(personaId) {
     const when = uallakChatTime.stamp(e.created_at, tz);
     const speaker = e.direction === 'inbound' ? meLabel : teamLabel;
     lines.push(`[${when}] ${speaker}:`);
-    lines.push(e.content || '');
+    lines.push(typeof uallakTakeMe !== 'undefined' ? uallakTakeMe.split(e.content || '').text : (e.content || ''));
     lines.push('');
   }
   if (entries.length === 0) lines.push(uallakI18n.t('chat_dl_empty'));
@@ -14526,7 +14535,8 @@ async function loadSeoReport() {
     d = res.ok && body.success ? body.data : null;
   } catch (e) { d = null; }
   // a package we could not read: no box (never "not in your package" on a guess)
-  if (!d || !d.available || !d.package_readable) { box.hidden = true; return; }
+  // ...but an audit that EXISTS is never hidden with it: the audit's own read decides (loadSeoAudit shows the box)
+  if (!d || !d.available || !d.package_readable) { box.hidden = true; loadSeoAudit(); return; }
   SEO_STATE = d;
   const t = uallakI18n.t;
   const ready = d.covered_by_package && d.has_report;
@@ -14560,6 +14570,13 @@ async function loadSeoAudit() {
   if (!ready) return;
   link.href = d.view_url;
   link.textContent = d.open_label;
+  const box = document.getElementById('seoBox');
+  if (box && box.hidden) {
+    // the report box could not be drawn (its own read failed): the audit is still theirs to open
+    const btn = document.getElementById('seoBoxBtn');
+    if (btn) btn.hidden = true;
+    box.hidden = false;
+  }
   const sub = document.getElementById('seoBoxSub');
   if (sub && d.summary) sub.textContent = d.summary;
 }

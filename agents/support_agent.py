@@ -73,7 +73,7 @@ from supabase import create_client as _supabase_client
 from agents.client_agent import get_client, get_activity, get_communications, log_activity
 from agents.onboarding_agent import LANGUAGE_RULE
 from core.client_language import REPLY_LANGUAGE_RULE
-from core import chat_approval, chat_automation
+from core import chat_approval, chat_automation, destinations
 from core import manager_identity
 from core import model_routing
 from core.agent_base import agent_alert, log_step, timed_step
@@ -877,7 +877,7 @@ Return JSON only:
  "handoff_topic": "", "capability_gap": "", "data_topic": "", "web_search_query": "",
  "upgrade_request": "", "proposed_action": {"name": "", "params": {}, "summary": ""},
  "card_decision": {"verdict": "none", "card_id": 0}}""" + HANDOFF_RULE + KNOWLEDGE_RULE \
-    + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + _AUTOMATION_RULE + STUDIO_RULE + NO_SECRETS_RULE + CONNECTION_HELP_RULE \
+    + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + _AUTOMATION_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE + CONNECTION_HELP_RULE \
     + chat_approval.SUPPORT_RULE + clock.PROMPT_RULE
 
 SEARCH_SYSTEM = """You are uallak's professional support assistant, chatting with an existing,
@@ -2896,7 +2896,7 @@ Return JSON only:
  "out_of_scope": true/false, "handoff_topic": "", "capability_gap": "", "data_topic": "",
  "upgrade_request": "", "proposed_action": {{"name": "", "params": {{}}, "summary": ""}},
  "card_decision": {{"verdict": "none", "card_id": 0}}{extra_fields}}}""" \
-    + HANDOFF_RULE + KNOWLEDGE_RULE + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + STUDIO_RULE + NO_SECRETS_RULE \
+    + HANDOFF_RULE + KNOWLEDGE_RULE + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE \
     + _AUTOMATION_RULE.replace("{", "{{").replace("}", "}}") \
     + chat_approval.SUPPORT_RULE.replace("{", "{{").replace("}", "}}") \
     + clock.PROMPT_RULE                                                  # personas can set upgrade_request too
