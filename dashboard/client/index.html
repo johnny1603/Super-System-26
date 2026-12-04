@@ -2729,6 +2729,11 @@ a.media-item:hover { border-color: var(--accent); }
       <button type="button" class="sugg-btn approve" id="seoBoxBtn" onclick="seoReportAsk()"></button>
       <a class="media-chip" id="seoBoxView" target="_blank" rel="noopener" hidden data-i18n="seo_box_open">לפתוח את הדוח</a>
       <a class="media-chip" id="seoAuditView" target="_blank" rel="noopener" hidden></a>
+      <span id="seoBoxConfirm" hidden>
+        <span id="seoBoxConfirmText" dir="auto"></span>
+        <button type="button" class="media-chip" onclick="seoReportAsk(true)" data-i18n="seo_confirm_yes">כן, להכין חדש</button>
+        <button type="button" class="media-chip" onclick="document.getElementById('seoBoxConfirm').hidden = true" data-i18n="seo_confirm_no">לא עכשיו</button>
+      </span>
       <a class="media-chip" id="seoBoxWord" hidden data-i18n="seo_box_word">הורדה כ-Word</a>
       <a class="media-chip" id="seoBoxExcel" hidden data-i18n="seo_box_excel">הורדה כ-Excel</a>
     </div>
@@ -4285,6 +4290,9 @@ const DASH_I18N = {
   seo_box_btn_refresh: { he:'לעדכן את הדוח', en:'Update the report', fr:'Mettre à jour le rapport', ar:'تحديث التقرير', ru:'Обновить отчёт' },
   seo_box_btn_upgrade: { he:'מה כולל הקידום האורגני?', en:'What does organic SEO include?', fr:'Que comprend le référencement naturel ?', ar:'ماذا يشمل التحسين المجاني؟', ru:'Что входит в органическое продвижение?' },
   seo_box_open: { he:'לפתוח את הדוח', en:'Open the report', fr:'Ouvrir le rapport', ar:'فتح التقرير', ru:'Открыть отчёт' },
+  seo_confirm_recent: { he:'המדידה האחרונה נעשתה ב-{t} (שעון ישראל). להכין דוח חדש בכל זאת?', en:'The last measurement was taken on {t} (Israel time). Prepare a new report anyway?', fr:'La dernière mesure date du {t} (heure d\'Israël). Préparer un nouveau rapport quand même ?', ar:'آخر قياس كان في {t} (بتوقيت إسرائيل). هل نُعدّ تقريرًا جديدًا مع ذلك؟', ru:'Последнее измерение сделано {t} (время Израиля). Всё равно подготовить новый отчёт?' },
+  seo_confirm_yes: { he:'כן, להכין חדש', en:'Yes, prepare a new one', fr:'Oui, en préparer un nouveau', ar:'نعم، أعدّوا تقريرًا جديدًا', ru:'Да, подготовить новый' },
+  seo_confirm_no: { he:'לא עכשיו', en:'Not now', fr:'Pas maintenant', ar:'ليس الآن', ru:'Не сейчас' },
   // "take me there" under a chat message that sends the client somewhere (assets/take-me.js, core/destinations)
   go_take_me: { he:'קח אותי', en:'Take me there', fr:'M\'y emmener', ar:'خذني إلى هناك', ru:'Перейти туда' },
   go_close: { he:'סגירה', en:'Close', fr:'Fermer', ar:'إغلاق', ru:'Закрыть' },
@@ -14604,9 +14612,17 @@ async function loadSeoAudit() {
   } catch (e) { d = null; }
   const ready = !!(d && d.has_audit);
   link.hidden = !ready;
+  SEO_AUDIT = ready ? d : null;
   if (!ready) return;
   link.href = d.view_url;
   link.textContent = d.open_label;
+  // A report EXISTS: opening it is the primary action; preparing another becomes the secondary one
+  link.className = 'sugg-btn approve';
+  const again = document.getElementById('seoBoxBtn');
+  if (again && SEO_STATE && SEO_STATE.covered_by_package) {
+    again.className = 'media-chip';
+    again.textContent = uallakI18n.t('seo_box_btn_build');
+  }
   const box = document.getElementById('seoBox');
   if (box && box.hidden) {
     // the report box could not be drawn (its own read failed): the audit is still theirs to open
@@ -14617,8 +14633,21 @@ async function loadSeoAudit() {
   const sub = document.getElementById('seoBoxSub');
   if (sub && d.summary) sub.textContent = d.summary;
 }
-function seoReportAsk() {
+let SEO_AUDIT = null;                     // the audit that exists (GET /api/client/seo-audit), null when none
+const SEO_RECENT_DAYS = 7;
+// A new report is never started by ONE click when a recent measurement exists: the first click states when the last
+// one was taken and asks; only the answer goes on (and the chat's own approval card still stands after it).
+function seoReportAsk(confirmed) {
   const d = SEO_STATE || {};
+  const confirmBox = document.getElementById('seoBoxConfirm');
+  const builtAt = SEO_AUDIT && SEO_AUDIT.built_at ? new Date(SEO_AUDIT.built_at) : null;
+  const recent = builtAt && !isNaN(builtAt) && (Date.now() - builtAt.getTime()) < SEO_RECENT_DAYS * 86400000;
+  if (d.covered_by_package && recent && confirmed !== true) {
+    document.getElementById('seoBoxConfirmText').textContent = uallakI18n.t('seo_confirm_recent', { t: fmtIsrael(SEO_AUDIT.built_at) });
+    confirmBox.hidden = false;
+    return;
+  }
+  if (confirmBox) confirmBox.hidden = true;
   const w = openAgentWindow('website');
   if (!w) return;
   setChatInput(w.inputEl, uallakI18n.t(d.covered_by_package ? 'seo_chat_build' : 'seo_chat_upgrade'));
