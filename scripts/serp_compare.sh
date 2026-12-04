@@ -5,19 +5,23 @@
 #   bash scripts/serp_compare.sh 27 start SPEND "phrase 1" "phrase 2" "phrase 3"    # REAL MONEY, at most 3 phrases
 #   bash scripts/serp_compare.sh 27 collect                            # look at the queued reads (free), then print
 #   bash scripts/serp_compare.sh 27 show                               # print what is stored (free)
+#   bash scripts/serp_compare.sh 27 reread                             # fetch the QUEUED answers anew by task id (free), keep them whole
+#   bash scripts/serp_compare.sh 27 reparse                            # read the stored whole answers again (free, calls nobody)
+#   bash scripts/serp_compare.sh 27 live SPEND                         # REAL MONEY: only the live reads again, 0.002 USD a phrase
 # Listed cost: 0.0086 USD a phrase, 0.0258 USD for three; the code refuses anything listed above 0.20 USD.
 # It is no audit: no stored audit is touched and no client is told. Never prints the admin key. Run in Cloud Shell.
 set -u
 
 ID="${1:-}"
 MODE="${2:-show}"
-USAGE='Usage: bash scripts/serp_compare.sh CLIENT_ID cost|show|collect|start SPEND "phrase" ["phrase" ["phrase"]]'
+USAGE='Usage: bash scripts/serp_compare.sh CLIENT_ID cost|show|collect|reread|reparse|live SPEND|start SPEND "phrase" ["phrase" ["phrase"]]'
 case "$ID" in ''|*[!0-9]*) echo "$USAGE"; exit 1 ;; esac
-case "$MODE" in cost|show|collect|start) ;; *) echo "$USAGE"; exit 1 ;; esac
+case "$MODE" in cost|show|collect|reread|reparse|live|start) ;; *) echo "$USAGE"; exit 1 ;; esac
 
 if [ "$MODE" = "cost" ]; then
   echo "Per phrase: live depth 10 = 0.002 USD, queued depth 10 = 0.0006 USD, queued depth 100 = 0.006 USD (vendor price list, read 2026-12-05)."
   echo "Three phrases: 0.0258 USD. The code refuses a run listed above 0.20 USD. Nothing was sent."
+  echo "Only the live reads again (live SPEND): 0.002 USD a phrase, 0.006 USD for three. reread and reparse are free."
   exit 0
 fi
 
@@ -27,6 +31,15 @@ REGION="me-west1"
 URL="https://app.uallak.com/api/admin/serp-compare/$ID"
 
 BODY=$(mktemp)
+if [ "$MODE" = "live" ]; then
+  if [ "${3:-}" != "SPEND" ]; then
+    echo "$USAGE"
+    echo "Sending the live reads again spends real money (0.002 USD a phrase, 0.006 USD for three): the word SPEND is required."
+    rm -f "$BODY"
+    exit 1
+  fi
+  echo '{"confirm": "SPEND"}' > "$BODY"
+fi
 if [ "$MODE" = "start" ]; then
   if [ "${3:-}" != "SPEND" ] || [ $# -lt 4 ] || [ $# -gt 6 ]; then
     echo "$USAGE"
@@ -50,6 +63,9 @@ OUT=$(mktemp)
 case "$MODE" in
   start)   STATUS=$(curl -s -m 280 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" -H "Content-Type: application/json" --data-binary "@$BODY" "$URL/start") ;;
   collect) STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$URL/collect") ;;
+  reread)  STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$URL/collect?again=true") ;;
+  reparse) STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$URL/collect?reparse=true") ;;
+  live)    STATUS=$(curl -s -m 280 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" -H "Content-Type: application/json" --data-binary "@$BODY" "$URL/live") ;;
   *)       STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -H "X-Admin-Key: $AK" "$URL") ;;
 esac
 unset AK
@@ -76,12 +92,23 @@ print("== HOSTS OF THE CLIENT")
 for h in (d.get("hosts") or {}).get("rows") or []:
     print(f"   {h.get('host'):40} client's: {str(h.get('own')):5} redirects to: {h.get('redirects_to') or '-':22} canonical: {h.get('canonical_host') or '-'}")
 
+OWN = set((d.get("hosts") or {}).get("own") or [])
+
+def mine(host):
+    return bool(host) and any(host == o or host.endswith("." + o) for o in OWN)
+
+def host_of(i):
+    if i.get("domain"):
+        return i["domain"] + ("~" if i.get("host_from") else "")          # ~ = named by the displayed address, the link was wrapped
+    return "(link wrapped)" if i.get("unresolved") else ""
+
 def cell(i):
     if i is None:
         return ""
     pos = i.get("position") if i.get("type") == "organic" else "-"
     inside = f" [{len(i['inside'])} inside]" if i.get("inside") else ""
-    return f"{str(i.get('absolute')):>3} {str(pos):>3} {str(i.get('type') or '')[:14]:14} {(i.get('domain') or '')[:22]}{inside}"[:W]
+    star = "*" if mine(i.get("domain")) and i.get("type") == "organic" else " "
+    return f"{str(i.get('absolute')):>3} {str(pos):>3}{star}{str(i.get('type') or '')[:13]:13} {host_of(i)[:24]}{inside}"[:W]
 
 for e in d.get("phrases") or []:
     print(f"\n################ {e.get('phrase')}")
@@ -90,8 +117,13 @@ for e in d.get("phrases") or []:
         r, m = reads[n], (reads[n].get("meta") or {})
         line = f"   {TITLES[n]:17} [{r.get('state')}] {r.get('detail') or (r.get('last') or {}).get('said') or ''}"
         if r.get("state") == "measured":
+            a = r.get("addresses") or {}
             line += (f" domain={m.get('se_domain')} pages={m.get('pages_count')} elements={m.get('items_count')} "
-                     f"types={','.join(m.get('item_types') or [])}\n      checked: {m.get('check_url')}")
+                     f"types={','.join(m.get('item_types') or [])}\n      checked: {m.get('check_url')}"
+                     f"\n      organic results with a host: {a.get('organic_with_host')} of {a.get('organic')}"
+                     f" (link still wrapped: {a.get('organic_link_still_wrapped')})   whole answer stored: {r.get('raw_stored')}")
+            if a.get("organic") and not a.get("organic_with_host"):
+                line += "\n      !! NO organic result carries a host: this read identifies no site, and says NOTHING about the client."
         print(line)
     print("\n   " + "".join(f"{TITLES[n]:{W}} | " for n in READS))
     print("   " + "".join(f"{'abs pos type           host':{W}} | " for _ in READS))
@@ -101,9 +133,25 @@ for e in d.get("phrases") or []:
     print("\n   WHERE THE CLIENT STANDS (one matcher, every host of the client):")
     for n in READS:
         c = reads[n].get("client") or {}
-        organic = ", ".join(f"{o['host']} at {o['position']} (abs {o.get('absolute')})" for o in c.get("organic") or []) or "not among the organic results read"
-        other = ", ".join(f"{o['host']} inside {o['type']} (abs {o.get('absolute')})" for o in c.get("elsewhere") or [])
-        print(f"   {TITLES[n]:17} organic: {organic}" + (f"   | other elements: {other}" if other else ""))
+        a = reads[n].get("addresses") or {}
+        if reads[n].get("state") != "measured":
+            print(f"   {TITLES[n]:17} not read yet")
+            continue
+        if a.get("organic") and not a.get("organic_with_host"):
+            print(f"   {TITLES[n]:17} CANNOT BE SAID: no organic result of this read carries a host")
+            continue
+        organic = ", ".join(f"{o['host']} at {o['position']} (abs {o.get('absolute')})" + (" [by displayed address]" if o.get("host_from") else "")
+                            for o in c.get("organic") or []) or "not among the organic results read"
+        print(f"   {TITLES[n]:17} organic: {organic}")
+        for o in c.get("elsewhere") or []:
+            print(f"   {'':17} NOTE (not a position): {o['host']} is inside the {o['type']} element at place {o.get('absolute')} of the page ({o.get('as')})")
+    print("\n   SITES INSIDE THE OTHER ELEMENTS (ai_overview, images, video...; * = a host of the client):")
+    for n in READS:
+        for i in reads[n].get("items") or []:
+            if i.get("type") == "organic" or not i.get("inside"):
+                continue
+            sites = list(dict.fromkeys((x.get("domain") or "(link wrapped)") for x in i["inside"]))
+            print(f"   {TITLES[n]:17} place {str(i.get('absolute')):>3}  {str(i.get('type')):14} " + ", ".join(("*" if mine(s) else "") + s for s in sites))
     print("\n   FULL ADDRESSES (organic results and what the client's hosts hold):")
     for n in READS:
         for i in reads[n].get("items") or []:

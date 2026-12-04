@@ -7689,10 +7689,24 @@ def admin_serp_compare(client_id: int):
     return {"success": True, "data": serp_compare.view(client_id), "listed_cost_usd": serp_compare.listed_cost(serp_compare.MAX_PHRASES)}
 
 @app.post("/api/admin/serp-compare/{client_id}/collect", dependencies=_admin_only)
-def admin_serp_compare_collect(client_id: int):
-    # one look at the queued reads (not charged)
+def admin_serp_compare_collect(client_id: int, again: bool = False, reparse: bool = False):
+    # one look at the queued reads (not charged). again=true fetches every queued answer anew by its task id (still
+    # not charged); reparse=true reads the stored whole answers again and calls nobody.
     from core import serp_compare
-    return {"success": True, "data": serp_compare.collect(client_id)}
+    if reparse:
+        return {"success": True, "data": serp_compare.reparse(client_id)}
+    return {"success": True, "data": serp_compare.collect(client_id, again=again)}
+
+@app.post("/api/admin/serp-compare/{client_id}/live", dependencies=_admin_only)
+def admin_serp_compare_live(client_id: int, req: SerpCompareRequest):
+    # REAL MONEY: ONLY the live reads of the stored phrases, sent again. The typed word SPEND.
+    from core import serp_compare
+    if req.confirm != "SPEND":
+        raise HTTPException(status_code=400, detail="a live read spends real money: send confirm=SPEND")
+    try:
+        return {"success": True, "data": serp_compare.live_again(client_id)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/api/admin/serp-compare/{client_id}/start", dependencies=_admin_only)
 def admin_serp_compare_start(client_id: int, req: SerpCompareRequest):

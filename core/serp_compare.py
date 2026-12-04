@@ -83,7 +83,8 @@ def start(client_id: int, phrases: list, lang: str = "he", domain: str = "") -> 
             spent += got.get("cost") if isinstance(got.get("cost"), (int, float)) else LISTED_USD[name]
             entry[name] = {"at": at, "at_israel": seo_audit.israel_time(at), "cost": got.get("cost")}
             if name == "live_10":
-                entry[name].update(state="measured", meta=got.get("meta"), items=got.get("items"))
+                # THE WHOLE ANSWER is kept beside what we read from it: a reading mistake never costs a second call
+                entry[name].update(state="measured", meta=got.get("meta"), items=got.get("items"), raw=got.get("raw"))
             else:
                 entry[name].update(state="queued", id=got.get("id"))
         run["phrases"].append(entry)
@@ -92,8 +93,47 @@ def start(client_id: int, phrases: list, lang: str = "he", domain: str = "") -> 
     return view(client_id, run)
 
 
-def collect(client_id: int) -> dict:
-    """One free look at every queued read that is not in yet."""
+def reparse(client_id: int) -> dict:
+    """Read the STORED whole answers again with today's reader. No call at all."""
+    from core import dataforseo_connector as dfs
+    run = _load(client_id)
+    if not run:
+        return {}
+    for entry in run.get("phrases") or []:
+        for name in READS:
+            read = entry.get(name) or {}
+            if isinstance(read.get("raw"), dict):
+                read.update(dfs.full_items(read["raw"]), reparsed_at=_now())
+    _store(client_id, run)
+    return view(client_id, run)
+
+
+def live_again(client_id: int) -> dict:
+    """Send ONLY the live reads of the stored phrases again (real money: LISTED_USD["live_10"] a phrase). The queued
+    reads are not sent again: the vendor keeps their answers, and `collect(again=True)` reads them free."""
+    from core import dataforseo_connector as dfs, seo_audit
+    run = _load(client_id)
+    if not run or len(run.get("phrases") or []) > MAX_PHRASES:
+        raise ValueError("no stored comparison to read again")
+    spent = 0.0
+    for entry in run["phrases"]:
+        at = _now()
+        try:
+            got = dfs.compare_live(entry["phrase"], run.get("language") or "he")
+        except Exception as e:
+            entry["live_10"] = {"state": "error", "detail": f"{type(e).__name__}: {str(e)[:200]}", "at": at}
+            continue
+        spent += got.get("cost") if isinstance(got.get("cost"), (int, float)) else LISTED_USD["live_10"]
+        entry["live_10"] = {"state": "measured", "at": at, "at_israel": seo_audit.israel_time(at), "cost": got.get("cost"),
+                            "meta": got.get("meta"), "items": got.get("items"), "raw": got.get("raw"), "sent_again": True}
+    run["metered_cost_usd"] = round((run.get("metered_cost_usd") or 0) + spent, 5)
+    _store(client_id, run)
+    return view(client_id, run)
+
+
+def collect(client_id: int, again: bool = False) -> dict:
+    """One free look at every queued read that is not in yet. With `again`, every queued read is fetched anew from
+    the vendor by its task id (still free) - what recovers a run whose answers were read wrongly."""
     from core import dataforseo_connector as dfs, seo_audit
     run = _load(client_id)
     if not run:
@@ -101,7 +141,7 @@ def collect(client_id: int) -> dict:
     for entry in run.get("phrases") or []:
         for name in ("queue_10", "queue_100"):
             read = entry.get(name) or {}
-            if read.get("state") != "queued" or not read.get("id"):
+            if not read.get("id") or (read.get("state") != "queued" and not (again and read.get("state") == "measured")):
                 continue
             at = _now()
             try:
@@ -111,7 +151,7 @@ def collect(client_id: int) -> dict:
                 continue
             if got.get("ready"):
                 read.update(state="measured", collected_at=at, collected_at_israel=seo_audit.israel_time(at),
-                            meta=got.get("meta"), items=got.get("items"))
+                            meta=got.get("meta"), items=got.get("items"), raw=got.get("raw"))
             else:
                 read["last"] = {"at": at, "said": f'{got.get("code")}: {got.get("said")}', "waiting": bool(got.get("waiting"))}
     _store(client_id, run)
@@ -134,8 +174,18 @@ def view(client_id: int, run: dict = None) -> dict:
         hosts = {"main": domain, "own": [domain], "rows": [], "detail": type(e).__name__}
     out = dict(run, hosts=hosts, position_means="position among the organic results (the vendor's rank_group); "
                                                 "`absolute` is the place among all elements of the page (rank_absolute)")
-    out["phrases"] = [{**entry, **{name: ({**entry[name], "client": seo_audit.locate(entry[name].get("items"), domain, hosts)}
-                                         if (entry.get(name) or {}).get("state") == "measured" else entry.get(name)) for name in READS}}
-                      for entry in run.get("phrases") or []]
+    def shown(read: dict) -> dict:
+        # the whole answer stays in the store; the view says only that it is there
+        read = {**{k: v for k, v in (read or {}).items() if k != "raw"}, "raw_stored": isinstance((read or {}).get("raw"), dict)}
+        if read.get("state") == "measured":
+            items = read.get("items") or []
+            read["client"] = seo_audit.locate(items, domain, hosts)
+            read["addresses"] = {"elements": len(items), "with_host": sum(1 for i in items if i.get("domain")),
+                                 "organic": sum(1 for i in items if i.get("type") == "organic"),
+                                 "organic_with_host": sum(1 for i in items if i.get("type") == "organic" and i.get("domain")),
+                                 "organic_link_still_wrapped": sum(1 for i in items if i.get("type") == "organic"
+                                                                   and (i.get("unresolved") or i.get("host_from")))}
+        return read
+    out["phrases"] = [{**entry, **{name: shown(entry.get(name)) for name in READS}} for entry in run.get("phrases") or []]
     out["waiting"] = sum(1 for e in run.get("phrases") or [] for name in READS if (e.get(name) or {}).get("state") == "queued")
     return out

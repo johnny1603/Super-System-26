@@ -25,7 +25,7 @@ def body(items, **meta):
 
 # the page as the vendor describes it: an images block at 2 and a video block at 5 stand between the organic results
 PAGE = [{"type": "organic", "rank_group": 1, "rank_absolute": 1, "domain": "a.co.il", "url": "https://a.co.il/x", "title": "a"},
-        {"type": "images", "rank_group": 1, "rank_absolute": 2, "items": [{"type": "images_element", "source_url": f"https://{MAIN}/img-page"}]},
+        {"type": "images", "rank_group": 1, "rank_absolute": 2, "items": [{"type": "images_element", "url": f"https://{MAIN}/img.jpg"}]},
         {"type": "organic", "rank_group": 2, "rank_absolute": 3, "domain": MAIN, "url": f"https://{MAIN}/shoe", "title": "s"},
         {"type": "organic", "rank_group": 3, "rank_absolute": 4, "domain": "b.co.il", "url": "https://b.co.il/y", "title": "b"},
         {"type": "video", "rank_group": 1, "rank_absolute": 5, "items": [{"type": "video_element", "url": "https://www.youtube.com/watch?v=1"}]},
@@ -77,6 +77,115 @@ class TheRequest(unittest.TestCase):
                          (2, 3, MAIN, f"https://{MAIN}/shoe"))
         self.assertEqual(got["items"][4]["inside"][0]["domain"], "youtube.com")
         self.assertEqual((got["meta"]["se_domain"], got["meta"]["pages_count"]), ("google.co.il", 1))
+
+
+class TheVendorsDocumentedAnswer(unittest.TestCase):
+    """The reader against the vendor's DOCUMENTED field names (tests/fixtures/dataforseo_serp_advanced_documented.json)."""
+
+    def setUp(self):
+        import json
+        with open(os.path.join(ROOT, "tests", "fixtures", "dataforseo_serp_advanced_documented.json"), encoding="utf-8") as f:
+            self.body = json.load(f)
+        self.got = dfs.full_items(self.body)
+        self.by_type = {i["type"]: i for i in self.got["items"]}
+
+    def test_an_organic_result_has_its_host_address_type_both_ranks_and_page(self):
+        o = self.by_type["organic"]
+        self.assertEqual((o["domain"], o["url"]), ("t-mobile.com", "https://www.t-mobile.com/cell-phone/apple-iphone-12-pro"))
+        self.assertEqual((o["type"], o["position"], o["absolute"], o["page"]), ("organic", 1, 1, 1))
+        self.assertNotIn("inside", o)
+
+    def test_the_sites_an_ai_overview_refers_to_at_every_level(self):
+        inside = self.by_type["ai_overview"]["inside"]
+        refs = {(i["domain"], i["url"]) for i in inside if i["in"] == "references"}
+        self.assertEqual(refs, {("first-reference.example", "https://www.first-reference.example/article"),      # on an item
+                                ("second-reference.example", "https://second-reference.example/guide"),            # on a component
+                                ("third-reference.example", "https://www.third-reference.example/")})             # on the element
+        self.assertIn(("linked-site.example", "links"), {(i["domain"], i["in"]) for i in inside})
+        self.assertEqual(self.by_type["ai_overview"]["absolute"], 2)
+
+    def test_the_sites_inside_images_and_video(self):
+        self.assertEqual([(i["domain"], i["url"]) for i in self.by_type["images"]["inside"]],
+                         [("image-site.example", "https://www.image-site.example/photos/einstein.jpg")])
+        self.assertEqual([(i["domain"], i["title"]) for i in self.by_type["video"]["inside"]], [("youtube.com", "placeholder")])
+
+    def test_the_answers_own_description_of_the_read(self):
+        meta = self.got["meta"]
+        self.assertEqual((meta["se_domain"], meta["location_code"], meta["language_code"], meta["pages_count"], meta["items_count"]),
+                         ("google.com", 2840, "en", 1, 4))
+        self.assertEqual(meta["item_types"], ["ai_overview", "organic", "images", "video"])
+
+    def test_a_client_inside_an_ai_overview_is_a_note_and_never_position_two(self):
+        found = sa.locate(self.got["items"], "first-reference.example")
+        self.assertEqual(found["organic"], [])
+        self.assertEqual([(e["type"], e["absolute"], e["as"]) for e in found["elsewhere"]], [("ai_overview", 2, "references")])
+
+    def test_a_wrapped_link_is_named_by_the_displayed_address_and_says_so(self):
+        item = dict(self.body["tasks"][0]["result"][0]["items"][0], url="https://www.google.com/goto?url=TOKEN", domain="google.com")
+        got = dfs._element(item)
+        self.assertEqual((got["domain"], got["url"], got["host_from"]), ("t-mobile.com", None, "displayed_address"))
+        got = dfs._element(dict(item, breadcrumb=None))
+        self.assertEqual((got["domain"], got["unresolved"]), (None, "no_address"))         # never Google's own page, never a guess
+        self.assertEqual(sa.locate([dfs._element(item)], "t-mobile.com")["organic"][0]["host_from"], "displayed_address")
+
+
+class TheWholeAnswerIsKept(unittest.TestCase):
+    def setUp(self):
+        self.stored = {}
+        answer = body(PAGE, se_domain="google.co.il")
+        patches = [mock.patch.object(sc, "_store", lambda cid, run: self.stored.update(run=run)),
+                   mock.patch.object(sc, "_load", lambda cid: self.stored.get("run") or {}),
+                   mock.patch.object(sc, "_domain", lambda cid: MAIN),
+                   mock.patch.object(sm, "_known_hosts", lambda cid: []),
+                   mock.patch.object(sm, "_fetch_host", lambda url: (200, url, "")),
+                   mock.patch.object(dfs, "_send", lambda host, kind, task, client_id, **k: self.sent.append(kind) or
+                                     ({"status_code": 20000, "cost": 0.0006, "tasks": [{"status_code": 20100, "id": "aaaaaaaa-0001"}]}
+                                      if kind == "serp_post" else answer))]
+        self.sent = []
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_raw_body_is_stored_and_never_printed(self):
+        out = sc.start(27, ["x"])
+        self.assertEqual(self.stored["run"]["phrases"][0]["live_10"]["raw"]["tasks"][0]["result"][0]["se_domain"], "google.co.il")
+        self.assertNotIn("raw", out["phrases"][0]["live_10"])
+        self.assertTrue(out["phrases"][0]["live_10"]["raw_stored"])
+        sc.collect(27)
+        self.assertIn("raw", self.stored["run"]["phrases"][0]["queue_100"])
+
+    def test_a_wrongly_read_run_is_recovered_without_a_paid_call(self):
+        sc.start(27, ["x"])
+        sc.collect(27)
+        for name in sc.READS:                                              # as tonight's run: read wrongly, nothing kept whole
+            self.stored["run"]["phrases"][0][name].update(items=[{"type": "organic", "domain": None, "url": None}])
+        for name in ("queue_10", "queue_100"):
+            self.stored["run"]["phrases"][0][name].pop("raw")
+        self.sent.clear()
+        out = sc.collect(27, again=True)                                    # the queued answers, anew by task id
+        self.assertEqual(set(self.sent), {"serp_get_advanced"})             # the unbilled read only
+        self.assertEqual(out["phrases"][0]["queue_100"]["client"]["organic"][0]["position"], 2)
+        self.sent.clear()
+        out = sc.reparse(27)                                                # the live one from its stored whole answer
+        self.assertEqual(self.sent, [])
+        self.assertEqual(out["phrases"][0]["live_10"]["client"]["organic"][0]["position"], 2)
+        self.assertIn("serp_get_advanced", dfs.UNBILLED)
+
+    def test_only_the_live_reads_are_sent_again_and_only_with_the_typed_word(self):
+        sc.start(27, ["x"])
+        self.sent.clear()
+        sc.live_again(27)
+        self.assertEqual(self.sent, ["serp_advanced"])
+        server = _src("core", "api_server.py")
+        live = server.split('@app.post("/api/admin/serp-compare/{client_id}/live", dependencies=_admin_only)', 1)[1].split("\n@app.", 1)[0]
+        self.assertLess(live.index('req.confirm != "SPEND"'), live.index("serp_compare.live_again("))
+
+    def test_a_read_that_names_no_site_says_so(self):
+        self.stored["run"] = {"domain": MAIN, "phrases": [{"phrase": "x", "live_10": {"state": "measured", "items": [
+            {"type": "organic", "position": 1, "absolute": 1, "domain": None, "url": None, "unresolved": "no_address"}]}}]}
+        a = sc.view(27)["phrases"][0]["live_10"]["addresses"]
+        self.assertEqual((a["organic"], a["organic_with_host"], a["organic_link_still_wrapped"]), (1, 0, 1))
+        self.assertIn("CANNOT BE SAID", _src("scripts", "serp_compare.sh"))
 
 
 class TheComparison(unittest.TestCase):

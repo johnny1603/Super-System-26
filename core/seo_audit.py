@@ -429,11 +429,12 @@ def locate(items: list, domain: str, hosts: dict = None) -> dict:
         target = r.get("domain") or r.get("url")
         if r.get("type") == "organic":
             if r.get("position") and ours(target):
-                organic.append({"position": int(r["position"]), "absolute": r.get("absolute"), "host": _host(target), "url": r.get("url") or ""})
+                organic.append({"position": int(r["position"]), "absolute": r.get("absolute"), "host": _host(target), "url": r.get("url") or "",
+                                **({"host_from": r["host_from"]} if r.get("host_from") else {})})
             continue
         for inner in [r] + [i for i in r.get("inside") or [] if isinstance(i, dict)]:
             if ours(inner.get("domain") or inner.get("url")):
-                elsewhere.append({"type": r.get("type"), "absolute": r.get("absolute"),
+                elsewhere.append({"type": r.get("type"), "absolute": r.get("absolute"), "as": inner.get("in") or "the element itself",
                                   "host": _host(inner.get("domain") or inner.get("url")), "url": inner.get("url") or ""})
     return {"organic": sorted(organic, key=lambda o: o["position"]), "elsewhere": elsewhere}
 
