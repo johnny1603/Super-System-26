@@ -25,6 +25,9 @@ the work continues only where the missing part is not needed.
 
 Produces:
 - **Hosts**: every host that is the client's, each visited once: where it redirects, what canonical it declares.
+  A host in the results that only carries the client's name is the client's only when that visit ties it to the main
+  domain. A position is matched against EVERY host of the client. Pages showing under two hosts are a technical issue:
+  which host ranks, and whether the other redirects or declares a canonical to the main domain.
 - **Page inventory**: every indexable page from the full crawl, with its role (home, category, product, article, info)
   and the ONE topic it is responsible for. A topic read from the address rather than the title is marked so.
 - **Cannibalisation**: two or more pages responsible for the same topic, listed as an issue.
@@ -86,7 +89,8 @@ reads it against this document and asks: would a senior SEO sign this? It fails 
 4. a phrase with no measured volume;
 5. duplicate variants;
 6. a recommendation the system cannot execute on this site;
-7. a figure without a source and an Israel-time timestamp.
+7. a figure without a source and an Israel-time timestamp;
+8. a phrase that entered the audit because the site already appears for it, and came back as not in the results.
 
 A failed review blocks release and alerts the owner with the reasons. A review that could not run is a failed review.
 

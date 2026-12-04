@@ -7677,6 +7677,13 @@ def admin_request_timing_reset():
     request_timing.reset()
     return {"success": True}
 
+@app.get("/api/admin/seo-audit/raw/{client_id}", dependencies=_admin_only)
+def admin_seo_audit_raw(client_id: int):
+    # READ ONLY (scripts/seo_audit_raw.sh ID): what the stored audit holds per phrase, every host of the client found
+    # in it, and the request parameters of the queued read beside the live probe's. No vendor call.
+    from core import seo_audit
+    return {"success": True, "data": seo_audit.raw_view(client_id)}
+
 @app.get("/api/admin/seo-research/{client_id}", dependencies=_admin_only)
 def admin_seo_research(client_id: int):
     # READ ONLY (scripts/seo_research.sh ID): the stored research for the owner's approval - the business picture, the

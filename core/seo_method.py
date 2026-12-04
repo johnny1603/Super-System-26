@@ -127,13 +127,22 @@ def _fetch_host(url: str) -> tuple:
 CANONICAL = re.compile(r"<link[^>]+rel=[\"']canonical[\"'][^>]*href=[\"']([^\"']+)", re.IGNORECASE)
 
 
-def read_hosts(domain: str, known: list = None, crawled: list = None) -> dict:
+def same_name(domain: str, seen: list) -> list:
+    """Hosts in a results page that carry the client's own name on another domain (name.platform.app beside
+    name.co.il). CANDIDATES only: one is the client's only when a real visit ties it to the main domain."""
+    label = host_of(domain).split(".")[0]
+    return sorted({host_of(d) for d in seen or [] if host_of(d) and not _under(host_of(d), registrable(domain))
+                   and len(label) >= 4 and label in host_of(d).split(".")[:2]})
+
+
+def read_hosts(domain: str, known: list = None, crawled: list = None, candidates: list = None) -> dict:
     """Every host that is the client's: the main domain, the hosts we hold for their site and store, the hosts the
     crawl walked - each visited once: where it redirects, what canonical it declares. A host that could not be
     visited is listed as not measured, never dropped."""
     main = host_of(domain)
-    candidates = {}
-    for value, why in [(main, "main")] + [(k, "connected") for k in known or []] + [(c, "crawl") for c in crawled or []]:
+    same_named, candidates = list(candidates or []), {}
+    for value, why in ([(main, "main")] + [(k, "connected") for k in known or []] + [(c, "crawl") for c in crawled or []]
+                       + [(c, "same_name") for c in same_named]):
         host = host_of(value)
         if host and (why != "crawl" or _under(host, registrable(main)) or any(_under(host, s) for s in STAGING_SUFFIXES)):
             candidates.setdefault(host, why)
@@ -146,17 +155,21 @@ def read_hosts(domain: str, known: list = None, crawled: list = None) -> dict:
             status, final, html = _fetch_host(f"https://{host}/")
             found = CANONICAL.search(html or "")
             row.update(state=MEASURED, status_code=status, redirects_to=host_of(final) if host_of(final) != host else "",
-                       canonical_host=host_of(found.group(1)) if found else "")
+                       canonical_host=host_of(found.group(1)) if found else "",
+                       names_main=bool(main and host != main and main in str(html or "").lower()))
         except Exception as e:
             row.update(state=NOT_MEASURED, detail=type(e).__name__)
+        # a host that only shares the name is the client's ONLY when the visit ties it to the main domain
+        row["own"] = why != "same_name" or bool(row.get("state") == MEASURED and (
+            _under(row.get("redirects_to") or "\x00", main) or _under(row.get("canonical_host") or "\x00", main) or row.get("names_main")))
         rows.append(row)
-    own = sorted({r["host"] for r in rows} | {r["redirects_to"] for r in rows if r.get("redirects_to")})
+    own = sorted({r["host"] for r in rows if r["own"]} | {r["redirects_to"] for r in rows if r["own"] and r.get("redirects_to")})
     return {"main": main, "rows": rows, "own": own, "at": at, "at_israel": _israel(at), "source": "site_visit"}
 
 
 def is_own(domain: str, hosts: dict) -> bool:
     host = host_of(domain)
-    return any(_under(host, own) or _under(own, host) and own != registrable(own) for own in (hosts or {}).get("own") or []) or \
+    return any(_under(host, own) for own in (hosts or {}).get("own") or []) or \
         _under(host, registrable((hosts or {}).get("main") or "\x00"))
 
 

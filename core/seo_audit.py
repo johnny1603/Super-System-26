@@ -441,6 +441,7 @@ def _position_row(phrase: str, got: list, domain: str, at: str) -> dict:
     for r in got or []:
         if r.get("type"):
             kinds[str(r["type"])] = kinds.get(str(r["type"]), 0) + 1
+    row["read"] = {"items": len(got or []), "organic": len(organic), "hidden": len(blind)}
     row["serp"] = {"types": kinds, "urls": {str(int(r["position"])): str(r.get("url") or "")[:300] for r in readable
                                            if int(r["position"]) <= 10 and r.get("url")}}
     # WHO STANDS ABOVE THE SITE for this phrase: every readable domain placed better than it — all of the results we
@@ -465,7 +466,9 @@ def queue_positions(client_id: int, lang: str, phrases: list) -> list:
     for phrase in phrases:
         at = _now().isoformat()
         got, state, detail = _guarded(lambda p=phrase: dfs.queue_positions(p, lang, client_id=client_id, depth=POSITION_DEPTH))
-        task = {"phrase": phrase, "sent_at": at}
+        # the request as it was sent (never the phrase twice): what a later "why does this differ" needs
+        sent = {k: v for k, v in dfs._task("serp", keyword=phrase, language=lang, depth=POSITION_DEPTH).items() if k != "keyword"}
+        task = {"phrase": phrase, "sent_at": at, "sent": {**sent, "method": "queue", "priority": 1}}
         if state == MEASURED and (got or {}).get("id"):
             task.update(id=got["id"], cost=got.get("cost"))
         else:
@@ -488,6 +491,7 @@ def collect_positions(client_id: int, domain: str, tasks: list, final: bool) -> 
         got, state, detail = _guarded(lambda t=task: dfs.collect_positions(t["id"], client_id=client_id))
         if state == MEASURED and got.get("ready"):
             task["row"] = _position_row(task["phrase"], got.get("rows"), domain, at)
+            task["row"]["sent"] = task.get("sent") or {}
             task["collected_at"] = at
             continue
         waiting = state == MEASURED and (got.get("waiting") or got.get("code") is None)
@@ -507,13 +511,73 @@ def collect_positions(client_id: int, domain: str, tasks: list, final: bool) -> 
 
 # ─── Part 3: who is on page one ──────────────────────────────────────────────
 
+def apply_hosts(positions: list, hosts: dict, domain: str) -> list:
+    """THE MATCHER LOOKS FOR EVERY HOST OF THE CLIENT, not the main domain alone (client 27, 2026-12-04: the site was
+    indexed under its platform address, so the audit stored "not found in the first 100" for phrases it ranks 2nd
+    for, and listed its own platform address as another site). A row that did not find the main domain but found
+    another host of the client IS RANKING, under that host, and says so. The client's hosts leave the lists of
+    others. Returns what was seen of the client's other hosts: [{"host", "phrase", "position"}]."""
+    seen = []
+    for row in positions or []:
+        if "page_one" not in row:
+            continue
+        hits = sorted((h for h in (row.get("above") or []) + [{"domain": p["domain"], "position": p["position"]} for p in row["page_one"]]
+                       if h.get("domain") and not same_site(h["domain"], domain) and _is_own(h["domain"], hosts)),
+                      key=lambda h: h["position"])
+        for hit in {h["domain"]: h for h in reversed(hits)}.values():
+            seen.append({"host": hit["domain"], "phrase": row["phrase"], "position": hit["position"]})
+        if hits and (row.get("state") == "not_ranking" or (row.get("state") == "ranking" and hits[0]["position"] < row["position"])):
+            best = hits[0]
+            if row.get("state") == "ranking":
+                row["main_host_position"] = row["position"]
+            row.update(state="ranking", position=int(best["position"]), host=best["domain"], via_other_host=True,
+                       url=((row.get("serp") or {}).get("urls") or {}).get(str(best["position"]), ""))
+        elif row.get("state") == "ranking":
+            row.setdefault("host", _host(domain))
+        row["page_one"] = [p for p in row["page_one"] if not _is_own(p["domain"], hosts) or same_site(p["domain"], domain)]
+        if "above" in row:
+            limit = row.get("position") or POSITION_DEPTH + 1
+            row["above"] = [h for h in row["above"] if not _is_own(h["domain"], hosts) and h["position"] < limit]
+    return seen
+
+
+def build_two_hosts(domain: str, hosts: dict, positions: list, seen: list) -> dict:
+    """A TECHNICAL ISSUE when the client's pages show in the results under two hosts: which host ranks for what, and
+    whether the other host redirects or declares a canonical to the main domain - from the real visit in `hosts`."""
+    at = _now().isoformat()
+    ranking = {}
+    for row in positions or []:
+        if row.get("state") == "ranking":
+            entry = ranking.setdefault(row.get("host") or _host(domain), {"host": row.get("host") or _host(domain), "phrases": [], "best": row["position"]})
+            entry["phrases"].append(row["phrase"])
+            entry["best"] = min(entry["best"], row["position"])
+    others = sorted({s["host"] for s in seen})
+    visits = {r["host"]: r for r in (hosts or {}).get("rows") or []}
+    main = _host(domain)
+    return {"state": MEASURED, "source": "search_results", "at": at, "at_israel": israel_time(at), "issue": bool(others),
+            "ranking_hosts": sorted(ranking.values(), key=lambda e: e["best"]),
+            "seen_under_other_hosts": seen,
+            "other_hosts": [{"host": h, "visited": (visits.get(h) or {}).get("state") == MEASURED,
+                             "redirects_to_main": same_site((visits.get(h) or {}).get("redirects_to") or "-", main) if (visits.get(h) or {}).get("state") == MEASURED else None,
+                             "canonical_to_main": same_site((visits.get(h) or {}).get("canonical_host") or "-", main) if (visits.get(h) or {}).get("state") == MEASURED else None,
+                             "source": "site_visit", "at": (visits.get(h) or {}).get("at") or at,
+                             "at_israel": (visits.get(h) or {}).get("at_israel") or israel_time(at)} for h in others],
+            "unconfirmed_same_name": [r["host"] for r in (hosts or {}).get("rows") or [] if r.get("seen_in") == "same_name" and not r.get("own")]}
+
+
 def _is_own(candidate: str, hosts: dict) -> bool:
     from core import seo_method
     return bool(hosts) and seo_method.is_own(candidate, hosts)
 
 
-def build_page_one(client_id: int, domain: str, positions: list, hosts: dict = None) -> dict:
+def build_page_one(client_id: int, domain: str, positions: list, hosts: dict = None, phrases: list = None) -> dict:
     checked = [r for r in positions if "page_one" in r]          # every phrase whose results page was really read
+    read = checked
+    if phrases is not None:
+        # a domain's count stands only on phrases people are MEASURED to search (a phrase with no measured volume
+        # would let a site "hold the first page" of searches nobody makes)
+        measured = {_norm(p["phrase"]) for p in phrases if (p.get("volume") or {}).get("state") == MEASURED and (p["volume"].get("value") or 0) > 0}
+        checked = [r for r in checked if _norm(r["phrase"]) in measured]
     tally = {}
     for row in checked:
         for hit in row.get("page_one") or []:
@@ -527,13 +591,31 @@ def build_page_one(client_id: int, domain: str, positions: list, hosts: dict = N
     believed = _believed(client_id)
     on_page_one = set(tally)
     named = [b for b in believed if b["domain"]]
-    return {"state": MEASURED if checked else NO_DATA, "at": _now().isoformat(), "source": "search_results",
-            "phrases_checked": len(checked), "actual": actual, "believed": believed,
+    return {"state": MEASURED if read else NO_DATA, "at": _now().isoformat(), "source": "search_results",
+            "phrases_checked": len(read), "phrases_counted": len(checked), "actual": actual, "believed": believed,
             # platforms and marketplaces on the first page: listed here, never among the competitors
-            "platforms": sorted(d for d in tally if not comparable(d)),
-            "hidden": sum(r.get("page_one_hidden") or 0 for r in checked),      # first-page rows with no readable address
+            "platforms": _platform_rows(tally, len(checked)),
+            "counted_over": "phrases with a measured search volume" if phrases is not None else "every phrase read",
+            "hidden": sum(r.get("page_one_hidden") or 0 for r in read),         # first-page rows with no readable address
             "believed_not_on_page_one": [b for b in named if not any(same_site(d, b["domain"]) for d in on_page_one)],
             "actual_not_named": [a for a in actual if not any(same_site(a["domain"], b["domain"]) for b in named)]}
+
+
+def _platform_rows(tally: dict, of: int) -> list:
+    """Platforms on the first page, the subdomains of one platform as ONE row (fr.pinterest.com + ar.pinterest.com)."""
+    from core import seo_method
+    merged = {}
+    for name, entry in tally.items():
+        if comparable(name):
+            continue
+        site = seo_method.registrable(name)
+        row = merged.setdefault(site, {"domain": site, "phrases": set(), "best": entry["best"], "hosts": set(),
+                                       "kind": seo_method.result_kind(name)})
+        row["phrases"] |= entry["phrases"]
+        row["hosts"].add(name)
+        row["best"] = min(row["best"], entry["best"])
+    return sorted(({"domain": r["domain"], "kind": r["kind"], "phrases": len(r["phrases"]), "of": of, "best": r["best"],
+                    "hosts": sorted(r["hosts"])} for r in merged.values()), key=lambda r: (-r["phrases"], r["best"], r["domain"]))
 
 
 def build_above(domain: str, positions: list) -> dict:
@@ -1131,7 +1213,14 @@ def _own_hosts(client_id: int, domain: str, pages: list) -> dict:
         known = seo_method._known_hosts(client_id)
     except Exception:
         known = []
-    return seo_method.read_hosts(domain, known, [p.get("url") for p in pages or []])
+    return seo_method.read_hosts(domain, known, [p.get("url") for p in pages or []], seo_method.same_name(domain, _results_seen))
+
+
+_results_seen = []      # the domains of the results pages being finished (set by _finish for the hosts read)
+
+
+def _seen_domains(positions: list) -> list:
+    return sorted({h["domain"] for r in positions or [] for h in (r.get("above") or []) + (r.get("page_one") or []) if h.get("domain")})
 
 
 def _finish(client_id: int, pending: dict) -> dict:
@@ -1144,13 +1233,16 @@ def _finish(client_id: int, pending: dict) -> dict:
     with cost_action("seo_audit", f"seo-audit-{client_id}"):
         audit["site_crawl"] = build_site_crawl(client_id, domain, pending.get("crawl"))
         try:
+            _results_seen[:] = _seen_domains(audit["positions"])
             audit["hosts"] = _own_hosts(client_id, domain, audit["site_crawl"]["pages"])
         except Exception as e:
             audit["hosts"] = {"main": domain, "own": [domain], "rows": [], "state": ERROR, "detail": type(e).__name__}
-        audit["page_one"] = build_page_one(client_id, domain, audit["positions"], audit["hosts"])
+        other_hosts_seen = apply_hosts(audit["positions"], audit["hosts"], domain)
+        audit["page_one"] = build_page_one(client_id, domain, audit["positions"], audit["hosts"], (audit["phrases"] or {}).get("rows"))
         audit["above"] = build_above(domain, audit["positions"])
         audit["above"]["rows"] = [r for r in audit["above"]["rows"] if not _is_own(r["domain"], audit["hosts"])]
         audit["technical"] = build_technical(client_id, domain, audit["positions"], deadline, audit["site_crawl"]["pages"])
+        audit["technical"]["two_hosts"] = build_two_hosts(domain, audit["hosts"], audit["positions"], other_hosts_seen)
         audit["backlinks"] = build_backlinks(client_id, domain, audit["page_one"], audit["above"])
         # Real impressions and clicks are Search Console's. Until it is connected this says so and estimates nothing.
         audit["search_console"] = fig(NOT_CONNECTED, source="search_console")
@@ -1806,6 +1898,57 @@ def _day(iso: str, lang: str) -> str:
         return str(iso)
     sep = "." if lang == "ru" else "/"
     return f"{d.day:02d}{sep}{d.month:02d}{sep}{d.year}"
+
+
+def _held(client_id: int) -> dict:
+    rows = (_db().table("app_settings").select("value").eq("key", f"{HELD_PREFIX}{int(client_id)}").limit(1).execute().data or [])
+    return rows[0].get("value") if rows and isinstance(rows[0].get("value"), dict) else {}
+
+
+def raw_view(client_id: int) -> dict:
+    """OWNER ONLY, READS ONLY (scripts/seo_audit_raw.sh): what each audited phrase's stored results hold - how many
+    results came back, the first ten hosts, every result under ANY host of the client with its position, and the
+    request that was sent beside the request the live probe sends. No vendor call; the hosts are visited once each."""
+    from core import dataforseo_connector as dfs, seo_method
+    out = {"client_id": client_id, "audits": []}
+    for name, audit in (("released", (stored(client_id) or {}).get("latest") or {}), ("held_by_review", _held(client_id))):
+        if not audit:
+            continue
+        domain, lang = audit.get("domain") or "", audit.get("language") or "he"
+        try:
+            hosts = seo_method.read_hosts(domain, seo_method._known_hosts(client_id), [],
+                                          seo_method.same_name(domain, _seen_domains(audit.get("positions"))))
+        except Exception as e:
+            hosts = {"main": domain, "own": [domain], "rows": [], "detail": type(e).__name__}
+        origin = {_norm(p["phrase"]): p for p in (audit.get("phrases") or {}).get("rows") or []}
+        named = set(seo_method.same_name(domain, _seen_domains(audit.get("positions"))))
+        rows = []
+        for row in audit.get("positions") or []:
+            phrase = row.get("phrase")
+            urls = (row.get("serp") or {}).get("urls") or {}
+            everything = (row.get("above") or []) + [{"domain": p["domain"], "position": p["position"]} for p in row.get("page_one") or []]
+            own = sorted({(h["position"], h["domain"]) for h in everything if seo_method.is_own(h["domain"], hosts)}
+                         | ({(row["position"], row.get("host") or _host(domain))} if row.get("state") == "ranking" else set()))
+            as_queue = {k: v for k, v in dfs._task("serp", keyword=phrase, language=lang, depth=POSITION_DEPTH).items() if k != "keyword"}
+            as_live = {k: v for k, v in dfs._task("serp", keyword=phrase, language=lang).items() if k != "keyword"}
+            rows.append({"phrase": phrase, "origin": (origin.get(_norm(phrase)) or {}).get("origin"),
+                         "volume": ((origin.get(_norm(phrase)) or {}).get("volume") or {}).get("value"),
+                         "state": row.get("state"), "position": row.get("position"), "detail": row.get("detail"),
+                         "read": row.get("read") or "not stored for this audit (stored from 2026-12-05 on)",
+                         "domains_above_stored": len(row.get("above") or []),
+                         "first_ten": [{"position": p["position"], "host": p["domain"], "url": urls.get(str(p["position"]), "not stored")}
+                                       for p in row.get("page_one") or []],
+                         "client_hosts_found": [{"position": p, "host": h} for p, h in own],
+                         # a host that carries the client's name on another domain, whether or not the visit tied it
+                         "same_name_hosts_found": sorted(({"position": h["position"], "host": h["domain"]} for h in everything
+                                                          if h["domain"] in named), key=lambda h: h["position"]),
+                         "sent": row.get("sent") or "not stored for this audit (stored from 2026-12-05 on)",
+                         "queue_request_now": {**as_queue, "method": "queue (task_post, priority 1)"},
+                         "live_probe_request_now": {**as_live, "method": "live"},
+                         "not_sent_by_either": "device, os and search-engine domain are not sent: the vendor's defaults apply to both"})
+        out["audits"].append({"which": name, "built_at_israel": audit.get("built_at_israel") or audit.get("built_at"), "domain": domain,
+                              "language": lang, "hosts": hosts, "phrases": rows})
+    return out
 
 
 def status(client_id: int) -> dict:

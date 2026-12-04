@@ -1053,6 +1053,12 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   competitors (`seo_audit.comparable`), the client's other hosts neither. An audience reaches other agents only once
   the client confirmed it (`client_knowledge` `confirmed_audiences`). Owner: `scripts/seo_research.sh ID [run]`.
   Never run live. `tests/test_seo_method.py`.
+  **The position matcher looks for EVERY host of the client** (`seo_audit.apply_hosts`; client 27's audit of 2026-12-04
+  stored not-found for phrases the site ranks for, and listed its own platform address as another site): a name-sharing
+  host counts only when a real visit ties it to the main domain; two hosts in the results = `technical.two_hosts`. A
+  `found` phrase stored as not ranking fails the review. First-page counts stand on phrases with a measured volume;
+  one platform's subdomains are one row. Owner diagnosis, reads only: `scripts/seo_audit_raw.sh ID`. The dashboard
+  never starts a new report on one click when the last audit is under 7 days old. `tests/test_seo_two_hosts.py`.
 - **A client page never waits for a third party (2026-12-05, docs/PAGE-SPEED.md)**: `core/stored_read.read` returns the
   last value with the time it was read and refreshes ONCE behind the page (memory only; no value yet = `not_measured`,
   never a guess; a failed refresh keeps the old value under its OLD time). The page draws that time in Israel time

@@ -528,13 +528,15 @@ class SourceDiscipline(Base):
 class PageOneAndLinks(Base):
     def test_the_real_occupants_beside_the_ones_the_client_named(self):
         one = sa.run(27)["page_one"]
-        self.assertEqual([(a["domain"], a["phrases"]) for a in one["actual"][:2]], [("bigshoes.co.il", 3), ("bridal.co.il", 3)])
+        self.assertEqual([(a["domain"], a["phrases"], a["of"]) for a in one["actual"][:2]],
+                         [("bigshoes.co.il", 2, 2), ("bridal.co.il", 2, 2)])     # counted over the two phrases with a measured volume
+        self.assertEqual((one["phrases_checked"], one["phrases_counted"]), (4, 2))
         self.assertNotIn("noa-shoes.co.il", [a["domain"] for a in one["actual"]])
         self.assertNotIn("ads.co.il", [a["domain"] for a in one["actual"]])                 # a paid result is not an occupant
         self.assertEqual([b["domain"] for b in one["believed_not_on_page_one"]], ["lily-studio.co.il"])
         # a marketplace on the first page is listed, never a competitor (docs/SEO-METHOD.md)
         self.assertEqual([a["domain"] for a in one["actual_not_named"]], ["bigshoes.co.il"])
-        self.assertEqual(one["platforms"], ["zap.co.il"])
+        self.assertEqual([(p["domain"], p["kind"]) for p in one["platforms"]], [("zap.co.il", "marketplace")])
         lines = next(s for s in sa.client_view(27)["sections"] if s["key"] == "page_one")["lines"]
         self.assertIn("סטודיו לילי", lines[0])
         self.assertIn("bigshoes.co.il", lines[1])
