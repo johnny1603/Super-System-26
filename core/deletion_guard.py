@@ -42,7 +42,7 @@ PROGRESS_PREFIX = "client_deletion:"
 # the same rows client_deletion._settings_keys clears
 CLIENT_SETTING_PREFIXES = ("client_settings:", "gtm_token:", "gads_token:", "tiktok_grant:",
                            "php_exposure:", "creative_tools:", "drive_storage:", "drive_usage:",
-                           "media_seen:", "branding:", "brand_kit:", "seo_report:", "seo_audit:", "seo_audit_pending:", "seo_audit_held:", "seo_research:", "client_services:", "content_plan:", "social_queue:", "post_drafts:", "slide_templates:", "drive_folders:", "drive_assets:", "drive_assets_lock:", "asset_feedback:", "brand_brief:", "governance:", "media_library:", "media_deletions:", "working_copies:", "pose_approvals:", "business_avatars:", "media_orders:", "google_page:", "target_inputs:", "conversion_measurement:", "search_reports:", "intake_reset:", "domain_key:", "reported_sales:", "campaign_watch:",
+                           "media_seen:", "branding:", "brand_kit:", "seo_report:", "seo_audit:", "seo_audit_pending:", "seo_audit_held:", "seo_research:", "serp_compare:", "client_services:", "content_plan:", "social_queue:", "post_drafts:", "slide_templates:", "drive_folders:", "drive_assets:", "drive_assets_lock:", "asset_feedback:", "brand_brief:", "governance:", "media_library:", "media_deletions:", "working_copies:", "pose_approvals:", "business_avatars:", "media_orders:", "google_page:", "target_inputs:", "conversion_measurement:", "search_reports:", "intake_reset:", "domain_key:", "reported_sales:", "campaign_watch:",
                            "avatar_photos:", "invite_resume:", "quarter_goals:",
                            "organic_plan:", "competitor_watch:", "production_progress:", "manager_initiative:")
 

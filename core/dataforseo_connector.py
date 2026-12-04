@@ -51,6 +51,10 @@ ENDPOINTS = {
     # THE QUEUE (the vendor's standard method): a task is posted, its results are collected later. Billed on posting.
     "serp_post": "/serp/google/organic/task_post",
     "serp_get": "/serp/google/organic/task_get/regular/{id}",    # GET, not charged
+    # EVERY element of the page with its type (images, video, products, questions, local...): the owner's controlled
+    # comparison only (core/serp_compare). Vendor docs read 2026-12-05; NOT YET RUN LIVE.
+    "serp_advanced": "/serp/google/organic/live/advanced",
+    "serp_get_advanced": "/serp/google/organic/task_get/advanced/{id}",   # GET, not charged
     # THE SITE CRAWL (vendor docs read 2026-12-04; NOT YET RUN LIVE): a task is posted with a page cap, the vendor
     # crawls on its own time, the results are read later. Billed per crawled page, on the posted task only.
     "crawl_post": "/on_page/task_post",
@@ -67,7 +71,7 @@ ENDPOINTS = {
 # THE RULE, whatever the method: a row that is still wrapped is never reported as Google's and never guessed —
 # it keeps its position and title and gets url None, domain None and `unresolved` (`mark_wrapped`).
 GOTO = re.compile(r"^https?://(?:www\.)?google\.[a-z.]+/goto\?", re.IGNORECASE)
-GET_KINDS = ("coverage", "user_data", "serp_get", "crawl_summary")
+GET_KINDS = ("coverage", "user_data", "serp_get", "serp_get_advanced", "crawl_summary")
 # the vendor's docs say these are not charged; a cost that comes back anyway is counted and said
 UNBILLED = GET_KINDS + ("crawl_pages", "crawl_links")
 # The vendor's pricing page, read 2026-12-04: a basic crawl (no JavaScript, no resources) is billed per crawled page.
@@ -84,6 +88,11 @@ ROW_LIMIT = 100
 ISRAEL = 2376          # DataForSEO location_code
 MAX_KEYWORDS_PER_CALL = 50
 SERP_DEPTH = 10        # one results page: a deeper read is billed per page
+# SENT EXPLICITLY IN EVERY RESULTS READ, live and queued alike (2026-12-05), so no read stands on a default. Per the
+# vendor's docs the default device is desktop, and the search-engine domain is otherwise chosen by the vendor from
+# the location and the language.
+SERP_DEVICE = "desktop"
+SERP_SE_DOMAIN = "google.co.il"
 TIMEOUT_SECONDS = 60
 # Search volumes in these languages are Google Keyword Planner's (the client's own account), never this vendor's.
 PLANNER_LANGUAGES = ("he",)
@@ -254,7 +263,7 @@ def _task(kind: str, **p) -> dict:
         return {"keywords": p["keywords"], "location_code": ISRAEL, "language_code": language}
     if kind == "serp":
         return {"keyword": str(p["keyword"])[:700], "location_code": ISRAEL, "language_code": language,
-                "depth": int(p.get("depth") or SERP_DEPTH)}
+                "device": SERP_DEVICE, "se_domain": SERP_SE_DOMAIN, "depth": int(p.get("depth") or SERP_DEPTH)}
     if kind == "onpage":
         return {"url": p["url"]}
     if kind == "ranked_keywords":
@@ -294,8 +303,13 @@ def _parse(kind: str, body: dict):
         return {str(i.get("keyword")): {"volume": i.get("search_volume"), "competition": i.get("competition")}
                 for i in _results(body) if i.get("keyword")}
     if kind == "serp":
-        return [{"position": r.get("rank_absolute"), "type": r.get("type"), "domain": r.get("domain"), "url": r.get("url"),
-                 "title": r.get("title")} for r in _rows(body)]
+        # POSITION = the place among the results of the same type (the vendor's rank_group): for an organic result,
+        # its place among the organic results. `absolute` = its place among ALL the elements of the page
+        # (rank_absolute), kept beside it. Until 2026-12-05 the absolute one was stored as the position, which is why
+        # stored lists had holes (the elements between were not organic). docs/SEO-METHOD.md.
+        return [{"position": r.get("rank_group") if isinstance(r.get("rank_group"), int) else r.get("rank_absolute"),
+                 "absolute": r.get("rank_absolute"), "page": r.get("page"), "type": r.get("type"), "domain": r.get("domain"),
+                 "url": r.get("url"), "title": r.get("title")} for r in _rows(body)]
     if kind == "onpage":
         rows = _rows(body)
         first = rows[0] if rows else {}
@@ -313,6 +327,52 @@ def _parse(kind: str, body: dict):
                         "url": item.get("url")})
         return out
     raise ValueError(kind)
+
+
+def _element(r: dict, nested: bool = False) -> dict:
+    """One element of a results page as the comparison stores it: type, both rank fields, host, full address."""
+    inner = r.get("expanded_element") if isinstance(r.get("expanded_element"), list) else []
+    url = str(r.get("url") or r.get("source_url") or next((i.get("url") for i in inner if isinstance(i, dict) and i.get("url")), "") or "")
+    wrapped = bool(GOTO.match(url))
+    out = {"type": r.get("type"), "position": r.get("rank_group"), "absolute": r.get("rank_absolute"), "page": r.get("page"),
+           "domain": None if wrapped else (_site_of(url) or r.get("domain") or None), "url": None if wrapped else (url[:600] or None),
+           "title": str(r.get("title") or "")[:160]}
+    if wrapped:
+        out["unresolved"] = "no_address"
+    if nested:
+        inside = [_element(i) for i in (r.get("items") or []) if isinstance(i, dict)][:60]
+        if inside:
+            out["inside"] = inside
+    return out
+
+
+def full_items(body: dict) -> dict:
+    """EVERYTHING a results answer holds: the answer's own description of the read (search-engine domain, location,
+    language, the address it checked, pages read) and every element, whatever its type, with what is inside it."""
+    result = _results(body)
+    first = result[0] if result else {}
+    return {"meta": {k: first.get(k) for k in ("keyword", "se_domain", "location_code", "language_code", "check_url", "datetime",
+                                               "item_types", "se_results_count", "pages_count", "items_count")},
+            "items": [_element(r, nested=True) for r in first.get("items") or [] if isinstance(r, dict)]}
+
+
+def compare_live(keyword: str, language: str = "he") -> dict:
+    """The owner's comparison: ONE live read of the first page with every element. {"cost", "meta", "items"}."""
+    body = _send("live", "serp_advanced", _task("serp", keyword=keyword, language=language, depth=SERP_DEPTH), None)
+    return {"cost": cost_of(body), **full_items(body)}
+
+
+def compare_collect(task_id: str) -> dict:
+    """The owner's comparison: one look (not charged) at a queued read, every element of it."""
+    if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", str(task_id or "")):
+        raise ValueError("not a task id")
+    body = _send("live", "serp_get_advanced", None, None, path=ENDPOINTS["serp_get_advanced"].format(id=task_id), check=False)
+    first = ((body or {}).get("tasks") or [{}])[0]
+    code = first.get("status_code") or (body or {}).get("status_code")
+    if (body or {}).get("status_code") == OK and first.get("status_code") == OK:
+        return {"ready": True, **full_items(body)}
+    return {"ready": False, "code": code, "waiting": code in QUEUE_WAITING,
+            "said": str(first.get("status_message") or (body or {}).get("status_message") or "no readable answer")}
 
 
 def _work(kind: str, client_id, **p):
@@ -539,7 +599,7 @@ def probe_call(kind: str, host: str = "sandbox", **p) -> dict:
     the setting. `host` "sandbox" = dummy data, free; "live" = real money, and
     it passes the same ceiling as everything else (counted as internal).
     {"data", "cost", "items"}; raises NotSent / Refused / Disabled."""
-    if host not in HOSTS or kind in UNBILLED or kind not in ENDPOINTS:
+    if host not in HOSTS or kind in UNBILLED or kind not in ENDPOINTS or kind in ("serp_advanced", "serp_post"):
         raise ValueError(f"{kind} on {host}")
     if kind == "search_volume" and (p.get("language") or "he") in PLANNER_LANGUAGES:
         raise WrongSource("Hebrew search volumes are never read here, not even to try it")

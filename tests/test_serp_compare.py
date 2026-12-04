@@ -1,0 +1,171 @@
+"""What "position" means, the one matcher, the explicit request, and the owner's small paid comparison."""
+import os
+import sys
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from core import dataforseo_connector as dfs, seo_audit as sa, seo_method as sm, serp_compare as sc      # noqa: E402
+
+AT = "2026-12-05T08:00:00+00:00"
+MAIN, PLATFORM = "shin-se-kai.co.il", "shin-se-kai.mymvn.app"
+HOSTS = {"main": MAIN, "own": [MAIN, PLATFORM]}
+
+
+def _src(*parts) -> str:
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def body(items, **meta):
+    return {"status_code": 20000, "cost": 0.002, "tasks": [{"status_code": 20000, "result": [{**meta, "items": items}]}]}
+
+
+# the page as the vendor describes it: an images block at 2 and a video block at 5 stand between the organic results
+PAGE = [{"type": "organic", "rank_group": 1, "rank_absolute": 1, "domain": "a.co.il", "url": "https://a.co.il/x", "title": "a"},
+        {"type": "images", "rank_group": 1, "rank_absolute": 2, "items": [{"type": "images_element", "source_url": f"https://{MAIN}/img-page"}]},
+        {"type": "organic", "rank_group": 2, "rank_absolute": 3, "domain": MAIN, "url": f"https://{MAIN}/shoe", "title": "s"},
+        {"type": "organic", "rank_group": 3, "rank_absolute": 4, "domain": "b.co.il", "url": "https://b.co.il/y", "title": "b"},
+        {"type": "video", "rank_group": 1, "rank_absolute": 5, "items": [{"type": "video_element", "url": "https://www.youtube.com/watch?v=1"}]},
+        {"type": "organic", "rank_group": 4, "rank_absolute": 6, "domain": "c.co.il", "url": "https://c.co.il/z", "title": "c"}]
+
+
+class WhatPositionMeans(unittest.TestCase):
+    def test_position_is_the_place_among_the_organic_results(self):
+        rows = [r for r in dfs._parse("serp", body(PAGE)) if r["type"] == "organic"]
+        self.assertEqual([(r["position"], r["absolute"]) for r in rows], [(1, 1), (2, 3), (3, 4), (4, 6)])   # no holes
+        row = sa._position_row("x", dfs.mark_wrapped(dfs._parse("serp", body(PAGE))), MAIN, AT)
+        self.assertEqual((row["state"], row["position"]), ("ranking", 2))
+        self.assertEqual([p["position"] for p in row["page_one"]], [1, 2, 3, 4])
+
+    def test_inside_another_element_is_a_note_and_never_a_position(self):
+        items = dfs.full_items(body([PAGE[0], PAGE[1], PAGE[3]]))["items"]
+        found = sa.locate(items, MAIN)
+        self.assertEqual(found["organic"], [])
+        self.assertEqual([(e["type"], e["host"], e["absolute"]) for e in found["elsewhere"]], [("images", MAIN, 2)])
+
+    def test_one_matcher_for_the_audit_the_live_check_and_the_comparison(self):
+        audit = _src("core", "seo_audit.py")
+        self.assertIn("found = locate([r for r in got or [] if r not in blind], domain)", audit.split("def _position_row(", 1)[1].split("\ndef ", 1)[0])
+        self.assertIn("seo_audit.locate(", _src("core", "serp_compare.py"))
+        self.assertEqual(audit.count("def locate("), 1)
+        found = sa.locate(dfs.full_items(body([{**PAGE[0], "url": f"https://{PLATFORM}/p"}, PAGE[2]]))["items"], MAIN, HOSTS)
+        self.assertEqual([(o["host"], o["position"]) for o in found["organic"]], [(PLATFORM, 1), (MAIN, 2)])     # every host of the client
+        self.assertIn("**Position is the place among the organic results.**", _src("docs", "SEO-METHOD.md"))
+
+
+class TheRequest(unittest.TestCase):
+    def test_device_and_search_engine_domain_are_sent_the_same_live_and_queued(self):
+        live = dfs._task("serp", keyword="x", language="he")
+        queued = dfs._task("serp", keyword="x", language="he", depth=100)
+        for task in (live, queued):
+            self.assertEqual((task["device"], task["se_domain"], task["location_code"], task["language_code"]),
+                             ("desktop", "google.co.il", 2376, "he"))
+        self.assertEqual({k for k in live if live[k] != queued[k]}, {"depth"})
+        sent = []
+        with mock.patch.object(dfs, "_send", lambda host, kind, task, client_id, **k: sent.append((kind, task)) or body(PAGE)):
+            dfs.compare_live("x")
+        self.assertEqual((sent[0][0], sent[0][1]["device"], sent[0][1]["se_domain"]), ("serp_advanced", "desktop", "google.co.il"))
+
+    def test_every_element_is_kept_with_its_type_both_ranks_host_and_address(self):
+        got = dfs.full_items(body(PAGE, se_domain="google.co.il", check_url="https://google.co.il/search?q=x", pages_count=1, items_count=6,
+                                  item_types=["organic", "images", "video"]))
+        self.assertEqual([i["type"] for i in got["items"]], ["organic", "images", "organic", "organic", "video", "organic"])
+        self.assertEqual((got["items"][2]["position"], got["items"][2]["absolute"], got["items"][2]["domain"], got["items"][2]["url"]),
+                         (2, 3, MAIN, f"https://{MAIN}/shoe"))
+        self.assertEqual(got["items"][4]["inside"][0]["domain"], "youtube.com")
+        self.assertEqual((got["meta"]["se_domain"], got["meta"]["pages_count"]), ("google.co.il", 1))
+
+
+class TheComparison(unittest.TestCase):
+    def setUp(self):
+        self.stored, self.calls = {}, []
+        patches = [mock.patch.object(sc, "_store", lambda cid, run: self.stored.update(run=run)),
+                   mock.patch.object(sc, "_load", lambda cid: self.stored.get("run") or {}),
+                   mock.patch.object(sc, "_domain", lambda cid: MAIN),
+                   mock.patch.object(sm, "_known_hosts", lambda cid: []),
+                   mock.patch.object(sm, "_fetch_host", lambda url: (200, url, "")),
+                   mock.patch.object(dfs, "probe_queue", lambda p, lang, depth: self.calls.append(("queue", p, depth)) or {"id": f"aaaaaaaa-{depth:04d}", "cost": 0.0006 * depth / 10}),
+                   mock.patch.object(dfs, "compare_live", lambda p, lang: self.calls.append(("live", p, 10)) or {"cost": 0.002, **dfs.full_items(body(PAGE))}),
+                   mock.patch.object(dfs, "compare_collect", lambda task_id: {"ready": True, **dfs.full_items(body(PAGE))})]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_three_phrases_cost_under_the_ceiling_and_a_fourth_is_refused_before_anything_is_sent(self):
+        self.assertEqual(sc.listed_cost(3), 0.0258)
+        self.assertLess(sc.listed_cost(sc.MAX_PHRASES), sc.CEILING_USD)
+        with self.assertRaises(ValueError):
+            sc.start(27, ["a", "b", "c", "d"])
+        with self.assertRaises(ValueError):
+            sc.start(27, [])
+        self.assertEqual(self.calls, [])
+
+    def test_each_phrase_is_read_three_ways_and_laid_side_by_side(self):
+        out = sc.start(27, ["נעל בעיצוב אישי"])
+        self.assertEqual(sorted(self.calls), [("live", "נעל בעיצוב אישי", 10), ("queue", "נעל בעיצוב אישי", 10), ("queue", "נעל בעיצוב אישי", 100)])
+        entry = out["phrases"][0]
+        self.assertEqual((entry["live_10"]["state"], entry["queue_10"]["state"], entry["queue_100"]["state"]), ("measured", "queued", "queued"))
+        self.assertEqual(entry["live_10"]["client"]["organic"][0]["position"], 2)
+        self.assertEqual((out["waiting"], out["metered_cost_usd"]), (2, 0.0086))
+        out = sc.collect(27)
+        self.assertEqual(out["waiting"], 0)
+        self.assertEqual([out["phrases"][0][n]["client"]["organic"][0]["position"] for n in sc.READS], [2, 2, 2])
+        self.assertEqual(len(out["phrases"][0]["queue_100"]["items"]), 6)                     # every element, not the organic ones only
+
+    def test_sending_stops_at_the_ceiling(self):
+        with mock.patch.object(sc, "CEILING_USD", 0.007), mock.patch.object(sc, "listed_cost", lambda n: 0.0):
+            entry = sc.start(27, ["a"])["phrases"][0]
+        self.assertEqual((entry["queue_100"]["state"], entry["queue_10"]["state"], entry["live_10"]["state"]), ("queued", "queued", "not_sent"))
+
+    def test_real_money_needs_the_typed_word_and_the_data_leaves_with_the_client(self):
+        server = _src("core", "api_server.py")
+        start = server.split('@app.post("/api/admin/serp-compare/{client_id}/start", dependencies=_admin_only)', 1)[1].split("\n@app.", 1)[0]
+        self.assertLess(start.index('req.confirm != "SPEND"'), start.index("serp_compare.start("))
+        script = _src("scripts", "serp_compare.sh")
+        self.assertIn("load_admin_key", script)
+        self.assertIn('"${3:-}" != "SPEND"', script)
+        for name in ("client_deletion.py", "deletion_guard.py", "admin_service.py"):
+            self.assertIn("serp_compare:", _src("core", name), name)
+        text = _src("core", "serp_compare.py")
+        for word in ("seo_audit._store", "_store_pending", "_say("):
+            self.assertNotIn(word, text)                                                     # no audit is touched, no client is told
+
+
+class AHostAboveTheMainDomain(unittest.TestCase):
+    def rows(self):
+        def page(*domains):
+            return [{"position": i + 1, "type": "organic", "domain": d, "url": f"https://{d}/p{i + 1}", "title": d} for i, d in enumerate(domains)]
+        return [sa._position_row("נעלי אנימה", page("a.co.il", "b.co.il", "c.co.il", "d.co.il", "e.co.il", PLATFORM, "f.co.il", MAIN), MAIN, AT),
+                sa._position_row("נעליים עם דמויות אנימה", page("a.co.il", "b.co.il", MAIN, "c.co.il", "d.co.il", "e.co.il", PLATFORM), MAIN, AT)]
+
+    def hosts(self, rows):
+        pages = {MAIN: "", PLATFORM: f'<link rel="canonical" href="https://{PLATFORM}/">'}        # no redirect, a canonical to itself
+        with mock.patch.object(sm, "_fetch_host", lambda url: (200, url, pages[sm.host_of(url)])):
+            return sm.read_hosts(MAIN, [], [], sm.same_name(MAIN, sa._seen_domains(rows)))
+
+    def test_the_finding_is_stored_with_the_evidence(self):
+        rows = self.rows()
+        hosts = self.hosts(rows)
+        self.assertIn(PLATFORM, hosts["own"])                              # the client's name on a site-platform address
+        finding = sa.build_two_hosts(MAIN, hosts, rows, sa.apply_hosts(rows, hosts, MAIN))
+        self.assertEqual(finding["priority"], "top")
+        self.assertEqual(finding["outranks_main"], [{"phrase": "נעלי אנימה", "host": PLATFORM, "position": 6, "main_position": 8}])
+        other = finding["other_hosts"][0]
+        self.assertEqual((other["redirects_to_main"], other["canonical_to_main"], other["self_canonical"]), (False, False, True))
+
+    def test_it_is_the_first_action_of_the_plan_and_the_system_cannot_do_it(self):
+        rows = self.rows()
+        hosts = self.hosts(rows)
+        audit = {"technical": {"two_hosts": sa.build_two_hosts(MAIN, hosts, rows, sa.apply_hosts(rows, hosts, MAIN))}}
+        plan = sm.build_strategy([], {}, {"cannibalisation": [{"topic": "t", "pages": [{"url": "u1"}, {"url": "u2"}]}]}, audit,
+                                 sm.capabilities("wordpress"), [])["plan_90_days"]
+        self.assertEqual((plan[0]["order"], plan[0]["action"], plan[0]["priority"], plan[0]["who_does"]), (1, "redirect_host", "top", "cannot"))
+        self.assertIn(PLATFORM, plan[0]["what"])
+        self.assertEqual(plan[1]["action"], "fix_cannibalisation")
+
+
+if __name__ == "__main__":
+    unittest.main()

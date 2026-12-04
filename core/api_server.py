@@ -7677,6 +7677,35 @@ def admin_request_timing_reset():
     request_timing.reset()
     return {"success": True}
 
+class SerpCompareRequest(BaseModel):
+    phrases: list = []
+    domain: str = ""
+    confirm: str = ""         # the typed word SPEND
+
+@app.get("/api/admin/serp-compare/{client_id}", dependencies=_admin_only)
+def admin_serp_compare(client_id: int):
+    # The owner's controlled comparison (core/serp_compare, scripts/serp_compare.sh): what is stored. Reads only.
+    from core import serp_compare
+    return {"success": True, "data": serp_compare.view(client_id), "listed_cost_usd": serp_compare.listed_cost(serp_compare.MAX_PHRASES)}
+
+@app.post("/api/admin/serp-compare/{client_id}/collect", dependencies=_admin_only)
+def admin_serp_compare_collect(client_id: int):
+    # one look at the queued reads (not charged)
+    from core import serp_compare
+    return {"success": True, "data": serp_compare.collect(client_id)}
+
+@app.post("/api/admin/serp-compare/{client_id}/start", dependencies=_admin_only)
+def admin_serp_compare_start(client_id: int, req: SerpCompareRequest):
+    # REAL MONEY (a few cents at most; the ceiling is in core/serp_compare): only with the typed word SPEND.
+    # No audit: no stored audit is touched and no client is told. Plain `def`: blocking vendor calls.
+    from core import serp_compare
+    if req.confirm != "SPEND":
+        raise HTTPException(status_code=400, detail="the comparison spends real money: send confirm=SPEND")
+    try:
+        return {"success": True, "data": serp_compare.start(client_id, req.phrases, domain=req.domain)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 @app.get("/api/admin/seo-audit/raw/{client_id}", dependencies=_admin_only)
 def admin_seo_audit_raw(client_id: int):
     # READ ONLY (scripts/seo_audit_raw.sh ID): what the stored audit holds per phrase, every host of the client found

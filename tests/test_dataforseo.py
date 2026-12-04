@@ -418,7 +418,7 @@ class TheSandboxAndTheProbe(Base):
         self.assertTrue(all(url.startswith(dfs.HOSTS["live"]) for _, url, _ in self.sent))
         source = _src("core", "dataforseo_connector.py")
         # _post, _work, the queue's post and look, the two unbilled reads, and the site crawl's post, look, pages and links
-        self.assertEqual(source.count('_send("live"'), 10)
+        self.assertEqual(source.count('_send("live"'), 12)
         self.assertEqual(source.count("_send(host,"), 1)                     # only probe_call chooses a host
         for folder in ("core", "agents"):
             for name in os.listdir(os.path.join(ROOT, folder)):

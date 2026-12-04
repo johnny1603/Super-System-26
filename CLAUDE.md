@@ -1059,6 +1059,13 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `found` phrase stored as not ranking fails the review. First-page counts stand on phrases with a measured volume;
   one platform's subdomains are one row. Owner diagnosis, reads only: `scripts/seo_audit_raw.sh ID`. The dashboard
   never starts a new report on one click when the last audit is under 7 days old. `tests/test_seo_two_hosts.py`.
+  **POSITION = the place among the ORGANIC results** (vendor `rank_group`); the place among all elements is kept as
+  `absolute`, never reported as the position (until 2026-12-05 it was, hence holes in stored lists). ONE matcher:
+  `seo_audit.locate` (audit, live check, comparison). Every results read sends device + search-engine domain
+  (`dataforseo_connector.SERP_DEVICE` / `SERP_SE_DOMAIN`), live and queued the same. Another host of the client above
+  its main domain = `technical.two_hosts.outranks_main`, first action of the plan. `core/serp_compare` = the owner's
+  small paid comparison (live 10 / queued 10 / queued 100, every element; `scripts/serp_compare.sh`), NOT YET RUN LIVE.
+  `tests/test_serp_compare.py`.
 - **A client page never waits for a third party (2026-12-05, docs/PAGE-SPEED.md)**: `core/stored_read.read` returns the
   last value with the time it was read and refreshes ONCE behind the page (memory only; no value yet = `not_measured`,
   never a guess; a failed refresh keeps the old value under its OLD time). The page draws that time in Israel time

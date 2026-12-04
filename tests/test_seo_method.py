@@ -317,7 +317,7 @@ class TheReviewer(unittest.TestCase):
         self.assertLess(finish.index("_store_held(client_id, audit)"), finish.index('_store(client_id, {"latest"'))
         self.assertIn("return audit", finish[gate:finish.index("try:", gate)])
         for name in ("client_deletion.py", "deletion_guard.py", "admin_service.py"):
-            for prefix in ("seo_audit_held:", "seo_research:"):
+            for prefix in ("seo_audit_held:", "seo_research:", "serp_compare:"):
                 self.assertIn(prefix, _src("core", name), (name, prefix))
 
     def test_the_owner_routes_are_admin_only_and_buy_no_search_read(self):

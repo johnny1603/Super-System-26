@@ -414,6 +414,30 @@ def build_phrases(client_id: int, lang: str, domain: str = "") -> dict:
 
 # ─── Part 2: where the site stands ───────────────────────────────────────────
 
+def locate(items: list, domain: str, hosts: dict = None) -> dict:
+    """THE ONE MATCHER: where the client stands in one results page, for the queued audit, the live check and the
+    owner's comparison alike (docs/SEO-METHOD.md, "What position means").
+    `organic` = the client's organic results, best first; `position` is the place AMONG THE ORGANIC RESULTS.
+    `elsewhere` = the client inside another element (images, products, video, an ad...): noted, never a position.
+    With `hosts` every host of the client counts; without, the main domain and what is under it."""
+    def ours(value) -> bool:
+        return bool(_host(value)) and (same_site(value, domain) or _is_own(value, hosts))
+    organic, elsewhere = [], []
+    for r in items or []:
+        if not isinstance(r, dict) or r.get("unresolved"):
+            continue
+        target = r.get("domain") or r.get("url")
+        if r.get("type") == "organic":
+            if r.get("position") and ours(target):
+                organic.append({"position": int(r["position"]), "absolute": r.get("absolute"), "host": _host(target), "url": r.get("url") or ""})
+            continue
+        for inner in [r] + [i for i in r.get("inside") or [] if isinstance(i, dict)]:
+            if ours(inner.get("domain") or inner.get("url")):
+                elsewhere.append({"type": r.get("type"), "absolute": r.get("absolute"),
+                                  "host": _host(inner.get("domain") or inner.get("url")), "url": inner.get("url") or ""})
+    return {"organic": sorted(organic, key=lambda o: o["position"]), "elsewhere": elsewhere}
+
+
 def _position_row(phrase: str, got: list, domain: str, at: str) -> dict:
     """One phrase's results page → where the site stands and who is on page one."""
     from core import dataforseo_connector as dfs
@@ -424,7 +448,10 @@ def _position_row(phrase: str, got: list, domain: str, at: str) -> dict:
     blind = [r for r in organic if r.get("unresolved") or dfs.GOTO.match(str(r.get("url") or ""))
              or not _host(r.get("domain") or r.get("url"))]
     readable = [r for r in organic if r not in blind]
-    own = next((r for r in readable if same_site(r.get("domain") or r.get("url"), domain)), None)
+    found = locate([r for r in got or [] if r not in blind], domain)
+    own = found["organic"][0] if found["organic"] else None
+    if found["elsewhere"]:
+        row["in_other_elements"] = found["elsewhere"]           # a note beside the position, never a position
     if own:
         row.update(state="ranking", position=int(own["position"]), url=own.get("url") or "")
     elif blind:
@@ -554,12 +581,19 @@ def build_two_hosts(domain: str, hosts: dict, positions: list, seen: list) -> di
     others = sorted({s["host"] for s in seen})
     visits = {r["host"]: r for r in (hosts or {}).get("rows") or []}
     main = _host(domain)
+    main_at = {r["phrase"]: (r.get("main_host_position") if r.get("via_other_host") else r.get("position"))
+               for r in positions or [] if r.get("state") == "ranking"}
+    outranks = [{"phrase": s["phrase"], "host": s["host"], "position": s["position"], "main_position": main_at.get(s["phrase"])}
+                for s in seen if main_at.get(s["phrase"]) is None or s["position"] < main_at[s["phrase"]]]
     return {"state": MEASURED, "source": "search_results", "at": at, "at_israel": israel_time(at), "issue": bool(others),
+            # another host of the client standing ABOVE its main domain: the top technical issue (the strategy reads it)
+            "priority": "top" if outranks else "normal", "outranks_main": outranks,
             "ranking_hosts": sorted(ranking.values(), key=lambda e: e["best"]),
             "seen_under_other_hosts": seen,
             "other_hosts": [{"host": h, "visited": (visits.get(h) or {}).get("state") == MEASURED,
                              "redirects_to_main": same_site((visits.get(h) or {}).get("redirects_to") or "-", main) if (visits.get(h) or {}).get("state") == MEASURED else None,
                              "canonical_to_main": same_site((visits.get(h) or {}).get("canonical_host") or "-", main) if (visits.get(h) or {}).get("state") == MEASURED else None,
+                             "self_canonical": ((visits.get(h) or {}).get("canonical_host") == h) if (visits.get(h) or {}).get("state") == MEASURED else None,
                              "source": "site_visit", "at": (visits.get(h) or {}).get("at") or at,
                              "at_israel": (visits.get(h) or {}).get("at_israel") or israel_time(at)} for h in others],
             "unconfirmed_same_name": [r["host"] for r in (hosts or {}).get("rows") or [] if r.get("seen_in") == "same_name" and not r.get("own")]}
@@ -1945,7 +1979,8 @@ def raw_view(client_id: int) -> dict:
                          "sent": row.get("sent") or "not stored for this audit (stored from 2026-12-05 on)",
                          "queue_request_now": {**as_queue, "method": "queue (task_post, priority 1)"},
                          "live_probe_request_now": {**as_live, "method": "live"},
-                         "not_sent_by_either": "device, os and search-engine domain are not sent: the vendor's defaults apply to both"})
+                         "not_sent_by_either": "from 2026-12-05 device and search-engine domain are sent in both; before it neither was, "
+                                               "and the vendor's defaults applied. The operating system is still the vendor's default."})
         out["audits"].append({"which": name, "built_at_israel": audit.get("built_at_israel") or audit.get("built_at"), "domain": domain,
                               "language": lang, "hosts": hosts, "phrases": rows})
     return out

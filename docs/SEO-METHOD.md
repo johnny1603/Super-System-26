@@ -99,6 +99,32 @@ A failed review blocks release and alerts the owner with the reasons. A review t
 Uri presents the audiences in his ranked order, with the numbers, and asks whether this is who buys from them. One
 question, not a form. What the client confirms is stored in the client file and is available to the other agents.
 
+## What "position" means
+
+**Position is the place among the organic results.** The first organic result is position 1 even when images, a
+products strip or a video block stand above it on the page. The place among ALL the elements of the page is kept
+beside it (`absolute`) and is never reported as the position.
+
+When the client appears inside another element (images, products, video, a paid result) that is a separate note
+beside the position (`in_other_elements`). It is never a position and never turns "not found" into "found".
+
+One function decides where the client stands in a results page - `seo_audit.locate` - for the queued audit, the live
+check and the owner's comparison alike, and it looks for every host of the client.
+
+How the results are read (the vendor's documentation and pricing page, read 2026-12-05):
+- every read sends location Israel, language Hebrew, device desktop and the search-engine domain google.co.il, live
+  and queued alike. Before that date device and domain were not sent: the documented default device is desktop, and
+  the domain was the vendor's choice from location and language. The operating system is left to the default (Windows
+  on desktop).
+- a read deeper than ten results is billed per ten results. The documentation does not say how the deeper results are
+  gathered or whether they carry the same localisation: until the controlled comparison (`core/serp_compare`) shows
+  it, a position past the first page is read with that doubt.
+- the audit reads the "regular" result form, which holds organic, paid and featured-snippet results only. Elements of
+  other types are seen only by the comparison's "advanced" read.
+
+A host of the client that stands above its main domain is the top technical issue: the first action of the 90-day
+plan, marked "the system cannot do it" on a site where the system cannot create redirects.
+
 ## What "done" means
 
 **An audit is done when** every part either holds a measured figure with source and time or says by name why it does

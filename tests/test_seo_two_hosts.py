@@ -61,14 +61,15 @@ class TheMatcher(unittest.TestCase):
         self.assertEqual(seen, [{"host": PLATFORM, "phrase": "נעל בעיצוב אישי", "position": 2}])
 
     def test_a_host_that_only_shares_the_name_is_not_taken_on_the_name(self):
-        rows = [sa._position_row("x", results("a.co.il", PLATFORM), MAIN, AT)]
-        hosts = hosts_for(rows, {MAIN: (f"https://{MAIN}/", ""), PLATFORM: (f"https://{PLATFORM}/", "<html>another shop</html>")})
-        self.assertNotIn(PLATFORM, hosts["own"])
+        other = "shin-se-kai.someshop.com"                       # the same name on a domain that is no known site platform
+        rows = [sa._position_row("x", results("a.co.il", other), MAIN, AT)]
+        hosts = hosts_for(rows, {MAIN: (f"https://{MAIN}/", ""), other: (f"https://{other}/", "<html>another shop</html>")})
+        self.assertNotIn(other, hosts["own"])
         sa.apply_hosts(rows, hosts, MAIN)
         self.assertEqual(rows[0]["state"], "not_ranking")
         hosts = hosts_for(rows, {MAIN: (f"https://{MAIN}/", "")})                       # the visit failed: not measured, not ours
-        self.assertNotIn(PLATFORM, hosts["own"])
-        self.assertEqual([r["state"] for r in hosts["rows"] if r["host"] == PLATFORM], ["not_measured"])
+        self.assertNotIn(other, hosts["own"])
+        self.assertEqual([r["state"] for r in hosts["rows"] if r["host"] == other], ["not_measured"])
 
     def test_the_better_of_two_hosts_is_the_position_and_the_main_one_is_kept(self):
         rows = [sa._position_row("x", results("a.co.il", PLATFORM, "b.co.il", MAIN), MAIN, AT)]

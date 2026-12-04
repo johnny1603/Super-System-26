@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# The owner's CONTROLLED COMPARISON of one phrase read three ways at the same time (core/serp_compare):
+# live depth 10, queued depth 10, queued depth 100 - every element the vendor returns, side by side.
+#   bash scripts/serp_compare.sh 27 cost                               # what a run costs. Sends nothing.
+#   bash scripts/serp_compare.sh 27 start SPEND "phrase 1" "phrase 2" "phrase 3"    # REAL MONEY, at most 3 phrases
+#   bash scripts/serp_compare.sh 27 collect                            # look at the queued reads (free), then print
+#   bash scripts/serp_compare.sh 27 show                               # print what is stored (free)
+# Listed cost: 0.0086 USD a phrase, 0.0258 USD for three; the code refuses anything listed above 0.20 USD.
+# It is no audit: no stored audit is touched and no client is told. Never prints the admin key. Run in Cloud Shell.
+set -u
+
+ID="${1:-}"
+MODE="${2:-show}"
+USAGE='Usage: bash scripts/serp_compare.sh CLIENT_ID cost|show|collect|start SPEND "phrase" ["phrase" ["phrase"]]'
+case "$ID" in ''|*[!0-9]*) echo "$USAGE"; exit 1 ;; esac
+case "$MODE" in cost|show|collect|start) ;; *) echo "$USAGE"; exit 1 ;; esac
+
+if [ "$MODE" = "cost" ]; then
+  echo "Per phrase: live depth 10 = 0.002 USD, queued depth 10 = 0.0006 USD, queued depth 100 = 0.006 USD (vendor price list, read 2026-12-05)."
+  echo "Three phrases: 0.0258 USD. The code refuses a run listed above 0.20 USD. Nothing was sent."
+  exit 0
+fi
+
+PROJECT="super-system-500410"
+SERVICE="super-system"
+REGION="me-west1"
+URL="https://app.uallak.com/api/admin/serp-compare/$ID"
+
+BODY=$(mktemp)
+if [ "$MODE" = "start" ]; then
+  if [ "${3:-}" != "SPEND" ] || [ $# -lt 4 ] || [ $# -gt 6 ]; then
+    echo "$USAGE"
+    echo "A start spends real money (about 0.026 USD for three phrases): the word SPEND and one to three phrases are required."
+    rm -f "$BODY"
+    exit 1
+  fi
+  shift 3
+  python3 -c 'import json, sys; json.dump({"confirm": "SPEND", "phrases": sys.argv[2:]}, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)' "$BODY" "$@"
+fi
+
+. "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"
+load_admin_key
+if [ -z "$AK" ]; then
+  echo "No ADMIN_KEY - nothing sent."
+  rm -f "$BODY"
+  exit 1
+fi
+
+OUT=$(mktemp)
+case "$MODE" in
+  start)   STATUS=$(curl -s -m 280 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" -H "Content-Type: application/json" --data-binary "@$BODY" "$URL/start") ;;
+  collect) STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$URL/collect") ;;
+  *)       STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -H "X-Admin-Key: $AK" "$URL") ;;
+esac
+unset AK
+echo "HTTP $STATUS"
+python3 - "$OUT" <<'PY'
+import json, sys
+try:
+    body = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    body = {}
+d = body.get("data") or {}
+if not d:
+    print("Nothing stored yet (or no readable answer): " + str(body.get("detail") or ""))
+    sys.exit()
+READS = ("live_10", "queue_10", "queue_100")
+TITLES = {"live_10": "LIVE depth 10", "queue_10": "QUEUED depth 10", "queue_100": "QUEUED depth 100"}
+W = 46
+print(f"\nStarted {d.get('started_at_israel')} (Israel time)   domain {d.get('domain')}   "
+      f"cost: listed {d.get('listed_cost_usd')} USD, metered {d.get('metered_cost_usd')} USD   still queued: {d.get('waiting')}")
+print("POSITION = place among the organic results; abs = place among all elements of the page.")
+for name in READS:
+    print(f"   sent, {TITLES[name]:17}: " + ", ".join(f"{k}={v}" for k, v in ((d.get('sent') or {}).get(name) or {}).items()))
+print("== HOSTS OF THE CLIENT")
+for h in (d.get("hosts") or {}).get("rows") or []:
+    print(f"   {h.get('host'):40} client's: {str(h.get('own')):5} redirects to: {h.get('redirects_to') or '-':22} canonical: {h.get('canonical_host') or '-'}")
+
+def cell(i):
+    if i is None:
+        return ""
+    pos = i.get("position") if i.get("type") == "organic" else "-"
+    inside = f" [{len(i['inside'])} inside]" if i.get("inside") else ""
+    return f"{str(i.get('absolute')):>3} {str(pos):>3} {str(i.get('type') or '')[:14]:14} {(i.get('domain') or '')[:22]}{inside}"[:W]
+
+for e in d.get("phrases") or []:
+    print(f"\n################ {e.get('phrase')}")
+    reads = {n: e.get(n) or {} for n in READS}
+    for n in READS:
+        r, m = reads[n], (reads[n].get("meta") or {})
+        line = f"   {TITLES[n]:17} [{r.get('state')}] {r.get('detail') or (r.get('last') or {}).get('said') or ''}"
+        if r.get("state") == "measured":
+            line += (f" domain={m.get('se_domain')} pages={m.get('pages_count')} elements={m.get('items_count')} "
+                     f"types={','.join(m.get('item_types') or [])}\n      checked: {m.get('check_url')}")
+        print(line)
+    print("\n   " + "".join(f"{TITLES[n]:{W}} | " for n in READS))
+    print("   " + "".join(f"{'abs pos type           host':{W}} | " for _ in READS))
+    lists = [reads[n].get("items") or [] for n in READS]
+    for k in range(max([len(x) for x in lists] + [0])):
+        print("   " + "".join(f"{cell(x[k] if k < len(x) else None):{W}} | " for x in lists))
+    print("\n   WHERE THE CLIENT STANDS (one matcher, every host of the client):")
+    for n in READS:
+        c = reads[n].get("client") or {}
+        organic = ", ".join(f"{o['host']} at {o['position']} (abs {o.get('absolute')})" for o in c.get("organic") or []) or "not among the organic results read"
+        other = ", ".join(f"{o['host']} inside {o['type']} (abs {o.get('absolute')})" for o in c.get("elsewhere") or [])
+        print(f"   {TITLES[n]:17} organic: {organic}" + (f"   | other elements: {other}" if other else ""))
+    print("\n   FULL ADDRESSES (organic results and what the client's hosts hold):")
+    for n in READS:
+        for i in reads[n].get("items") or []:
+            if i.get("type") == "organic":
+                print(f"   {TITLES[n]:17} {str(i.get('position')):>3} (abs {str(i.get('absolute')):>3}, page {i.get('page')})  {i.get('url')}")
+PY
+rm -f "$OUT" "$BODY"
