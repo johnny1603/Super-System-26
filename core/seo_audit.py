@@ -1177,7 +1177,9 @@ def build_technical(client_id: int, domain: str, positions: list, deadline: floa
                 issues["not_in_sitemap"] = _page_key(url) not in listed
             page.update(status_code=got.get("status_code"), title=str(got.get("title") or "")[:160],
                         description=str(got.get("description") or "")[:300], canonical=str(got.get("canonical") or ""),
-                        h1_count=len(got.get("h1") or []), issues=issues)
+                        h1_count=len(got.get("h1") or []), issues=issues,
+                        # the data source's own on-page score of the page (0-100), as given: the new report's score
+                        onpage_score=got.get("onpage_score"))
         else:
             page["detail"] = detail
         pages.append(page)

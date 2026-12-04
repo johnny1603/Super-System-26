@@ -7807,6 +7807,14 @@ def admin_seo_audit(client_id: int, html: int = 0):
     return {"success": True, "data": {"state": "complete", "stored": value, "run": seo_audit.run_facts(value["latest"]),
                                       "in_flight": flight, "view": view}}
 
+@app.get("/api/admin/organic-report/{client_id}", dependencies=_admin_only)
+def admin_organic_report(client_id: int):
+    # OWNER PREVIEW of the organic report in the approved design (core/organic_report), built NEXT TO the existing
+    # report: the page's data + what is hidden and why + the tasks the system cannot execute. Stored rows only: no
+    # vendor call, no model call, no write. No client route reads this module until the owner says so.
+    from core import organic_report
+    return {"success": True, "data": organic_report.view(client_id)}
+
 @app.get("/api/client/seo-report/export")
 def client_seo_report_export(request: Request, format: str = "docx"):
     # The same stored report as a file: Word, Excel or CSV (core/export_service). No model, no Google API.
