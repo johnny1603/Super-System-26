@@ -31,7 +31,32 @@ SOURCE DISCIPLINE. Every figure is `{"state", "value", "source", "at"}`:
 - `not_connected` the source is not connected (Search Console: impressions,
                   clicks and indexation are not estimated in its place);
 - `not_run` / `error`.
-Nothing is ever filled in for a figure that is not `measured`.
+Nothing is ever filled in for a figure that is not `measured`. Every figure
+also carries `at_israel`: the same moment in Israel time.
+
+WHAT THE REPORT WILL SHOW IS MEASURED HERE FIRST (the owner, 2026-12-04). Added
+for the redesigned report, stored beside the six parts and read by NO client
+view yet:
+- phrases[].monthly / .paid_click   the last twelve months, month by month, and
+                the paid click price range — Keyword Planner, the same call.
+- site_crawl    the WHOLE site, up to the client's page cap (client_settings
+                `seo_audit_crawl_max_pages`, 300): pages no other page links
+                to, click depth, internal links in and out per page, broken
+                internal links. Posted with the position reads, read at the end.
+- technical.speed_pages   mobile speed of the home page and up to five landing
+                pages: score, LCP, CLS, and INP when real-visitor data exists.
+- above         every domain that stands above the site across the audited
+                phrases; for the five strongest COMPARABLE ones their link
+                totals. A platform (PLATFORMS) stays in the list and is never
+                compared.
+- backlinks.gap up to OUTREACH_ROWS sites that link to those domains and not
+                to the client, each with a quality signal.
+
+WHERE THE PHRASES COME FROM — the client's business and nothing else:
+`agreed` (the phrases agreed in the quarter goals, the approved organic plan,
+or given in the sales chat), `found` (phrases the client's OWN site already
+appears for) and `derived` (written from the client's file). No test phrase
+and no probe can reach this list: the probe stores no phrase anywhere.
 
 OWNERSHIP. The website specialist owns this report and everything a client
 reads about organic. The Google Ads agent supplies volumes as a service
@@ -55,11 +80,19 @@ MAX_PHRASES = 20
 MAX_DERIVED = 12
 MAX_FOUND = 6                  # phrases the site ALREADY appears for, taken into the audit
 MAX_PAGES = 10
-MAX_COMPETITORS = 3            # page-one occupants whose links are compared with the client's
+MAX_COMPETITORS = 5            # the domains standing above the client whose links are read and compared
+OWN_LINKING_SITES_READ = 1000  # the client's own linking sites are read this deep, so a site that already links is not listed
+ABOVE_KEPT = 30                # domains kept in the "who stands above" list
+SPEED_PAGES = 5                # landing pages measured for mobile speed, beside the home page
+ORPHANS_LISTED = 50
+# NOT COMPARABLE SITES (the owner, 2026-12-04): platforms. They stay visible in the ranking list and are never part
+# of the link comparison or of the list of sites to approach.
+PLATFORMS = ("youtube.com", "facebook.com", "instagram.com", "wikipedia.org", "tiktok.com", "linkedin.com", "twitter.com",
+             "x.com", "pinterest.com", "google.com", "google.co.il", "waze.com", "apple.com", "amazon.com", "aliexpress.com")
 # Results read per phrase. 100, the owner's decision (2026-12-03): a small business starts outside the first page on
 # nearly every phrase, and at 10 a move from 80 to 25 would read "not found" twice — no movement for months.
 POSITION_DEPTH = 100
-OUTREACH_ROWS = 20
+OUTREACH_ROWS = 30
 HISTORY_KEPT = 26              # snapshots kept for movement over time
 RERUN_DAYS = 30                # audits run monthly (the owner, 2026-12-03)
 MAX_DAYS_TO_ABANDON = 180
@@ -162,9 +195,39 @@ def same_site(candidate: str, domain: str) -> bool:
     return bool(a and b) and (a == b or a.endswith("." + b))
 
 
+def israel_time(at: str) -> str:
+    """The same moment in Israel time, or "" when this machine cannot say (no zone database)."""
+    try:
+        from core import clock
+        moment, used = clock.in_zone(at, clock.DEFAULT_ZONE)
+        return moment.isoformat(timespec="seconds") if moment is not None and used == clock.DEFAULT_ZONE else ""
+    except Exception:
+        return ""
+
+
+def stamp_israel(node):
+    """Every stored record that carries a measurement time (`at`) also carries
+    the same moment in Israel time. One pass over the finished audit, so a
+    record built anywhere in this file cannot miss it."""
+    if isinstance(node, dict):
+        if isinstance(node.get("at"), str) and node["at"] and "at_israel" not in node:
+            node["at_israel"] = israel_time(node["at"])
+        for value in list(node.values()):
+            stamp_israel(value)
+    elif isinstance(node, list):
+        for value in node:
+            stamp_israel(value)
+    return node
+
+
+def comparable(domain: str) -> bool:
+    return not any(same_site(domain, platform) for platform in PLATFORMS)
+
+
 def fig(state: str, value=None, source: str = "", at: str = "", **extra) -> dict:
     """ONE figure. A value exists only when the state is `measured`."""
-    out = {"state": state, "value": value if state == MEASURED else None, "source": source, "at": at or _now().isoformat()}
+    at = at or _now().isoformat()
+    out = {"state": state, "value": value if state == MEASURED else None, "source": source, "at": at, "at_israel": israel_time(at)}
     out.update({k: v for k, v in extra.items() if v not in (None, "")})
     return out
 
@@ -274,17 +337,20 @@ def _derive(client_id: int, lang: str, agreed: list) -> list:
 
 
 def _volumes(client_id: int, lang: str, words: list) -> tuple:
-    """({normalised phrase: volume}, the state of the read, its detail, the source)."""
+    """({normalised phrase: Keyword Planner's row}, the state of the read, its
+    detail, the source, the planner's own record). A row: {"volume", "monthly":
+    [{"year", "month", "searches"}], "low_bid", "high_bid"} — the months and
+    the bids exist only where Keyword Planner is the source."""
     from core import dataforseo_connector as dfs, organic_plan
     if lang in dfs.PLANNER_LANGUAGES:
-        rows, record = organic_plan._planner_volumes(client_id, words)
+        rows, record = organic_plan._planner_volumes(client_id, words, with_bids=True)
         state = record.get("state") or ERROR
         failed = state in organic_plan.VOLUME_STATES_FAILED
-        return ({_norm(k): v.get("volume") for k, v in (rows or {}).items() if isinstance(v, dict)},
+        return ({_norm(k): v for k, v in (rows or {}).items() if isinstance(v, dict)},
                 ({"refused": REFUSED, "not_sent": NOT_SENT}.get(state, ERROR) if failed else MEASURED),
-                str(record.get("error") or "")[:300], "keyword_planner")
+                str(record.get("error") or "")[:300], "keyword_planner", record)
     rows, state, detail = _guarded(lambda: dfs.keyword_volumes(words, lang, client_id=client_id))
-    return ({_norm(k): v.get("volume") for k, v in (rows or {}).items()}, state, detail, "search_data")
+    return ({_norm(k): {"volume": v.get("volume")} for k, v in (rows or {}).items()}, state, detail, "search_data", {})
 
 
 def _ranking_now(client_id: int, domain: str, lang: str) -> tuple:
@@ -313,15 +379,34 @@ def build_phrases(client_id: int, lang: str, domain: str = "") -> dict:
                 seen.add(_norm(item["phrase"]))
                 rows.append({"phrase": item["phrase"], "origin": origin, "why": item["why"]})
     at = _now().isoformat()
-    volumes, state, detail, source = _volumes(client_id, lang, [r["phrase"] for r in rows]) if rows else ({}, NO_DATA, "", "")
+    volumes, state, detail, source, record = (_volumes(client_id, lang, [r["phrase"] for r in rows]) if rows
+                                              else ({}, NO_DATA, "", "", {}))
+    planner = source == "keyword_planner"
     for row in rows:
-        value = volumes.get(_norm(row["phrase"]))
+        got = volumes.get(_norm(row["phrase"])) or {}
+        value = got.get("volume")
         if state != MEASURED:
             row["volume"] = fig(state, source=source, at=at, said=detail)
         elif value is None:
             row["volume"] = fig(NO_DATA, source=source, at=at)
         else:
             row["volume"] = fig(MEASURED, int(value), source, at)
+        # The last twelve months, month by month, and the paid click price range: Keyword Planner's, the same call.
+        months = [m for m in got.get("monthly") or [] if isinstance(m, dict)][-12:]
+        if not planner:
+            row["monthly"] = fig(NOT_RUN, source=source, at=at, said="monthly volumes are read from Keyword Planner only")
+            row["paid_click"] = fig(NOT_RUN, source=source, at=at, said="click prices are read from Keyword Planner only")
+            continue
+        if state != MEASURED:
+            row["monthly"] = fig(state, source=source, at=at, said=detail)
+            row["paid_click"] = fig(state, source=source, at=at, said=detail)
+            continue
+        row["monthly"] = fig(MEASURED, months, source, at) if months else fig(NO_DATA, source=source, at=at)
+        low, high = got.get("low_bid"), got.get("high_bid")
+        if low is not None or high is not None:
+            row["paid_click"] = fig(MEASURED, {"low": low, "high": high, "currency": record.get("currency") or ""}, source, at)
+        else:
+            row["paid_click"] = fig(NO_DATA, source=source, at=at, said=record.get("bids_reason") or "")
     return {"rows": rows, "derive_state": derive_state, "found_state": found_state, "volume_source": source}
 
 
@@ -348,6 +433,16 @@ def _position_row(phrase: str, got: list, domain: str, at: str) -> dict:
     row["page_one"] = [{"position": int(r["position"]), "domain": _host(r.get("domain") or r.get("url")),
                         "title": str(r.get("title") or "")[:120]} for r in readable if int(r["position"]) <= 10]
     row["page_one_hidden"] = sum(1 for r in blind if int(r["position"]) <= 10)
+    # WHO STANDS ABOVE THE SITE for this phrase: every readable domain placed better than it — all of the results we
+    # read when the site was not found in them. Not said at all when an address was hidden (the site may be behind it).
+    if row["state"] in ("ranking", "not_ranking"):
+        limit = row.get("position") or POSITION_DEPTH + 1
+        best = {}
+        for r in readable:
+            site = _host(r.get("domain") or r.get("url"))
+            if int(r["position"]) < limit and not same_site(site, domain):
+                best[site] = min(best.get(site, int(r["position"])), int(r["position"]))
+        row["above"] = [{"domain": d, "position": p} for d, p in sorted(best.items(), key=lambda kv: kv[1])]
     return row
 
 
@@ -423,6 +518,130 @@ def build_page_one(client_id: int, domain: str, positions: list) -> dict:
             "actual_not_named": [a for a in actual if not any(same_site(a["domain"], b["domain"]) for b in named)]}
 
 
+def build_above(domain: str, positions: list) -> dict:
+    """Every domain standing above the site across the audited phrases, the
+    most phrases first. Platforms stay in the list, marked not comparable."""
+    checked = [r for r in positions if "above" in r]
+    tally = {}
+    for row in checked:
+        for hit in row["above"]:
+            entry = tally.setdefault(hit["domain"], {"domain": hit["domain"], "phrases": 0, "best": hit["position"]})
+            entry["phrases"] += 1
+            entry["best"] = min(entry["best"], hit["position"])
+    rows = sorted(tally.values(), key=lambda e: (-e["phrases"], e["best"], e["domain"]))
+    at = _now().isoformat()
+    return {"state": MEASURED if checked else NO_DATA, "at": at, "at_israel": israel_time(at), "source": "search_results",
+            "phrases_checked": len(checked), "depth": POSITION_DEPTH, "domains": len(rows),
+            "rows": [{**e, "of": len(checked), "comparable": comparable(e["domain"])} for e in rows[:ABOVE_KEPT]],
+            "not_comparable": "platforms: listed, never part of the link comparison"}
+
+
+# ─── The whole site: internal links ──────────────────────────────────────────
+
+def _crawl_cap(client_id: int) -> int:
+    from core import dataforseo_connector as dfs
+    try:
+        from core import client_settings
+        return int(client_settings.get(client_id)["seo_audit_crawl_max_pages"])
+    except Exception:
+        return dfs.CRAWL_PAGES_DEFAULT
+
+
+def queue_crawl(client_id: int, domain: str) -> dict:
+    """STAGE 1. Post the crawl of the whole site, bounded by the client's page
+    cap. {"id", "cost", "max_pages", "sent_at"}, or {"state", "detail"} when it
+    was not posted (not sent = our ceiling; refused = the vendor's words)."""
+    from core import dataforseo_connector as dfs
+    at, cap = _now().isoformat(), _crawl_cap(client_id)
+    got, state, detail = _guarded(lambda: dfs.queue_crawl(domain, client_id=client_id, max_pages=cap))
+    if state == MEASURED and (got or {}).get("id"):
+        return {"id": got["id"], "cost": got.get("cost"), "max_pages": got.get("max_pages") or cap, "sent_at": at}
+    return {"state": ERROR if state == MEASURED else state, "detail": detail, "sent_at": at, "max_pages": cap}
+
+
+def crawl_look(client_id: int, pending: dict, final: bool) -> bool:
+    """STAGE 2, one free look at the posted crawl. True when there is nothing
+    more to wait for: no crawl was posted, it finished, or the bound passed
+    (then what was crawled so far is read, and said to be partial)."""
+    from core import dataforseo_connector as dfs
+    crawl = pending.get("crawl") or {}
+    if not crawl.get("id") or crawl.get("finished"):
+        return True
+    at = _now().isoformat()
+    got, state, detail = _guarded(lambda: dfs.crawl_state(crawl["id"], client_id=client_id))
+    if state == MEASURED:
+        crawl["last"] = {**got, "at": at}
+        if got.get("finished"):
+            crawl.update(finished=True, finished_at=at)
+    else:
+        crawl["last"] = {"state": state, "said": detail, "at": at}
+    if final and not crawl.get("finished"):
+        crawl["closed_by_bound"] = True
+        return True
+    return bool(crawl.get("finished"))
+
+
+def build_site_crawl(client_id: int, domain: str, crawl: dict) -> dict:
+    """What the whole-site crawl found about the site's INTERNAL links. Every
+    figure says how many pages it stands on; a check the crawl did not return
+    is `no_data`, never a zero."""
+    from core import dataforseo_connector as dfs
+    at = _now().isoformat()
+    crawl = crawl or {}
+    out = {"source": "site_crawl", "at": at, "at_israel": israel_time(at), "page_cap": crawl.get("max_pages"),
+           "sent_at": crawl.get("sent_at"), "finished": bool(crawl.get("finished")),
+           "closed_by_bound": bool(crawl.get("closed_by_bound")), "pages": []}
+    if not crawl.get("id"):
+        # an audit sent before the crawl existed carries none: said as not run, never as a site without problems
+        out.update(state=crawl.get("state") or NOT_RUN, detail=crawl.get("detail") or ("" if crawl else "not_part_of_this_run"))
+        return out
+    cap = int(crawl.get("max_pages") or dfs.CRAWL_PAGES_DEFAULT)
+    got, state, detail = _guarded(lambda: dfs.crawl_pages(crawl["id"], client_id=client_id, max_pages=cap))
+    out.update(state=state, detail=detail)
+    if state != MEASURED:
+        return out
+    home = _page_key(f"https://{domain}/")
+    pages = []
+    for r in got or []:
+        if not r.get("url") or not same_site(r["url"], domain):
+            continue
+        links_in, orphan = r.get("links_in"), r.get("orphan")
+        if _page_key(r["url"]) == home:
+            orphan = False                                   # the home page is where a visit starts
+        elif orphan is None and isinstance(links_in, int):
+            orphan = links_in == 0
+        pages.append({"url": r["url"], "status_code": r.get("status_code"), "click_depth": r.get("click_depth"),
+                      "links_in": links_in, "links_out": r.get("links_out"), "orphan": orphan})
+    out["pages"] = pages
+    out["pages_crawled"] = fig(MEASURED, len(pages), "site_crawl", at)
+    # the cap reached = the site may hold more pages than were read; a crawl closed by our bound was not finished
+    out["partial"] = len(pages) >= cap or out["closed_by_bound"] or not out["finished"]
+    known = [p for p in pages if p["orphan"] is not None]
+    orphans = [p["url"] for p in known if p["orphan"]]
+    out["orphan_pages"] = (fig(MEASURED, len(orphans), "site_crawl", at, of=len(known), urls=orphans[:ORPHANS_LISTED]) if known
+                           else fig(NO_DATA, source="site_crawl", at=at, said="the crawl did not say which pages are linked to"))
+    depths = [p["click_depth"] for p in pages if isinstance(p["click_depth"], int)]
+    if depths:
+        by_depth = {}
+        for d in depths:
+            by_depth[str(d)] = by_depth.get(str(d), 0) + 1
+        out["click_depth"] = fig(MEASURED, {"deepest": max(depths), "by_depth": by_depth,
+                                            "deeper_than_3": sum(1 for d in depths if d > 3)}, "site_crawl", at, of=len(depths))
+    else:
+        out["click_depth"] = fig(NO_DATA, source="site_crawl", at=at, said="the crawl returned no click depth")
+    for key in ("links_in", "links_out"):
+        values = [p[key] for p in pages if isinstance(p[key], int)]
+        out[f"internal_{key}"] = (fig(MEASURED, {"total": sum(values), "least": min(values), "most": max(values)}, "site_crawl", at,
+                                      of=len(values)) if values
+                                  else fig(NO_DATA, source="site_crawl", at=at, said="the crawl returned no link counts"))
+    links, state, detail = _guarded(lambda: dfs.crawl_broken_links(crawl["id"], client_id=client_id))
+    rows = [{"from": str(r.get("from") or ""), "to": str(r.get("to") or ""), "status_code": r.get("status_code")}
+            for r in links or [] if r.get("to")]
+    out["broken_internal_links"] = fig(state, len(rows), "site_crawl", at, said=detail, rows=rows,
+                                       limit=f"the first {dfs.BROKEN_LINKS_KEPT} are read")
+    return out
+
+
 # ─── Part 4: the technical crawl ─────────────────────────────────────────────
 
 def _site_files(domain: str) -> dict:
@@ -460,8 +679,48 @@ def _page_key(url: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", str(url or "").strip().lower()).split("#")[0].rstrip("/")
 
 
-def build_technical(client_id: int, domain: str, positions: list, deadline: float) -> dict:
-    from core import dataforseo_connector as dfs, pagespeed
+def _speed_of(url: str, role: str) -> dict:
+    """Mobile speed of ONE page, as Google's speed test reported it, or the
+    reason it was not measured. Never a number of ours."""
+    from core import pagespeed
+    at = _now().isoformat()
+    row = {"url": url, "role": role, "at": at, "at_israel": israel_time(at), "source": "page_speed", "device": "mobile"}
+    try:
+        got = pagespeed.measure(url, "mobile")
+    except pagespeed.NotMeasured as e:
+        return {**row, "state": REFUSED if e.said else ERROR, "said": e.said}
+    except Exception as e:
+        return {**row, "state": ERROR, "said": type(e).__name__}
+    field = got.get("field") or {}
+    row.update(state=MEASURED, score=got.get("score"), lcp_ms=got.get("lcp_ms"), cls=got.get("cls"),
+               # INP exists only as real-visitor data: a page with too few visits has none, and that is said
+               inp=(field.get("inp") or {"state": NO_DATA, "said": "no real-visitor data for this page"}),
+               real_visitors={k: v for k, v in field.items() if k != "inp"} or None)
+    return row
+
+
+def build_speed(domain: str, positions: list, crawled: list) -> list:
+    """Mobile speed of the home page and up to SPEED_PAGES landing pages: the
+    pages the site ranks with (best position first), then the pages the site
+    itself links to most. Measured side by side."""
+    from concurrent.futures import ThreadPoolExecutor
+    home = f"https://{domain}/"
+    ranked = [r["url"] for r in sorted((r for r in positions if r.get("state") == "ranking" and r.get("url")),
+                                       key=lambda r: r["position"])]
+    linked = [p["url"] for p in sorted((p for p in crawled or [] if isinstance(p.get("links_in"), int)
+                                        and p.get("status_code") in (None, 200)), key=lambda p: -p["links_in"])]
+    urls, seen = [], {_page_key(home)}
+    for url in ranked + linked:
+        if _page_key(url) not in seen and same_site(url, domain) and len(urls) < SPEED_PAGES:
+            seen.add(_page_key(url))
+            urls.append(url)
+    jobs = [(home, "home")] + [(u, "landing") for u in urls]
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        return list(pool.map(lambda job: _speed_of(*job), jobs))
+
+
+def build_technical(client_id: int, domain: str, positions: list, deadline: float, crawled: list = None) -> dict:
+    from core import dataforseo_connector as dfs
     home = f"https://{domain}/"
     files = _site_files(domain)
     listed = files.pop("listed")
@@ -494,18 +753,15 @@ def build_technical(client_id: int, domain: str, positions: list, deadline: floa
             page["detail"] = detail
         pages.append(page)
     at = _now().isoformat()
-    try:
-        speed = pagespeed.measure(home, "mobile")
-        mobile = fig(MEASURED, speed["score"], "page_speed", at, lcp_ms=speed.get("lcp_ms"))
-    except pagespeed.NotMeasured as e:
-        mobile = fig(REFUSED if e.said else ERROR, source="page_speed", at=at, said=e.said)
-    except Exception as e:
-        mobile = fig(ERROR, source="page_speed", at=at, said=type(e).__name__)
+    speeds = build_speed(domain, positions, crawled)
+    first = speeds[0]                                   # the home page: the one figure the report shows today
+    mobile = (fig(MEASURED, first["score"], "page_speed", first["at"], lcp_ms=first.get("lcp_ms"), cls=first.get("cls"))
+              if first["state"] == MEASURED else fig(first["state"], source="page_speed", at=first["at"], said=first.get("said")))
     crawled = [p for p in pages if p["state"] == MEASURED]
     summary = {key: {"pages": sum(1 for p in crawled if p["issues"].get(key)), "of": sum(1 for p in crawled if key in p["issues"])}
                for key in ISSUES}
     return {"pages": pages, "pages_crawled": len(crawled), "summary": {k: v for k, v in summary.items() if v["of"]},
-            "robots": files["robots"], "sitemap": files["sitemap"], "mobile_speed": mobile,
+            "robots": files["robots"], "sitemap": files["sitemap"], "mobile_speed": mobile, "speed_pages": speeds,
             # Whether Google has a page in its index is Search Console's to say; nothing stands in for it.
             "indexation": fig(NOT_CONNECTED, source="search_console", at=at),
             "scope": "the pages listed, not the whole site"}
@@ -513,33 +769,63 @@ def build_technical(client_id: int, domain: str, positions: list, deadline: floa
 
 # ─── Part 5: the link gap ────────────────────────────────────────────────────
 
-def build_backlinks(client_id: int, domain: str, page_one: dict) -> dict:
+def build_backlinks(client_id: int, domain: str, page_one: dict, above: dict = None) -> dict:
+    """The site's own links, the link totals of the domains standing above it,
+    and the sites that link to them and not to it: a list for ONE approved
+    approach per site. Nothing is sent from here and a link is never bought."""
     from core import dataforseo_connector as dfs
     at = _now().isoformat()
     own, state, detail = _guarded(lambda: dfs.summary(domain, client_id=client_id))
-    out = {"at": at, "source": "links",
+    out = {"at": at, "at_israel": israel_time(at), "source": "links",
            "own": {"links": fig(state, (own or {}).get("backlinks"), "links", at, said=detail),
                    "linking_sites": fig(state, (own or {}).get("referring_domains"), "links", at, said=detail)}}
-    refs, state, detail = _guarded(lambda: dfs.referring_domains(domain, client_id=client_id))
+    # The domains compared: the ones standing above the site on the most phrases, platforms left out. An audit
+    # without that list (its positions were read before it existed) falls back to the first-page occupants.
+    ranked = [r for r in (above or {}).get("rows") or [] if r.get("comparable")]
+    if not ranked:
+        ranked = [{"domain": a["domain"], "phrases": a["phrases"], "of": a["of"]} for a in page_one.get("actual") or []
+                  if comparable(a["domain"])]
+    top = ranked[:MAX_COMPETITORS]
+    counts, count_state, count_detail = (_guarded(lambda: dfs.bulk_link_counts([r["domain"] for r in top], client_id=client_id))
+                                         if top else ({}, NO_DATA, ""))
+    out["ranking_above"] = []
+    for r in top:
+        got = (counts or {}).get(r["domain"]) or {}
+
+        def total(key, row_state=count_state, got=got):
+            if row_state != MEASURED:
+                return fig(row_state, source="links", at=at, said=count_detail)
+            return fig(MEASURED, got[key], "links", at) if got.get(key) is not None else fig(NO_DATA, source="links", at=at)
+        out["ranking_above"].append({"domain": r["domain"], "phrases": r.get("phrases"), "of": r.get("of"),
+                                     "links": total("backlinks"), "linking_sites": total("referring_domains")})
+    refs, state, detail = _guarded(lambda: dfs.referring_domains(domain, client_id=client_id, limit=OWN_LINKING_SITES_READ))
     out["gap_state"], out["gap_detail"], out["gap"], out["compared_with"] = state, detail, [], []
     if state != MEASURED:
         return out
     ours = {_host(r.get("domain")) for r in refs or []}
     gap = {}
-    for competitor in [a["domain"] for a in page_one.get("actual") or []][:MAX_COMPETITORS]:
+    for competitor in [r["domain"] for r in top]:
         theirs, their_state, their_detail = _guarded(lambda c=competitor: dfs.referring_domains(c, client_id=client_id))
         out["compared_with"].append({"domain": competitor, "state": their_state, "detail": their_detail,
                                      "linking_sites_read": len(theirs or [])})
         for row in theirs or []:
             site = _host(row.get("domain"))
-            if site and site not in ours and not same_site(site, domain) and not same_site(site, competitor):
-                entry = gap.setdefault(site, {"domain": site, "links_to": [], "rank": row.get("rank") or 0})
+            if (site and site not in ours and comparable(site) and not same_site(site, domain)
+                    and not any(same_site(site, r["domain"]) for r in top)):
+                entry = gap.setdefault(site, {"domain": site, "links_to": [], "rank": row.get("rank") or 0,
+                                              "spam_score": row.get("spam_score")})
                 entry["links_to"].append(competitor)
                 entry["rank"] = max(entry["rank"], row.get("rank") or 0)
     out["gap"] = sorted(gap.values(), key=lambda e: (-len(e["links_to"]), -e["rank"], e["domain"]))[:OUTREACH_ROWS]
+    for entry in out["gap"]:
+        # THE QUALITY SIGNAL: the data source's own two figures for that site, as given. Not a judgment of ours.
+        entry["quality"] = {"rank": entry["rank"] or None, "spam_score": entry.get("spam_score"), "source": "links",
+                            "at": at, "at_israel": israel_time(at)}
     if not any(c["state"] == MEASURED for c in out["compared_with"]):
         out["gap_state"] = NO_DATA if not out["compared_with"] else out["compared_with"][0]["state"]
-    out["limit"] = f"the {dfs.ROW_LIMIT} strongest linking sites of each domain were read"
+    out["limit"] = (f"the {dfs.ROW_LIMIT} strongest linking sites of each compared domain were read, "
+                    f"and the client's own {OWN_LINKING_SITES_READ} strongest")
+    out["rule"] = "a list for one approved approach per site; nothing is sent from the audit; links are never bought"
     return out
 
 
@@ -755,8 +1041,10 @@ def start(client_id: int, lang: str = None) -> dict:
         if not words:
             raise AuditError("no_phrases")
         tasks = queue_positions(client_id, lang, words)
+        crawl = queue_crawl(client_id, domain)              # the whole site, crawled while the position reads are out
     pending = {"client_id": client_id, "domain": domain, "language": lang, "started_at": started.isoformat(),
-               "phrases": phrases, "tasks": tasks, "seconds_start": round(time.time() - clock_start, 1), "finish_attempts": 0}
+               "phrases": phrases, "tasks": tasks, "crawl": crawl,
+               "seconds_start": round(time.time() - clock_start, 1), "finish_attempts": 0}
     first = not has_audit(client_id)
     if first:
         # THE ONE THING A CLIENT IS TOLD WHILE AN AUDIT IS IN FLIGHT (the owner, 2026-12-03): once, at sending, that
@@ -787,6 +1075,8 @@ def collect(client_id: int, finish: bool = True) -> dict:
         return {"state": "none"}
     final = _age_minutes(pending) >= COLLECT_BOUND_MINUTES
     done = collect_positions(client_id, pending["domain"], pending["tasks"], final)
+    done = crawl_look(client_id, pending, final) and done
+    pending["looked_at"] = _now().isoformat()
     if not done or not finish:
         _store_pending(client_id, pending)
         return {"state": "waiting", "run": pending_facts(pending)}
@@ -810,12 +1100,18 @@ def _finish(client_id: int, pending: dict) -> dict:
              "phrases": pending["phrases"], "positions": [task["row"] for task in pending["tasks"]]}
     with cost_action("seo_audit", f"seo-audit-{client_id}"):
         audit["page_one"] = build_page_one(client_id, domain, audit["positions"])
-        audit["technical"] = build_technical(client_id, domain, audit["positions"], deadline)
-        audit["backlinks"] = build_backlinks(client_id, domain, audit["page_one"])
+        audit["above"] = build_above(domain, audit["positions"])
+        audit["site_crawl"] = build_site_crawl(client_id, domain, pending.get("crawl"))
+        audit["technical"] = build_technical(client_id, domain, audit["positions"], deadline, audit["site_crawl"]["pages"])
+        audit["backlinks"] = build_backlinks(client_id, domain, audit["page_one"], audit["above"])
         # Real impressions and clicks are Search Console's. Until it is connected this says so and estimates nothing.
         audit["search_console"] = fig(NOT_CONNECTED, source="search_console")
         audit["strategy"] = build_strategy(client_id, lang, audit)
     audit["built_at"] = _now().isoformat()
+    audit["built_at_israel"], audit["started_at_israel"] = israel_time(audit["built_at"]), israel_time(audit["started_at"])
+    # OWNER ONLY: what the vendor charged when the two queued jobs were posted (its own cost field)
+    audit["posted_cost_usd"] = _posted_cost(pending)
+    stamp_israel(audit)
     # OWNER ONLY: our own working time in the two stages, and how long the queue was waited for
     audit["seconds"] = round(float(pending.get("seconds_start") or 0) + (time.time() - clock_start), 1)
     audit["queue"] = {"waited_minutes": round(_age_minutes(pending), 1), "bound_minutes": COLLECT_BOUND_MINUTES,
@@ -835,6 +1131,76 @@ def _finish(client_id: int, pending: dict) -> dict:
     if _say(client_id, t("told_ready" if len(history) <= 1 else "told_updated", lang)):
         _promise(client_id, made=False)              # kept only when the line really reached the chat
     return audit
+
+
+def _posted_cost(pending: dict) -> dict:
+    """OWNER ONLY: the vendor's own cost of what was posted. A crawl whose
+    answer carried no cost is None (it is billed as it crawls; the ledger
+    holds the call's reserve for it) — never a figure of ours."""
+    tasks = pending.get("tasks") or []
+    return {"position_reads": round(sum(float(t.get("cost") or 0) for t in tasks), 6),
+            "site_crawl": (pending.get("crawl") or {}).get("cost")}
+
+
+def _ledger_today(client_id: int):
+    """Today's metered spend for this client on the paid data source (UTC day), or None when unreadable. A read."""
+    try:
+        from core import dataforseo_budget
+        status = dataforseo_budget.status()
+        return {"day_utc": status.get("day"), "usd": (status.get("by_client") or {}).get(str(int(client_id)), 0.0) if status.get("known") else None,
+                "cap_usd": status.get("per_client_per_day_usd")}
+    except Exception:
+        return None
+
+
+def flight_status(client_id: int) -> dict:
+    """READ ONLY — the owner's status of this client's audit. It reads what is
+    STORED and nothing else: no call to the data source, no look at the queue,
+    nothing sent, nothing charged, nothing finished. The counts of an audit in
+    flight are therefore as of the scheduler's last look (`last_look_at`)."""
+    client_id = int(client_id)
+    pending = _pending(client_id)
+    out = {"client_id": client_id, "read_only": True, "spent_today": _ledger_today(client_id)}
+    if pending:
+        tasks = pending.get("tasks") or []
+        rows = [t.get("row") or {} for t in tasks]
+        crawl = pending.get("crawl") or {}
+        out.update(state="in_flight", sent_at=pending.get("started_at"), sent_at_israel=israel_time(pending.get("started_at") or ""),
+                   minutes_in_flight=round(_age_minutes(pending), 1), bound_minutes=COLLECT_BOUND_MINUTES,
+                   last_look_at=pending.get("looked_at"), last_look_at_israel=israel_time(pending.get("looked_at") or ""),
+                   position_reads={"total": len(tasks), "collected": sum(1 for t in tasks if t.get("collected_at")),
+                                   "waiting": sum(1 for t in tasks if not t.get("row")),
+                                   "refused": sum(1 for r in rows if r.get("state") == REFUSED),
+                                   "not_sent": sum(1 for r in rows if r.get("state") == NOT_SENT),
+                                   "other": sum(1 for t, r in zip(tasks, rows) if r and not t.get("collected_at")
+                                                and r.get("state") not in (REFUSED, NOT_SENT))},
+                   site_crawl=({"posted": True, "page_cap": crawl.get("max_pages"), "finished": bool(crawl.get("finished")),
+                                "last": crawl.get("last")} if crawl.get("id")
+                               else {"posted": False, "why": crawl.get("state") or "not_part_of_this_run", "detail": crawl.get("detail")}),
+                   posted_cost_usd=_posted_cost(pending),
+                   phrases=[{"phrase": r["phrase"], "origin": r["origin"]} for r in (pending.get("phrases") or {}).get("rows") or []])
+        return out
+    value = stored(client_id)
+    if not value:
+        return {**out, "state": "none"}
+    audit = value["latest"]
+    try:
+        minutes = round((datetime.fromisoformat(audit["built_at"]) - datetime.fromisoformat(audit["started_at"])).total_seconds() / 60, 1)
+    except (KeyError, ValueError, TypeError):
+        minutes = None
+    positions = audit.get("positions") or []
+    out.update(state="closed", sent_at=audit.get("started_at"), sent_at_israel=israel_time(audit.get("started_at") or ""),
+               closed_at=audit.get("built_at"), closed_at_israel=israel_time(audit.get("built_at") or ""), run_minutes=minutes,
+               position_reads={"total": len(positions), "collected": sum(1 for r in positions if r.get("state") in ("ranking", "not_ranking", NO_DATA)),
+                               "waiting": 0, "refused": sum(1 for r in positions if r.get("state") == REFUSED),
+                               "not_sent": sum(1 for r in positions if r.get("state") == NOT_SENT),
+                               "closed_by_bound": sum(1 for r in positions if r.get("detail") == "queue_bound")},
+               site_crawl={k: (audit.get("site_crawl") or {}).get(k) for k in ("state", "detail", "finished", "closed_by_bound", "page_cap")}
+               if audit.get("site_crawl") else {"state": NOT_RUN, "detail": "not_part_of_this_run"},
+               posted_cost_usd=audit.get("posted_cost_usd"),          # None for an audit sent before this was kept
+               phrases=[{"phrase": r["phrase"], "origin": r["origin"]} for r in (audit.get("phrases") or {}).get("rows") or []],
+               next="a new run is a NEW paid audit: bash scripts/seo_audit_run.sh " + str(client_id))
+    return out
 
 
 def _returns(pending: dict) -> dict:

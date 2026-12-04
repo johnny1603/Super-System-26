@@ -1067,6 +1067,14 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   figures are `not_connected`, never estimated. A strategy without a DATED abandon condition is refused; the internal
   time estimate never reaches a client view. Runs before organic targets (`organic_plan.audit_gate`), first run is the
   owner's (`scripts/seo_audit_run.sh`, setting `seo_audit_auto_start` off), monthly re-runs keep history; positions are read 100 deep. TWO STAGES: `start` posts the position reads to the vendor's queue, the job `seo-audit-collect` (5 min) collects and `_finish`es; an audit in flight (`seo_audit_pending:`) is NEVER read by a client view, and is closed 180 min after sending with what came back. A results row still wrapped in Google's redirect is nobody's (`dataforseo_connector.mark_wrapped`).
+  **Measured for the redesigned report (2026-12-04, docs/SEO-AUDIT.md §Measured for the redesigned report):** twelve monthly
+  volumes + paid click range (Keyword Planner, same call), the whole-site crawl (`site_crawl`, cap = client setting
+  `seo_audit_crawl_max_pages`), mobile speed of home + 5 landing pages (`technical.speed_pages`), who stands above the
+  site (`above`; `PLATFORMS` listed, never compared), link totals + 30 prospects with a quality signal. STORED ONLY — no
+  client view reads them until the approved design arrives (a test fails otherwise). Every record carries `at_israel`
+  (`stamp_israel`). The crawl and bulk endpoints are from the vendor's docs and have NOT run live. Read-only:
+  `scripts/seo_audit_status.sh ID` (`flight_status`: stored rows only, never a send) and `scripts/article_cost.sh`
+  (`cost_tracker.action_costs`: metered article drafts; no number when none is metered).
   `tests/test_seo_audit.py` (`--show` prints a sample). Cards in `core/seo_report_actions`; rule in
   `support_agent.STUDIO_RULE`; app_settings `seo_report:<id>`. `tests/test_seo_report.py`.
 - **Content team (2026-11-15, `docs/CONTENT-TEAM.md`)**: מאיה + ליאור = ONE weekly plan

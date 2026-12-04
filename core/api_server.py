@@ -7574,6 +7574,26 @@ def _seo_audit_look(client_id: int) -> dict:
         data.update(built_at=got["audit"]["built_at"], view=seo_audit.client_view(client_id))
     return {"success": True, "data": data}
 
+@app.get("/api/admin/seo-audit/status/{client_id}", dependencies=_admin_only)
+def admin_seo_audit_status(client_id: int):
+    # READ ONLY (scripts/seo_audit_status.sh): in flight or closed, what was collected, what it cost. It reads what is
+    # stored and nothing else: no call to the data source, nothing sent, nothing charged, nothing finished.
+    from core import seo_audit
+    return {"success": True, "data": seo_audit.flight_status(client_id)}
+
+@app.get("/api/admin/article-cost", dependencies=_admin_only)
+def admin_article_cost():
+    # READ ONLY (scripts/article_cost.sh): what one site article really cost to produce, from the metered rows of
+    # the article path (draft, and each revision). No article is written by this call.
+    from core import cost_tracker
+    draft = cost_tracker.action_costs("article_draft")
+    revision = cost_tracker.action_costs("article_revision")
+    return {"success": True, "data": {
+        "draft": draft, "revision": revision,
+        "what_a_draft_is": "live site grounding, one web-search intent call, brief, draft, critique, revise - text only; "
+                           "no image is generated on this path (image SUGGESTIONS are text)",
+        "not_included": "the paid SEO-data spend of the audit, the shared SEO tool, staff time"}}
+
 @app.get("/api/admin/seo-audit/{client_id}", dependencies=_admin_only)
 def admin_seo_audit(client_id: int, html: int = 0):
     # What is stored for one client: the raw audit (every figure with its state) + the client's view; html=1 = the

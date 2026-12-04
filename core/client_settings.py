@@ -65,6 +65,10 @@ FIELDS = {
     "gmail_agent_internal_budget_nis": {
         "type": "int", "paying": 0, "exempt": 100, "min": 0, "max": 2000,
         "label_he": "סוכן ג׳ימייל — תקציב עלות חודשי לחשבון פנימי (₪)"},
+    # The SEO audit's full-site crawl (core/seo_audit): the page cap of one crawl, which is also its spending cap.
+    "seo_audit_crawl_max_pages": {
+        "type": "int", "paying": 300, "exempt": 300, "min": 10, "max": 600,
+        "label_he": "ביקורת SEO — מקסימום דפים בסריקת האתר המלאה"},
     "prospecting_radius_km": {
         "type": "int", "paying": 10, "exempt": 10, "min": 1, "max": 50,
         "label_he": "רדיוס ניתוח אזור (ק״מ)"},

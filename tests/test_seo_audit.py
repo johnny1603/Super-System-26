@@ -14,11 +14,12 @@ Stdlib only, no network. Run from the repo root:
     python -I -B tests/test_seo_audit.py --sample [path.html] # writes docs/seo-audit-sample.html: a business that ranks
                                                               # for some phrases and not for others, and the chat lines
 """
+import json
 import os
 import sys
 import types
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -89,7 +90,11 @@ class Base(unittest.TestCase):
                    (dfs, "page_check", self.page_check), (dfs, "summary", self.summary),
                    (dfs, "referring_domains", self.referring), (dfs, "keyword_volumes", self.paid_volumes),
                    (dfs, "ranked_keywords", self.ranked),
-                   (organic_plan, "_planner_volumes", lambda cid, words: self.calls.append(("planner", tuple(words))) or self.planner),
+                   (dfs, "queue_crawl", self.crawl_post), (dfs, "crawl_state", self.crawl_look),
+                   (dfs, "crawl_pages", self.crawl_rows), (dfs, "crawl_broken_links", self.crawl_broken),
+                   (dfs, "bulk_link_counts", self.bulk), (sa, "_crawl_cap", lambda cid: 300),
+                   (sa, "_ledger_today", lambda cid: {"day_utc": "2026-12-04", "usd": 0.31, "cap_usd": 3.0}),
+                   (organic_plan, "_planner_volumes", lambda cid, words, **k: self.calls.append(("planner", tuple(words))) or self.planner),
                    (organic_plan, "_business", lambda cid: {"name": "נועה"}),
                    (pagespeed, "measure", lambda url, strategy="mobile": {"score": 61, "lcp_ms": 3900, "strategy": strategy}),
                    (claude_json, "safe_claude_json_call", self.model),
@@ -136,12 +141,47 @@ class Base(unittest.TestCase):
         self.calls.append(("summary", domain, client_id))
         return {"backlinks": 14, "referring_domains": 6}
 
-    def referring(self, domain, client_id=None):
+    def referring(self, domain, client_id=None, limit=100):
         self.calls.append(("refs", domain, client_id))
         answer = self.refs[domain]
         if isinstance(answer, Exception):
             raise answer
         return [{"domain": d, "rank": 100 - n} for n, d in enumerate(answer)]
+
+    # the whole-site crawl and the link totals (their answers are set per test; the defaults are a small healthy site)
+    crawl_answer = None           # an Exception = the crawl was not posted
+    crawl_finished = True
+    crawl_site = [{"url": "https://noa-shoes.co.il/", "status_code": 200, "click_depth": 0, "links_in": 3, "links_out": 5, "orphan": False},
+                  {"url": "https://noa-shoes.co.il/shop", "status_code": 200, "click_depth": 1, "links_in": 9, "links_out": 4, "orphan": False},
+                  {"url": "https://noa-shoes.co.il/old-sale", "status_code": 200, "click_depth": 5, "links_in": 0, "links_out": 2, "orphan": None},
+                  {"url": "https://noa-shoes.co.il/unknown", "status_code": 200, "click_depth": None, "links_in": None, "links_out": None,
+                   "orphan": None}]
+    link_totals = {"bigshoes.co.il": {"backlinks": 900, "referring_domains": 120}, "bridal.co.il": {"backlinks": 40, "referring_domains": None}}
+
+    def crawl_post(self, domain, client_id=None, max_pages=300):
+        self.calls.append(("crawl_post", domain, client_id, max_pages))
+        if isinstance(self.crawl_answer, Exception):
+            raise self.crawl_answer
+        return {"id": "0a1b2c3d-crawl", "cost": None, "max_pages": max_pages}
+
+    def crawl_look(self, task_id, client_id=None):
+        self.calls.append(("crawl_state", task_id, client_id))
+        return {"finished": self.crawl_finished, "progress": "finished" if self.crawl_finished else "in_progress",
+                "pages_crawled": 4, "pages_in_queue": 0, "max_pages": 300}
+
+    def crawl_rows(self, task_id, client_id=None, max_pages=300):
+        self.calls.append(("crawl_pages", task_id, client_id))
+        return [dict(r) for r in self.crawl_site]
+
+    def crawl_broken(self, task_id, client_id=None):
+        self.calls.append(("crawl_links", task_id, client_id))
+        return [{"from": "https://noa-shoes.co.il/shop", "to": "https://noa-shoes.co.il/gone", "status_code": 404}]
+
+    def bulk(self, domains, client_id=None):
+        self.calls.append(("bulk", tuple(domains), client_id))
+        if isinstance(self.link_totals, Exception):
+            raise self.link_totals
+        return {d: self.link_totals[d] for d in domains if d in self.link_totals}
 
     def ranked(self, domain, lang="he", client_id=None, limit=10):
         self.calls.append(("ranked", domain, client_id))
@@ -208,6 +248,206 @@ class TheOnlyInputIsTheClient(Base):
             finally:
                 setattr(module, name, before)
         self.assertEqual(self.calls, [])
+
+
+class WhatTheReportWillShowIsMeasuredFirst(Base):
+    """The owner, 2026-12-04: before the report is redesigned, the audit measures everything it will show."""
+
+    def test_every_figure_carries_its_source_and_israel_time(self):
+        from core import clock
+        figure = sa.fig("measured", 5, "links", "2026-12-04T10:00:00+00:00")
+        self.assertEqual(figure["source"], "links")
+        self.assertIsNone(sa.fig("refused", 5, "links")["value"])                      # a value exists only when measured
+        audit = sa.run(27)
+        if clock._zone("Asia/Jerusalem") is None:
+            # a machine with no zone database cannot say Israel time: it says nothing, never UTC under Israel's name
+            self.assertEqual((figure["at_israel"], audit["built_at_israel"]), ("", ""))
+        else:
+            self.assertEqual(figure["at_israel"], "2026-12-04T12:00:00+02:00")
+            self.assertTrue(audit["built_at_israel"].endswith(("+02:00", "+03:00")))
+        self.assertIn("at_israel", audit["positions"][0])
+
+    def test_the_last_twelve_months_and_the_paid_click_range_come_from_the_same_planner_call(self):
+        months = [{"year": 2025 + (m + 10) // 12, "month": (m + 10) % 12 + 1, "searches": 100 + m} for m in range(13)]
+        self.planner = ({"נעלי כלה": {"volume": 5400, "monthly": months, "low_bid": 1.2, "high_bid": 4.5},
+                         "נעלי כלה נוחות": {"volume": 320, "monthly": [], "low_bid": None, "high_bid": None}},
+                        {"source": "google_keyword_planner", "state": "answered", "currency": "ILS"})
+        rows = {r["phrase"]: r for r in sa.run(27)["phrases"]["rows"]}
+        monthly = rows["נעלי כלה"]["monthly"]
+        self.assertEqual((monthly["state"], monthly["source"], len(monthly["value"])), ("measured", "keyword_planner", 12))
+        self.assertEqual(monthly["value"][-1], months[-1])                              # the latest twelve, oldest first
+        self.assertEqual(rows["נעלי כלה"]["paid_click"]["value"], {"low": 1.2, "high": 4.5, "currency": "ILS"})
+        self.assertEqual((rows["נעלי כלה נוחות"]["monthly"]["state"], rows["נעלי כלה נוחות"]["paid_click"]["state"]), ("no_data", "no_data"))
+        self.assertEqual(rows[PHRASES[1]]["monthly"]["state"], "no_data")              # Google gave nothing: said, never filled in
+        self.assertEqual(len([c for c in self.calls if c[0] == "planner"]), 1)
+        self.assertEqual([c for c in self.calls if c[0] == "PAID_VOLUMES"], [])
+
+    def test_a_planner_that_did_not_answer_leaves_every_month_not_measured(self):
+        self.planner = ({}, {"state": "refused", "error": "Google said no"})
+        row = sa.run(27)["phrases"]["rows"][0]
+        self.assertEqual((row["monthly"]["state"], row["monthly"]["value"], row["paid_click"]["value"]), ("refused", None, None))
+
+    def test_the_whole_site_is_crawled_within_the_page_cap(self):
+        crawl = sa.run(27)["site_crawl"]
+        self.assertEqual([c for c in self.calls if c[0] == "crawl_post"], [("crawl_post", "noa-shoes.co.il", 27, 300)])
+        self.assertEqual((crawl["state"], crawl["pages_crawled"]["value"], crawl["page_cap"], crawl["partial"]), ("measured", 4, 300, False))
+        orphans = crawl["orphan_pages"]
+        self.assertEqual((orphans["value"], orphans["of"], orphans["urls"]), (1, 3, ["https://noa-shoes.co.il/old-sale"]))   # the page with no figure is not counted
+        self.assertEqual(crawl["click_depth"]["value"], {"deepest": 5, "by_depth": {"0": 1, "1": 1, "5": 1}, "deeper_than_3": 1})
+        self.assertEqual((crawl["internal_links_in"]["value"]["total"], crawl["internal_links_in"]["of"]), (12, 3))
+        self.assertEqual(crawl["broken_internal_links"]["value"], 1)
+        self.assertEqual(crawl["broken_internal_links"]["rows"][0]["to"], "https://noa-shoes.co.il/gone")
+        self.assertEqual(crawl["pages"][2]["links_in"], 0)                              # per page, as measured
+
+    def test_a_crawl_that_was_not_sent_is_said_and_nothing_is_read_for_it(self):
+        self.crawl_answer = budget.NotSent("client_cap")
+        audit = sa.run(27)
+        crawl = audit["site_crawl"]
+        self.assertEqual((crawl["state"], crawl["pages"]), ("not_sent", []))
+        self.assertNotIn("orphan_pages", crawl)                                         # no figure at all, never a zero
+        self.assertEqual([c for c in self.calls if c[0] in ("crawl_state", "crawl_pages", "crawl_links")], [])
+        self.assertTrue(audit["positions"])                                             # the rest of the audit still stands
+
+    def test_a_crawl_the_vendor_returned_nothing_for_is_no_data_never_zero(self):
+        self.crawl_site = [{"url": "https://noa-shoes.co.il/", "status_code": 200, "click_depth": None, "links_in": None,
+                            "links_out": None, "orphan": None}]
+        crawl = sa.run(27)["site_crawl"]
+        self.assertEqual((crawl["click_depth"]["state"], crawl["internal_links_in"]["state"]), ("no_data", "no_data"))
+        self.assertEqual(crawl["orphan_pages"]["value"], 0)                             # the home page is known: a visit starts there
+
+    def test_the_audit_waits_for_the_crawl_and_closes_it_at_the_bound(self):
+        self.crawl_finished = False
+        now = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
+        before = sa._now
+        try:
+            sa._now = lambda: now
+            sa.start(27)
+            self.assertEqual(sa.collect(27)["state"], "waiting")                        # positions are in, the crawl is not
+            self.assertEqual(sa.flight_status(27)["site_crawl"]["finished"], False)
+            sa._now = lambda: now + timedelta(minutes=sa.COLLECT_BOUND_MINUTES + 1)
+            sa.collect(27)
+        finally:
+            sa._now = before
+        crawl = self.store[27]["latest"]["site_crawl"]
+        self.assertEqual((crawl["closed_by_bound"], crawl["partial"], crawl["state"]), (True, True, "measured"))
+
+    def test_an_audit_sent_before_the_crawl_existed_still_closes(self):
+        # client 27's audit was in flight when this was built: its stored job carries no crawl
+        sa.start(27)
+        self.flight[27].pop("crawl")
+        self.calls.clear()
+        sa.collect(27)
+        audit = self.store[27]["latest"]
+        self.assertEqual((audit["site_crawl"]["state"], audit["site_crawl"]["detail"]), ("not_run", "not_part_of_this_run"))
+        self.assertEqual([c for c in self.calls if c[0].startswith("crawl")], [])
+        self.assertTrue(sa.client_view(27)["has_audit"])
+
+    def test_who_stands_above_the_client_and_platforms_are_listed_but_never_compared(self):
+        self.serps[PHRASES[3]] = serp((1, "organic", "youtube.com"), (2, "organic", "bigshoes.co.il"))
+        audit = sa.run(27)
+        above = audit["above"]
+        self.assertEqual([(r["domain"], r["phrases"], r["comparable"]) for r in above["rows"]],
+                         [("bigshoes.co.il", 3, True), ("bridal.co.il", 2, True), ("youtube.com", 1, False)])
+        self.assertEqual((above["phrases_checked"], above["rows"][0]["of"]), (4, 4))
+        self.assertEqual([c[1] for c in self.calls if c[0] == "bulk"], [("bigshoes.co.il", "bridal.co.il")])   # the platform is not paid for
+        ranking = {r["domain"]: r for r in audit["backlinks"]["ranking_above"]}
+        self.assertEqual((ranking["bigshoes.co.il"]["links"]["value"], ranking["bigshoes.co.il"]["linking_sites"]["value"]), (900, 120))
+        self.assertEqual(ranking["bridal.co.il"]["linking_sites"]["state"], "no_data")  # the figure did not come back
+        self.assertNotIn("youtube.com", [c[1] for c in self.calls if c[0] == "refs"])
+
+    def test_link_totals_that_were_not_sent_are_not_measured(self):
+        self.link_totals = budget.NotSent("global_cap")
+        row = sa.run(27)["backlinks"]["ranking_above"][0]
+        self.assertEqual((row["links"]["state"], row["links"]["value"]), ("not_sent", None))
+
+    def test_prospects_carry_a_quality_signal_and_nothing_is_sent(self):
+        self.refs["bigshoes.co.il"] = ["blog-a.co.il", "mag.co.il", "facebook.com"] + [f"site{n}.co.il" for n in range(40)]
+        links = sa.run(27)["backlinks"]
+        self.assertEqual(len(links["gap"]), sa.OUTREACH_ROWS)
+        self.assertEqual(sa.OUTREACH_ROWS, 30)
+        self.assertNotIn("facebook.com", [g["domain"] for g in links["gap"]])           # a platform is not a prospect
+        first = links["gap"][0]
+        self.assertEqual((first["domain"], first["quality"]["rank"], first["quality"]["source"]), ("mag.co.il", 100, "links"))
+        self.assertIn("spam_score", first["quality"])
+        source = _src("core", "seo_audit.py")
+        for sender in ("gmail_outreach", "send_outreach", "smtplib"):
+            self.assertNotIn(sender, source)
+
+    def test_mobile_speed_of_the_home_page_and_the_landing_pages(self):
+        measured = []
+        pagespeed.measure = lambda url, strategy="mobile": measured.append((url, strategy)) or {
+            "score": 61, "lcp_ms": 3900, "cls": 0.12, "strategy": strategy,
+            "field": {"inp": {"percentile": 240, "category": "AVERAGE"}, "scope": "page"} if url.endswith("/") else {}}
+        tech = sa.run(27)["technical"]
+        pages = tech["speed_pages"]
+        self.assertEqual((pages[0]["role"], pages[0]["url"], pages[0]["score"], pages[0]["cls"]), ("home", "https://noa-shoes.co.il/", 61, 0.12))
+        self.assertEqual(pages[0]["inp"], {"percentile": 240, "category": "AVERAGE"})
+        self.assertEqual(pages[1]["inp"]["state"], "no_data")                           # no real-visitor data: said, never a number
+        self.assertLessEqual(len(pages), 1 + sa.SPEED_PAGES)
+        self.assertGreater(len(pages), 1)
+        self.assertEqual({strategy for _, strategy in measured}, {"mobile"})
+        self.assertEqual(sorted(url for url, _ in measured), sorted(p["url"] for p in pages))
+        self.assertTrue(all(p["source"] == "page_speed" and p["at"] and "at_israel" in p for p in pages))
+        self.assertEqual(tech["mobile_speed"]["value"], 61)                             # the figure the report shows today is unchanged
+
+    def test_a_failed_speed_call_is_not_measured_with_its_reason(self):
+        def refuse(url, strategy="mobile"):
+            raise pagespeed.NotMeasured("Quota exceeded")
+        pagespeed.measure = refuse
+        tech = sa.run(27)["technical"]
+        self.assertTrue(all(p["state"] == "refused" and p["said"] == "Quota exceeded" and "score" not in p for p in tech["speed_pages"]))
+        self.assertEqual((tech["mobile_speed"]["state"], tech["mobile_speed"]["value"]), ("refused", None))
+
+    def test_the_new_measurements_reach_no_client_view_yet(self):
+        # item 9: the report template is not touched until the approved design arrives
+        sa.run(27)
+        text = json.dumps(sa.client_view(27), ensure_ascii=False)
+        for internal in ("site_crawl", "speed_pages", "ranking_above", "paid_click", "posted_cost_usd", "old-sale", "spam_score"):
+            self.assertNotIn(internal, text)
+
+
+class TheStatusCommandOnlyReads(Base):
+    def test_in_flight_it_reports_what_is_stored_and_calls_nothing(self):
+        self.not_ready[PHRASES[2]] = (40602, "Task In Queue.")
+        sa.start(27)
+        sa.collect(27)
+        self.calls.clear()
+        status = sa.flight_status(27)
+        self.assertEqual(self.calls, [])                                                # no vendor call, no model, no look at the queue
+        self.assertEqual((status["state"], status["read_only"]), ("in_flight", True))
+        self.assertEqual({k: status["position_reads"][k] for k in ("total", "collected", "waiting", "refused")},
+                         {"total": 4, "collected": 3, "waiting": 1, "refused": 0})
+        self.assertAlmostEqual(status["posted_cost_usd"]["position_reads"], 0.024)
+        self.assertIsNone(status["posted_cost_usd"]["site_crawl"])                      # no cost in the answer: not a figure of ours
+        self.assertEqual([p["origin"] for p in status["phrases"]], ["agreed", "agreed", "derived", "derived"])
+        self.assertIn(27, self.flight)                                                  # still in flight: the read finished nothing
+        self.assertNotIn(27, self.store)
+
+    def test_closed_it_reports_the_run_time_and_sends_nothing(self):
+        sa.run(27)
+        self.calls.clear()
+        status = sa.flight_status(27)
+        self.assertEqual((status["state"], self.calls), ("closed", []))
+        self.assertIsInstance(status["run_minutes"], float)
+        self.assertEqual(status["position_reads"]["collected"], 4)
+        self.assertEqual(sa.flight_status(99)["state"], "none")
+
+    def test_the_route_is_admin_only_a_get_and_the_script_never_posts(self):
+        server = _src("core", "api_server.py")
+        self.assertIn('@app.get("/api/admin/seo-audit/status/{client_id}", dependencies=_admin_only)', server)
+        self.assertLess(server.index('"/api/admin/seo-audit/status/{client_id}"'), server.index('"/api/admin/seo-audit/{client_id}"'))
+        body = sa.flight_status.__code__.co_names
+        for writer in ("_store", "_store_pending", "collect", "_finish", "start", "queue_positions"):
+            self.assertNotIn(writer, body)
+        script = _src("scripts", "seo_audit_status.sh")
+        self.assertNotIn("-X POST", script)
+        self.assertNotIn("/run/", script.split("python3", 1)[0])
+
+    def test_the_phrases_come_from_the_client_only(self):
+        # no test phrase and no probe can reach an audit's phrase list
+        source = _src("core", "seo_audit.py")
+        self.assertNotIn("import dataforseo_probe", source)
+        self.assertEqual({r["origin"] for r in sa.run(27)["phrases"]["rows"]} - {"agreed", "found", "derived"}, set())
 
 
 class SourceDiscipline(Base):
@@ -321,8 +561,10 @@ class PageOneAndLinks(Base):
 
     def test_the_gap_is_who_links_to_page_one_and_not_to_the_client(self):
         links = sa.run(27)["backlinks"]
-        self.assertEqual([c[1] for c in self.calls if c[0] == "refs"], ["noa-shoes.co.il", "bigshoes.co.il", "bridal.co.il", "zap.co.il"])
-        self.assertEqual(links["gap"][0], {"domain": "mag.co.il", "links_to": ["bigshoes.co.il", "bridal.co.il"], "rank": 100})
+        # compared with the domains that stand ABOVE the site (zap.co.il is below it on its one phrase: not read, not paid for)
+        self.assertEqual([c[1] for c in self.calls if c[0] == "refs"], ["noa-shoes.co.il", "bigshoes.co.il", "bridal.co.il"])
+        self.assertEqual({k: links["gap"][0][k] for k in ("domain", "links_to", "rank")},
+                         {"domain": "mag.co.il", "links_to": ["bigshoes.co.il", "bridal.co.il"], "rank": 100})
         self.assertNotIn("blog-a.co.il", [g["domain"] for g in links["gap"]])               # it already links to the client
         self.assertEqual(sa.outreach_list(27)[0], {"site": "mag.co.il", "links_to": ["bigshoes.co.il", "bridal.co.il"]})
         text = " ".join(next(s for s in sa.client_view(27)["sections"] if s["key"] == "links")["lines"])

@@ -116,3 +116,64 @@ the words a broken price promise gets. The client is not told anything failed.
 - The list of sites to approach is given to the website specialist; it does not create outreach rows by
   itself (the outreach flow needs an address from the business's own site and the client's approval per e-mail).
 - A sample of the client's view from fixture data: `python -I -B tests/test_seo_audit.py --show out.html`.
+
+## Measured for the redesigned report (the owner, 2026-12-04)
+
+Before the client's report is rebuilt, the audit measures everything it will show. All of it is STORED beside the six
+parts and read by NO client view yet (a test fails if a client view starts to carry it). Nothing below has run live.
+
+| Stored | What | Source | Paid |
+|---|---|---|---|
+| `phrases.rows[].monthly` | the last twelve months, month by month, oldest first | Keyword Planner, the same call as the average | no fee |
+| `phrases.rows[].paid_click` | the paid click price range `{low, high, currency}` — only when the account reports in shekels; never converted | Keyword Planner, the same call | no fee |
+| `site_crawl` | the whole site up to the page cap: pages no other page links to, click depth, internal links in/out per page, broken internal links | the paid data source's site crawl | per crawled page |
+| `technical.speed_pages` | mobile speed of the home page + up to 5 landing pages: score, LCP, CLS (lab), INP and the other real-visitor metrics when they exist | Google's PageSpeed Insights | no fee |
+| `above` | every domain standing above the site across the audited phrases, with the count of phrases; platforms listed, marked not comparable | the position reads already collected | nothing more |
+| `backlinks.ranking_above` | links and linking sites of the 5 strongest comparable domains | the paid data source, two requests for all five | yes |
+| `backlinks.gap` | up to 30 sites that link to those domains and not to the client, each with `quality` (the source's rank and spam score, as given) | the paid data source | yes |
+
+Rules that hold for all of it:
+
+- Every record carries `source`, `at` and `at_israel` (`stamp_israel` runs once over the finished audit). A machine
+  with no zone database stores `at_israel: ""` — never UTC under Israel's name.
+- Not measured is stored as not measured, with the reason: `not_sent` (our ceiling), `refused` (their words),
+  `no_data` (asked, nothing came back), `not_run`. A crawl that returned no click depth is `no_data`, never 0.
+- The page cap is the client setting `seo_audit_crawl_max_pages` (300; 10–600). It is also the crawl's spending cap.
+  A site larger than the cap, or a crawl closed by the 180-minute bound, is stored `partial: true`.
+- The crawl is posted in stage 1 with the position reads and read at the end; the audit waits for both. An audit
+  sent before the crawl existed closes normally with `site_crawl.state: not_run`.
+- Landing pages for speed: the pages the site ranks with (best position first), then the pages the site itself links
+  to most.
+- Platforms (`PLATFORMS`) stay visible in `above` and are never in the link comparison or the prospect list.
+- The prospect list is for ONE approved approach per site. Nothing is sent from the audit and a link is never bought.
+- Prospects are found by reading the linking sites of each domain and removing the client's own (read 1000 deep).
+  The vendor's domain-intersection endpoint is NOT used: its documentation did not settle whether several targets
+  mean "links to any" or "links to all".
+
+### Where the phrases come from
+
+Only the client's business: `agreed` (quarter goals, the approved organic plan, the phrases given in the sales chat),
+`found` (phrases the client's OWN site already appears for) and `derived` (written from the client's file). The probe
+stores no phrase anywhere; no test phrase can reach an audit. `scripts/seo_audit_status.sh` prints each phrase of the
+current audit with its origin.
+
+### The read-only status command
+
+`bash scripts/seo_audit_status.sh CLIENT_ID` → `GET /api/admin/seo-audit/status/{id}` → `seo_audit.flight_status`.
+It reads what is STORED: no call to the data source, nothing sent, nothing charged, nothing finished. In flight or
+closed, the sent time (Israel), position reads collected / waiting / refused / not sent, what the vendor charged at
+posting, the client's metered spend today, and — closed — the run time in minutes. In flight, the counts are as of
+the scheduler's last look (`last_look_at`). `scripts/seo_audit_run.sh` is still the only command that SENDS.
+
+### Added cost of one audit (listed prices, read 2026-12-04; not yet metered live)
+
+| Call | Count | Listed |
+|---|---|---|
+| site crawl | up to 300 pages x $0.00015 | up to $0.045 |
+| link totals of the domains above | 2 requests | about $0.04 |
+| linking sites of 2 more compared domains (5, was 3) | 2 requests, 100 rows each | about $0.055 |
+| the client's own linking sites read 1000 deep (was 100) | up to 900 more rows | up to $0.03 |
+| PageSpeed Insights, Keyword Planner months and bids | — | no fee |
+
+About $0.14–0.17 more per audit. The real figure is whatever the ledger meters; a crawl whose posting answer carries
+no cost keeps the call's whole $0.10 reserve counted, so the ledger can only overstate it.
