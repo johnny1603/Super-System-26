@@ -156,7 +156,18 @@ def save(client_id: int, keywords: list, posts_per_week: int, improve: str = "",
             value["internal"]["months"] = plan["internal_months"]
     _db().table("app_settings").upsert({"key": f"{PREFIX}{int(client_id)}", "value": value,
                                         "updated_at": _now().isoformat()}, on_conflict="key").execute()
+    _open_cycle(client_id, value["agreed_at"])
     return value
+
+
+def _open_cycle(client_id: int, agreed_at: str):
+    """The day the goals are agreed opens the three-month period of the organic work (core/seo_cycle): the baseline
+    is the picture stored at that moment. Stored rows only; never fails the agreement."""
+    try:
+        from core import seo_cycle
+        seo_cycle.open_period(client_id, [], start=agreed_at)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: the three-month period was not opened ({type(e).__name__})")
 
 
 def suggested_keywords(client_id: int) -> list:
