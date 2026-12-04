@@ -38,7 +38,7 @@ DEFEND_TO, QUICK_TO = 3, 20       # ranking 1-3 = defend, 4-20 = quick wins, the
 # Hosts that are a platform's or a staging address of a site, never a business of their own
 STAGING_SUFFIXES = ("instawp.xyz", "instawp.site", "instawp.co", "wpengine.com", "wpenginepowered.com", "myshopify.com",
                     "wixsite.com", "wordpress.com", "pantheonsite.io", "kinsta.cloud", "netlify.app", "vercel.app",
-                    "webflow.io", "cloudwaysapps.com", "sg-host.com", "elementor.cloud")
+                    "webflow.io", "cloudwaysapps.com", "sg-host.com", "elementor.cloud", "mymvn.app")
 # Kinds of result by the domain that holds it (the rest are ordinary sites)
 MARKETPLACES = ("amazon.com", "ebay.com", "aliexpress.com", "etsy.com", "temu.com", "shein.com", "zap.co.il", "ksp.co.il",
                 "walmart.com", "alibaba.com")
@@ -69,7 +69,7 @@ CAPABILITIES = {
 }
 CHANGES = tuple(CAPABILITIES["wordpress"])
 # Which change each kind of plan action needs
-ACTION_NEEDS = {"strengthen_page": "page_content", "new_page": "new_pages", "retitle": "titles", "describe": "meta_descriptions",
+ACTION_NEEDS = {"redirect_host": "redirects", "strengthen_page": "page_content", "new_page": "new_pages", "retitle": "titles", "describe": "meta_descriptions",
                 "link_internally": "internal_links", "fix_cannibalisation": "redirects", "add_schema": "schema_markup",
                 "image_alt": "image_attributes"}
 
@@ -160,7 +160,8 @@ def read_hosts(domain: str, known: list = None, crawled: list = None, candidates
         except Exception as e:
             row.update(state=NOT_MEASURED, detail=type(e).__name__)
         # a host that only shares the name is the client's ONLY when the visit ties it to the main domain
-        row["own"] = why != "same_name" or bool(row.get("state") == MEASURED and (
+        # ...or when it stands on a known site-platform address (the client's name on a platform's own domain)
+        row["own"] = why != "same_name" or any(_under(host, s) for s in STAGING_SUFFIXES) or bool(row.get("state") == MEASURED and (
             _under(row.get("redirects_to") or "\x00", main) or _under(row.get("canonical_host") or "\x00", main) or row.get("names_main")))
         rows.append(row)
     own = sorted({r["host"] for r in rows if r["own"]} | {r["redirects_to"] for r in rows if r["own"] and r.get("redirects_to")})
@@ -659,6 +660,15 @@ def build_strategy(topics: list, arenas: dict, inventory: dict, audit: dict, cap
                      "who_does": who_does(page["action"], caps)})
     rows.sort(key=lambda r: -r["priority"])
     plan, order = [], 0
+    # FIRST: another host of the client standing above its main domain. Nothing else is worth doing before it.
+    technical = (audit or {}).get("technical")
+    two = (technical.get("two_hosts") if isinstance(technical, dict) else None) or {}
+    for host in sorted({o["host"] for o in two.get("outranks_main") or []}):
+        over = [o for o in two["outranks_main"] if o["host"] == host]
+        order += 1
+        plan.append({"order": order, "weeks": "1", "action": "redirect_host", "priority": "top",
+                     "what": f"redirect {host} to the main domain: it stands above the main domain for {len(over)} phrase(s)",
+                     "evidence": over, "who_does": who_does("redirect_host", caps)})
     for clash in (inventory or {}).get("cannibalisation") or []:
         order += 1
         plan.append({"order": order, "weeks": "1-2", "action": "fix_cannibalisation", "what": f"decide the one page for \"{clash['topic']}\"",
