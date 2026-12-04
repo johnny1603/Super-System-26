@@ -1136,7 +1136,7 @@ class LiveMode(Base):
 
     def setUp(self):
         super().setUp()
-        patches = [(sa, "_position_mode", lambda: "live"), (sa, "_live_depth", lambda: 10), (sa, "_pick", lambda words: list(words)[:2]),
+        patches = [(sa, "_position_mode", lambda: "live"), (sa, "_live_depth", lambda cid: 10), (sa, "_pick", lambda words: list(words)[:2]),
                    (dfs, "live_positions", self.live)]
         self.saved[0:0] = [(module, name, getattr(module, name)) for module, name, _ in patches]     # restored last
         for module, name, value in patches:
@@ -1151,7 +1151,7 @@ class LiveMode(Base):
 
     def test_live_is_the_default_and_the_mode_is_a_setting(self):
         from core import admin_service
-        self.assertEqual((admin_service.DEFAULT_SETTINGS["seo_audit_position_mode"], admin_service.DEFAULT_SETTINGS["seo_audit_live_depth"]), ("live", 10))
+        self.assertEqual((admin_service.DEFAULT_SETTINGS["seo_audit_position_mode"], admin_service.DEFAULT_SETTINGS["seo_audit_live_depth"]), ("live", "auto"))
         saved_mode, saved_depth, saved_get = sa._position_mode, sa._live_depth, admin_service.get_setting
         real = {name: value for module, name, value in self.saved if module is sa}         # the functions themselves, not the seams
         sa._position_mode, sa._live_depth = real["_position_mode"], real["_live_depth"]
@@ -1159,9 +1159,19 @@ class LiveMode(Base):
             for stored_value, mode in (("queued", "queued"), ("live", "live"), ("something", "live"), (None, "live")):
                 admin_service.get_setting = lambda key, default=None, v=stored_value: v
                 self.assertEqual(sa._position_mode(), mode)
-            for stored_value, depth in ((20, 20), (30, 30), (100, 10), ("x", 10)):
+            # no audit yet: the baseline, 100 deep - unless the owner set a depth
+            for stored_value, depth in ((10, 10), (20, 20), (30, 30), (100, 100), ("auto", 100), (55, 100), (None, 100)):
                 admin_service.get_setting = lambda key, default=None, v=stored_value: v
-                self.assertEqual(sa._live_depth(), depth)
+                self.assertEqual(sa._live_depth(27), depth)
+            # an audit that may be shown exists: every later audit 30 deep
+            self.store[27] = {"latest": {"position_mode": "live"}, "history": []}
+            for stored_value, depth in (("auto", 30), (100, 100), (10, 10)):
+                admin_service.get_setting = lambda key, default=None, v=stored_value: v
+                self.assertEqual(sa._live_depth(27), depth)
+            # a HELD audit is no baseline: the one that replaces it reads 100 deep
+            self.store[27] = {"latest": {"built_at": "2026-12-04T15:32:00+00:00"}, "history": []}
+            admin_service.get_setting = lambda key, default=None: "auto"
+            self.assertEqual(sa._live_depth(27), 100)
         finally:
             sa._position_mode, sa._live_depth, admin_service.get_setting = saved_mode, saved_depth, saved_get
 

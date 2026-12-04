@@ -114,7 +114,12 @@ AUTO_START_SETTING = "seo_audit_auto_start"     # admin setting, default OFF: un
 # and the live read showed the client 4th among the organic results (docs/SEO-METHOD.md). Queued stays available and
 # is released to a client only when the agreement check below agrees.
 POSITION_MODE_SETTING, POSITION_MODES = "seo_audit_position_mode", ("live", "queued")
-LIVE_DEPTH_SETTING, LIVE_DEPTHS = "seo_audit_live_depth", (10, 20, 30)
+LIVE_DEPTH_SETTING, LIVE_DEPTHS = "seo_audit_live_depth", (10, 20, 30, 100)
+# THE DEPTH OF A LIVE READ (the owner, 2026-12-05): a client's FIRST audit is the baseline and reads 100 deep; every
+# later audit reads 30 deep. The setting is "auto" (that rule) unless the owner sets one of LIVE_DEPTHS, which then
+# holds for every audit until he sets it back. "First" = no audit of this client that may be shown: a held one
+# (measurement unreliable) is no baseline, so the audit that replaces it is one.
+BASELINE_DEPTH, LATER_DEPTH = 100, 30
 # Live reads are background work, STAGE BY STAGE: each look of the scheduler (`seo-audit-collect`, every 5 minutes)
 # starts reads for this long, always at least one, and the finishing stage runs in a LATER look, never the same one.
 LIVE_STAGE_SECONDS = 100
@@ -201,13 +206,21 @@ def _position_mode() -> str:
     return value if value in POSITION_MODES else "live"
 
 
-def _live_depth() -> int:
+def _live_depth(client_id: int) -> int:
+    """How deep this client's live reads go: the owner's setting when it is one of LIVE_DEPTHS, otherwise the rule
+    (baseline 100, later 30)."""
     try:
         from core import admin_service
-        value = int(admin_service.get_setting(LIVE_DEPTH_SETTING, 10))
+        value = int(admin_service.get_setting(LIVE_DEPTH_SETTING, "auto"))
     except Exception:
-        value = 10
-    return value if value in LIVE_DEPTHS else 10
+        value = None
+    if value in LIVE_DEPTHS:
+        return value
+    try:
+        before = stored(client_id)
+    except Exception:
+        before = {}
+    return LATER_DEPTH if before and not held_reason(before) else BASELINE_DEPTH
 
 
 def has_audit(client_id: int) -> bool:
@@ -1334,7 +1347,7 @@ def start(client_id: int, lang: str = None) -> dict:
         if not words:
             raise AuditError("no_phrases")
         mode = _position_mode()
-        depth = _live_depth() if mode == "live" else POSITION_DEPTH
+        depth = _live_depth(client_id) if mode == "live" else POSITION_DEPTH
         # live: nothing is sent here; the reads are made look by look in the background (`read_live`)
         tasks = live_tasks(lang, words, depth) if mode == "live" else queue_positions(client_id, lang, words)
         agreement = agreement_start(client_id, lang, words, mode)

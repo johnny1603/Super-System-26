@@ -1068,7 +1068,7 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `tests/test_serp_compare.py`.
   **AN AUDIT READS POSITIONS LIVE (2026-12-05; the vendor's standard queue returned results that did not match the
   real page - the documented case is in docs/SEO-METHOD.md).** Setting `seo_audit_position_mode` live|queued (default
-  live), `seo_audit_live_depth` 10|20|30. Live = nothing read at sending; `read_live` reads look by look in
+  live), `seo_audit_live_depth` auto|10|20|30|100 (auto = first audit of a client 100 deep, later ones 30). Live = nothing read at sending; `read_live` reads look by look in
   `seo-audit-collect` (LIVE_STAGE_SECONDS, at least one a look) and the finishing stage is a LATER look. A live read
   sends `resolve_goto_urls` (verified in the vendor's docs; free) and a still-wrapped link is named by its displayed
   address. Agreement check: 2 random phrases read both ways (`audit.agreement`); differ = owner alert with both lists,

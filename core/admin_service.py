@@ -68,9 +68,10 @@ DEFAULT_SETTINGS = {
     "seo_audit_auto_start": False,
     # HOW AN AUDIT READS POSITIONS (core/seo_audit, docs/SEO-METHOD.md): "live" or "queued". Live is the default since
     # 2026-12-05, when the vendor's standard queue returned results that did not match the real page. The depth of a
-    # live read: 10, 20 or 30 results (each ten is billed as one results page).
+    # live read: "auto" = a client's first audit (the baseline) 100 deep, every later one 30 deep; or 10, 20, 30 or
+    # 100 to hold one depth for every audit (each ten results is billed as one results page).
     "seo_audit_position_mode": "live",
-    "seo_audit_live_depth": 10,
+    "seo_audit_live_depth": "auto",
     # dashboard/assets/agent-life.js POSES (docs/AGENT-LIFE.md §Pose frames): אורי's
     # idle animation from drawn pose frames (a test before the other six get sets).
     # false = today's layered animation for him too. Every other agent ignores it.

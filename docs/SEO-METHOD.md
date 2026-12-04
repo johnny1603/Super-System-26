@@ -121,8 +121,9 @@ client 4th among the organic results. The vendor's STANDARD QUEUE, for the same 
 vendor's standard queue returned results that did not match the real page, and the live read did.
 
 What follows from it:
-- An audit reads positions LIVE by default. The way is a setting (`seo_audit_position_mode`: live or queued; the
-  depth of a live read `seo_audit_live_depth`: 10, 20 or 30). Queued does not become the default again until a queued
+- An audit reads positions LIVE by default. The way is a setting (`seo_audit_position_mode`: live or queued). The depth of a
+  live read (`seo_audit_live_depth`): a client's first audit is the baseline and reads 100 deep, every later audit
+  30 deep, unless the owner sets 10, 20, 30 or 100 for all. Queued does not become the default again until a queued
   way is shown to match the real page.
 - Live reads are background work, stage by stage, under the same ceilings as every paid call. Each asks the vendor to
   resolve Google's wrapped links (`resolve_goto_urls`, verified in the vendor's documentation: a live parameter,
