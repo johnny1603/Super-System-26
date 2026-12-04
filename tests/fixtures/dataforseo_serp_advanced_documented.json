@@ -1,0 +1,142 @@
+{
+  "_about": "Assembled 2026-12-05 from the vendor's documentation of /v3/serp/google/organic/live/advanced: the key names of the result object, of the organic item and of the video item are those of the documented example response; the ai_overview, ai_overview_reference, images and images_element key names are those of the documented field tables (the documented ai_overview example itself could not be read). Values are the documented example's where one was read (the organic item), otherwise placeholders. It is NOT a byte copy of the vendor's page and NOT a response of a real call.",
+  "version": "0.1",
+  "status_code": 20000,
+  "status_message": "Ok.",
+  "time": "0.1 sec.",
+  "cost": 0.002,
+  "tasks_count": 1,
+  "tasks_error": 0,
+  "tasks": [
+    {
+      "id": "11151406-0696-0139-0000-36727fbd3c90",
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "time": "0.1 sec.",
+      "cost": 0.002,
+      "result_count": 1,
+      "path": ["v3", "serp", "google", "organic", "live", "advanced"],
+      "data": {"api": "serp", "function": "live", "se": "google", "se_type": "organic", "keyword": "albert einstein"},
+      "result": [
+        {
+          "keyword": "albert einstein",
+          "type": "organic",
+          "se_domain": "google.com",
+          "location_code": 2840,
+          "language_code": "en",
+          "check_url": "https://www.google.com/search?q=albert%20einstein&num=100&hl=en&gl=US",
+          "datetime": "2019-11-15 12:57:46 +00:00",
+          "spell": null,
+          "refinement_chips": null,
+          "item_types": ["ai_overview", "organic", "images", "video"],
+          "se_results_count": 85600000,
+          "pages_count": 1,
+          "items_count": 4,
+          "items": [
+            {
+              "type": "organic",
+              "rank_group": 1,
+              "rank_absolute": 1,
+              "page": 1,
+              "position": "left",
+              "xpath": "/html[1]/body[1]/div[1]",
+              "domain": "www.t-mobile.com",
+              "title": "Apple iPhone 12 Pro",
+              "url": "https://www.t-mobile.com/cell-phone/apple-iphone-12-pro",
+              "cache_url": null,
+              "related_search_url": null,
+              "breadcrumb": "https://www.t-mobile.com > Phones > Apple",
+              "website_name": "T-Mobile",
+              "is_image": false,
+              "is_video": false,
+              "is_featured_snippet": false,
+              "is_malicious": false,
+              "is_web_story": false,
+              "description": "placeholder",
+              "links": null,
+              "faq": null,
+              "related_result": null,
+              "timestamp": null,
+              "rectangle": null
+            },
+            {
+              "type": "ai_overview",
+              "rank_group": 1,
+              "rank_absolute": 2,
+              "page": 1,
+              "position": "left",
+              "xpath": "/html[1]/body[1]/div[2]",
+              "asynchronous_ai_overview": false,
+              "markdown": "placeholder",
+              "items": [
+                {
+                  "type": "ai_overview_element",
+                  "position": "left",
+                  "title": "placeholder",
+                  "text": "placeholder",
+                  "markdown": "placeholder",
+                  "links": [
+                    {"type": "ai_overview_link_element", "title": "placeholder", "description": "placeholder", "url": "https://www.linked-site.example/page", "domain": "www.linked-site.example"}
+                  ],
+                  "images": null,
+                  "references": [
+                    {"type": "ai_overview_reference", "source": "First Source", "domain": "www.first-reference.example", "url": "https://www.first-reference.example/article", "title": "placeholder", "text": "placeholder"}
+                  ]
+                },
+                {
+                  "type": "ai_overview_expanded_element",
+                  "position": "left",
+                  "title": "placeholder",
+                  "text": "placeholder",
+                  "components": [
+                    {
+                      "type": "ai_overview_expanded_component",
+                      "title": "placeholder",
+                      "text": "placeholder",
+                      "markdown": "placeholder",
+                      "images": null,
+                      "links": null,
+                      "references": [
+                        {"type": "ai_overview_reference", "source": "Second Source", "domain": "second-reference.example", "url": "https://second-reference.example/guide", "title": "placeholder", "text": "placeholder"}
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "references": [
+                {"type": "ai_overview_reference", "source": "Third Source", "domain": "www.third-reference.example", "url": "https://www.third-reference.example/", "title": "placeholder", "text": "placeholder"}
+              ],
+              "rectangle": null
+            },
+            {
+              "type": "images",
+              "rank_group": 1,
+              "rank_absolute": 3,
+              "page": 1,
+              "position": "left",
+              "xpath": "/html[1]/body[1]/div[3]",
+              "title": "Images for albert einstein",
+              "url": "https://www.google.com/search?q=albert+einstein&tbm=isch",
+              "items": [
+                {"type": "images_element", "alt": "placeholder", "url": "https://www.image-site.example/photos/einstein.jpg", "image_url": "https://api.dataforseo.com/cdn/i/placeholder", "related_image_searches": null}
+              ],
+              "rectangle": null
+            },
+            {
+              "type": "video",
+              "rank_group": 1,
+              "rank_absolute": 4,
+              "page": 1,
+              "position": "left",
+              "xpath": "/html[1]/body[1]/div[4]",
+              "items": [
+                {"type": "video_element", "source": "YouTube", "title": "placeholder", "timestamp": "2019-10-01 00:00:00 +00:00", "url": "https://www.youtube.com/watch?v=placeholder"}
+              ],
+              "rectangle": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

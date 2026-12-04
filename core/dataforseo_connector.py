@@ -329,18 +329,51 @@ def _parse(kind: str, body: dict):
     raise ValueError(kind)
 
 
-def _element(r: dict, nested: bool = False) -> dict:
-    """One element of a results page as the comparison stores it: type, both rank fields, host, full address."""
-    inner = r.get("expanded_element") if isinstance(r.get("expanded_element"), list) else []
-    url = str(r.get("url") or r.get("source_url") or next((i.get("url") for i in inner if isinstance(i, dict) and i.get("url")), "") or "")
-    wrapped = bool(GOTO.match(url))
+# Where an element keeps the sites it refers to, by the vendor's documented names (docs read 2026-12-05): an
+# ai_overview holds `references` (on the element itself, on its `items`, and on the `components` of an expanded item)
+# and `links`; images and video hold `items`. Each referred site is a `url`, with a `domain` beside it where documented.
+NESTED_KEYS = ("items", "references", "links", "components")
+INSIDE_KEPT = 80
+
+
+def _bare(domain) -> str:
+    host = str(domain or "").strip().lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _address(r: dict) -> dict:
+    """The host and the full address of ONE element or of one thing inside it. The vendor's documented fields are
+    `url` (the full address) and `domain` (the host, with its www). A link Google still wraps is nobody's address:
+    then the DISPLAYED address (`breadcrumb`, which starts with the site) names the host, and the row says so."""
+    url = str(r.get("url") or "")
+    if GOTO.match(url):
+        shown = _site_of(str(r.get("breadcrumb") or "").split(" ")[0]) if str(r.get("breadcrumb") or "").startswith("http") else ""
+        return ({"domain": shown, "url": None, "host_from": "displayed_address"} if shown
+                else {"domain": None, "url": None, "unresolved": "no_address"})
+    host = _site_of(url) or _bare(r.get("domain"))
+    return {"domain": host or None, "url": url[:600] or None}
+
+
+def _inside(node: dict, out: list, depth: int = 0) -> list:
+    for key in NESTED_KEYS:
+        for child in node.get(key) or [] if isinstance(node.get(key), list) else []:
+            if not isinstance(child, dict) or len(out) >= INSIDE_KEPT:
+                continue
+            if child.get("url") or child.get("domain"):
+                out.append({"type": child.get("type"), "in": key, **_address(child),
+                            "title": str(child.get("title") or child.get("source") or child.get("alt") or "")[:120]})
+            if depth < 3:
+                _inside(child, out, depth + 1)
+    return out
+
+
+def _element(r: dict) -> dict:
+    """One element of a results page as the comparison stores it: type, both rank fields, page, host, full address;
+    and for an element that is not an organic result, every site it refers to (`inside`)."""
     out = {"type": r.get("type"), "position": r.get("rank_group"), "absolute": r.get("rank_absolute"), "page": r.get("page"),
-           "domain": None if wrapped else (_site_of(url) or r.get("domain") or None), "url": None if wrapped else (url[:600] or None),
-           "title": str(r.get("title") or "")[:160]}
-    if wrapped:
-        out["unresolved"] = "no_address"
-    if nested:
-        inside = [_element(i) for i in (r.get("items") or []) if isinstance(i, dict)][:60]
+           **_address(r), "title": str(r.get("title") or "")[:160]}
+    if r.get("type") != "organic":
+        inside = _inside(r, [])
         if inside:
             out["inside"] = inside
     return out
@@ -353,13 +386,13 @@ def full_items(body: dict) -> dict:
     first = result[0] if result else {}
     return {"meta": {k: first.get(k) for k in ("keyword", "se_domain", "location_code", "language_code", "check_url", "datetime",
                                                "item_types", "se_results_count", "pages_count", "items_count")},
-            "items": [_element(r, nested=True) for r in first.get("items") or [] if isinstance(r, dict)]}
+            "items": [_element(r) for r in first.get("items") or [] if isinstance(r, dict)]}
 
 
 def compare_live(keyword: str, language: str = "he") -> dict:
     """The owner's comparison: ONE live read of the first page with every element. {"cost", "meta", "items"}."""
     body = _send("live", "serp_advanced", _task("serp", keyword=keyword, language=language, depth=SERP_DEPTH), None)
-    return {"cost": cost_of(body), **full_items(body)}
+    return {"cost": cost_of(body), "raw": body, **full_items(body)}
 
 
 def compare_collect(task_id: str) -> dict:
@@ -370,7 +403,7 @@ def compare_collect(task_id: str) -> dict:
     first = ((body or {}).get("tasks") or [{}])[0]
     code = first.get("status_code") or (body or {}).get("status_code")
     if (body or {}).get("status_code") == OK and first.get("status_code") == OK:
-        return {"ready": True, **full_items(body)}
+        return {"ready": True, "raw": body, **full_items(body)}
     return {"ready": False, "code": code, "waiting": code in QUEUE_WAITING,
             "said": str(first.get("status_message") or (body or {}).get("status_message") or "no readable answer")}
 
