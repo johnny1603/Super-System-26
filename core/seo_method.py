@@ -727,7 +727,9 @@ def research(client_id: int, lang: str = None) -> dict:
     from core import seo_audit, seo_review
     from core.cost_tracker import cost_action
     started, lang = time.time(), lang or "he"
-    audit = (seo_audit.stored(client_id) or {}).get("latest") or {}
+    stored_audit = seo_audit.stored(client_id) or {}
+    # a HELD audit (measurement unreliable) is not read: the arena then says "not measured" by name
+    audit = {} if seo_audit.held_reason(stored_audit) else (stored_audit.get("latest") or {})
     domain = audit.get("domain") or seo_audit._domain(client_id)
     out = {"client_id": client_id, "language": lang, "domain": domain, "started_at": _now(), "method": "docs/SEO-METHOD.md",
            "audit_used": audit.get("built_at") or NOT_MEASURED}

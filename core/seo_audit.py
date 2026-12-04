@@ -109,6 +109,19 @@ PENDING_PREFIX = "seo_audit_pending:"
 TOLD_PROMISE_HOURS = 24
 PROMISE_TOPIC = "seo_audit_report"
 AUTO_START_SETTING = "seo_audit_auto_start"     # admin setting, default OFF: until on, the first run is the owner's
+# HOW POSITIONS ARE READ is a setting: "live" or "queued". LIVE IS THE DEFAULT (the owner, 2026-12-05): for the same
+# checked address the vendor's standard queue returned eight country subdomains of one platform where the real page
+# and the live read showed the client 4th among the organic results (docs/SEO-METHOD.md). Queued stays available and
+# is released to a client only when the agreement check below agrees.
+POSITION_MODE_SETTING, POSITION_MODES = "seo_audit_position_mode", ("live", "queued")
+LIVE_DEPTH_SETTING, LIVE_DEPTHS = "seo_audit_live_depth", (10, 20, 30)
+# Live reads are background work, STAGE BY STAGE: each look of the scheduler (`seo-audit-collect`, every 5 minutes)
+# starts reads for this long, always at least one, and the finishing stage runs in a LATER look, never the same one.
+LIVE_STAGE_SECONDS = 100
+# THE STANDING AGREEMENT CHECK: in every audit this many phrases, chosen at random, are read BOTH ways (ten deep).
+# When the first organic hosts differ the owner is told with both lists (core/seo_review `reads_disagree`).
+AGREEMENT_PHRASES, AGREEMENT_TOP, AGREEMENT_WAIT_MINUTES = 2, 5, 30
+UNRELIABLE = "measurement_unreliable"
 MEASURED, NO_DATA, NOT_SENT, REFUSED, NOT_CONNECTED, NOT_RUN, ERROR = (
     "measured", "no_data", "not_sent", "refused", "not_connected", "not_run", "error")
 # on-page checks we report, and only when the crawl really returned the key
@@ -149,6 +162,52 @@ def stored(client_id: int) -> dict:
 def _store(client_id: int, value: dict):
     _db().table("app_settings").upsert({"key": f"{PREFIX}{int(client_id)}", "value": value,
                                         "updated_at": _now().isoformat()}, on_conflict="key").execute()
+
+
+def held_reason(value: dict) -> str:
+    """Why a stored audit may NOT be shown to the client or quoted by an agent, "" when it may.
+    HELD = the owner held it (`hold`), or it was read before positions had a recorded way of reading: every audit
+    until 2026-12-05 stood on the vendor's standard queue, whose results did not match the real page. It stays held
+    until a new audit replaces it."""
+    if not value:
+        return ""
+    if isinstance(value.get("held"), dict):
+        return str(value["held"].get("reason") or UNRELIABLE)
+    return "" if (value.get("latest") or {}).get("position_mode") in POSITION_MODES else UNRELIABLE
+
+
+def hold(client_id: int, note: str = "", release: bool = False) -> dict:
+    """OWNER ONLY: hold the stored audit ("held, measurement unreliable") or lift a hold he set. Nothing is deleted."""
+    value = stored(client_id)
+    if not value:
+        return {"has_audit": False}
+    if release:
+        value.pop("held", None)
+    else:
+        at = _now().isoformat()
+        value["held"] = {"reason": UNRELIABLE, "note": str(note or "")[:300], "at": at, "at_israel": israel_time(at)}
+    _store(client_id, value)
+    return {"has_audit": True, "held": bool(held_reason(value)), "reason": held_reason(value),
+            "built_at_israel": (value.get("latest") or {}).get("built_at_israel")}
+
+
+def _position_mode() -> str:
+    """The admin setting; anything unreadable or unknown = live. The seam the tests replace."""
+    try:
+        from core import admin_service
+        value = admin_service.get_setting(POSITION_MODE_SETTING, "live")
+    except Exception:
+        value = "live"
+    return value if value in POSITION_MODES else "live"
+
+
+def _live_depth() -> int:
+    try:
+        from core import admin_service
+        value = int(admin_service.get_setting(LIVE_DEPTH_SETTING, 10))
+    except Exception:
+        value = 10
+    return value if value in LIVE_DEPTHS else 10
 
 
 def has_audit(client_id: int) -> bool:
@@ -439,10 +498,10 @@ def locate(items: list, domain: str, hosts: dict = None) -> dict:
     return {"organic": sorted(organic, key=lambda o: o["position"]), "elsewhere": elsewhere}
 
 
-def _position_row(phrase: str, got: list, domain: str, at: str) -> dict:
+def _position_row(phrase: str, got: list, domain: str, at: str, depth: int = POSITION_DEPTH) -> dict:
     """One phrase's results page → where the site stands and who is on page one."""
     from core import dataforseo_connector as dfs
-    row = {"phrase": phrase, "at": at, "source": "search_results", "depth": POSITION_DEPTH}
+    row = {"phrase": phrase, "at": at, "source": "search_results", "depth": depth}
     organic = [r for r in got or [] if r.get("type") == "organic" and r.get("position")]
     # A row whose real address did not come back (Google's redirect link, unresolved) is nobody's: never the
     # client's, never a competitor's, never Google's.
@@ -475,7 +534,7 @@ def _position_row(phrase: str, got: list, domain: str, at: str) -> dict:
     # WHO STANDS ABOVE THE SITE for this phrase: every readable domain placed better than it — all of the results we
     # read when the site was not found in them. Not said at all when an address was hidden (the site may be behind it).
     if row["state"] in ("ranking", "not_ranking"):
-        limit = row.get("position") or POSITION_DEPTH + 1
+        limit = row.get("position") or depth + 1
         best = {}
         for r in readable:
             site = _host(r.get("domain") or r.get("url"))
@@ -504,6 +563,105 @@ def queue_positions(client_id: int, lang: str, phrases: list) -> list:
                            "source": "search_results", "depth": POSITION_DEPTH}
         tasks.append(task)
     return tasks
+
+
+def live_tasks(lang: str, phrases: list, depth: int) -> list:
+    """LIVE MODE, stage 1: nothing is sent yet. One task a phrase; `read_live` reads them look by look."""
+    from core import dataforseo_connector as dfs
+    at = _now().isoformat()
+    return [{"phrase": phrase, "sent_at": at, "mode": "live",
+             "sent": {**{k: v for k, v in dfs._live_task(phrase, lang, depth).items() if k != "keyword"}, "method": "live"}}
+            for phrase in phrases]
+
+
+def read_live(client_id: int, lang: str, domain: str, tasks: list, depth: int) -> bool:
+    """LIVE MODE, one look: read phrases that have no row yet, for LIVE_STAGE_SECONDS at most and always at least
+    one. Each read passes the same ceilings as every paid call; a read that could not be made closes its phrase with
+    the reason by name and is never sent twice. True when every phrase has its row."""
+    from core import dataforseo_connector as dfs
+    started = time.time()
+    for n, task in enumerate([t for t in tasks if not t.get("row")]):
+        if n and time.time() - started > LIVE_STAGE_SECONDS:
+            break
+        at = _now().isoformat()
+        got, state, detail = _guarded(lambda t=task: dfs.live_positions(t["phrase"], lang, client_id=client_id, depth=depth))
+        if state == MEASURED:
+            task["row"] = _position_row(task["phrase"], got.get("rows"), domain, at, depth)
+            task["row"]["sent"] = task.get("sent") or {}
+            task.update(cost=got.get("cost"), collected_at=at)
+        else:
+            task["row"] = {"phrase": task["phrase"], "state": state, "detail": detail, "at": at, "source": "search_results", "depth": depth}
+    return all(t.get("row") for t in tasks)
+
+
+def top_hosts(rows: list, n: int = AGREEMENT_TOP) -> list:
+    """The first `n` organic hosts of one results read, in order."""
+    organic = sorted((r for r in rows or [] if isinstance(r, dict) and r.get("type") == "organic" and r.get("position")
+                      and not r.get("unresolved") and _host(r.get("domain") or r.get("url"))), key=lambda r: int(r["position"]))
+    return [_host(r.get("domain") or r.get("url")) for r in organic[:n]]
+
+
+def _pick(words: list) -> list:
+    """The phrases of the agreement check, chosen at random. The seam the tests replace."""
+    import random
+    return random.sample(list(words), min(AGREEMENT_PHRASES, len(words)))
+
+
+def agreement_start(client_id: int, lang: str, words: list, mode: str) -> list:
+    """The agreement check, sent with the audit: each picked phrase is ALSO read the other way, ten deep. In live
+    mode the other read is posted to the queue now; in queued mode the other read is live and is made in a look."""
+    from core import dataforseo_connector as dfs
+    out = []
+    for phrase in _pick(words):
+        entry = {"phrase": phrase, "other": "queued" if mode == "live" else "live", "at": _now().isoformat()}
+        if mode == "live":
+            got, state, detail = _guarded(lambda p=phrase: dfs.queue_positions(p, lang, client_id=client_id, depth=dfs.SERP_DEPTH))
+            if state == MEASURED and (got or {}).get("id"):
+                entry.update(id=got["id"], cost=got.get("cost"))
+            else:
+                entry.update(state=ERROR if state == MEASURED else state, detail=detail)
+        out.append(entry)
+    return out
+
+
+def agreement_look(client_id: int, lang: str, pending: dict, final: bool) -> bool:
+    """One look at the other reads of the agreement check. A queued one that is not back AGREEMENT_WAIT_MINUTES after
+    sending is closed as not checked: the audit does not wait for it. True when every one is closed."""
+    from core import dataforseo_connector as dfs
+    late = final or _age_minutes(pending) >= AGREEMENT_WAIT_MINUTES
+    for entry in pending.get("agreement") or []:
+        if "hosts" in entry or entry.get("state"):
+            continue
+        if entry.get("other") == "queued":
+            got, state, detail = _guarded(lambda e=entry: dfs.collect_positions(e["id"], client_id=client_id))
+            if state == MEASURED and got.get("ready"):
+                entry.update(hosts=top_hosts(got.get("rows")), read_at=_now().isoformat())
+            elif state != MEASURED or late:
+                entry.update(state=NOT_RUN if state == MEASURED else state, detail=detail or "not back in time")
+        else:
+            got, state, detail = _guarded(lambda e=entry: dfs.live_positions(e["phrase"], lang, client_id=client_id, depth=dfs.SERP_DEPTH))
+            if state == MEASURED:
+                entry.update(hosts=top_hosts(got.get("rows")), cost=got.get("cost"), read_at=_now().isoformat())
+            else:
+                entry.update(state=state, detail=detail)
+    return all("hosts" in e or e.get("state") for e in pending.get("agreement") or [])
+
+
+def build_agreement(pending: dict, positions: list) -> dict:
+    """Both reads of the picked phrases, side by side. They AGREE when the same hosts hold the first organic places
+    (the order inside them may differ between two reads taken minutes apart)."""
+    mode = pending.get("position_mode") or "queued"
+    by_phrase = {r.get("phrase"): r for r in positions or []}
+    at, rows = _now().isoformat(), []
+    for entry in pending.get("agreement") or []:
+        row = by_phrase.get(entry["phrase"]) or {}
+        main = ([p["domain"] for p in sorted(row["page_one"], key=lambda p: p["position"])[:AGREEMENT_TOP]] if "page_one" in row else None)
+        other = entry.get("hosts")
+        state = ("not_checked" if main is None or other is None else "agree" if set(main) == set(other) else "differ")
+        rows.append({"phrase": entry["phrase"], "state": state, mode: main, entry.get("other"): other,
+                     "detail": entry.get("detail") or (row.get("detail") if main is None else "") or ""})
+    return {"mode": mode, "top": AGREEMENT_TOP, "rows": rows, "differ": [r["phrase"] for r in rows if r["state"] == "differ"],
+            "checked": sum(1 for r in rows if r["state"] != "not_checked"), "source": "search_results", "at": at, "at_israel": israel_time(at)}
 
 
 def collect_positions(client_id: int, domain: str, tasks: list, final: bool) -> bool:
@@ -1175,10 +1333,15 @@ def start(client_id: int, lang: str = None) -> dict:
         words = [r["phrase"] for r in phrases["rows"]]
         if not words:
             raise AuditError("no_phrases")
-        tasks = queue_positions(client_id, lang, words)
+        mode = _position_mode()
+        depth = _live_depth() if mode == "live" else POSITION_DEPTH
+        # live: nothing is sent here; the reads are made look by look in the background (`read_live`)
+        tasks = live_tasks(lang, words, depth) if mode == "live" else queue_positions(client_id, lang, words)
+        agreement = agreement_start(client_id, lang, words, mode)
         crawl = queue_crawl(client_id, domain)              # the whole site, crawled while the position reads are out
     pending = {"client_id": client_id, "domain": domain, "language": lang, "started_at": started.isoformat(),
-               "phrases": phrases, "tasks": tasks, "crawl": crawl,
+               "phrases": phrases, "tasks": tasks, "crawl": crawl, "position_mode": mode, "read_depth": depth,
+               "agreement": agreement,
                "seconds_start": round(time.time() - clock_start, 1), "finish_attempts": 0}
     first = not has_audit(client_id)
     if first:
@@ -1209,10 +1372,19 @@ def collect(client_id: int, finish: bool = True) -> dict:
     if not pending:
         return {"state": "none"}
     final = _age_minutes(pending) >= COLLECT_BOUND_MINUTES
-    done = collect_positions(client_id, pending["domain"], pending["tasks"], final)
+    read_now = 0
+    if pending.get("position_mode") == "live":
+        had = sum(1 for t in pending["tasks"] if t.get("row"))
+        done = read_live(client_id, pending["language"], pending["domain"], pending["tasks"],
+                         int(pending.get("read_depth") or 10))
+        read_now = sum(1 for t in pending["tasks"] if t.get("row")) - had
+    else:
+        done = collect_positions(client_id, pending["domain"], pending["tasks"], final)
     done = crawl_look(client_id, pending, final) and done
+    done = agreement_look(client_id, pending["language"], pending, final) and done
     pending["looked_at"] = _now().isoformat()
-    if not done or not finish:
+    # a look that made live reads does not also run the finishing stage: that is the next look's work
+    if not done or not finish or read_now:
         _store_pending(client_id, pending)
         return {"state": "waiting", "run": pending_facts(pending)}
     if int(pending.get("finish_attempts") or 0) >= FINISH_ATTEMPTS:
@@ -1264,7 +1436,14 @@ def _finish(client_id: int, pending: dict) -> dict:
     domain, lang, clock_start = pending["domain"], pending["language"], time.time()
     deadline = clock_start + TIME_BUDGET_SECONDS
     audit = {"client_id": client_id, "domain": domain, "language": lang, "started_at": pending["started_at"],
-             "phrases": pending["phrases"], "positions": [task["row"] for task in pending["tasks"]]}
+             "phrases": pending["phrases"], "positions": [task["row"] for task in pending["tasks"]],
+             "position_mode": pending.get("position_mode") or "queued", "read_depth": pending.get("read_depth") or POSITION_DEPTH}
+    # the agreement check stands on the reads as they came back, before the client's own hosts leave the lists
+    audit["agreement"] = build_agreement(pending, audit["positions"])
+    for row in audit["agreement"]["rows"]:
+        if row["state"] == "differ":
+            _alert(f"client {client_id}: the SEO audit's two reads of \"{row['phrase']}\" do not agree on the first "
+                   f"{AGREEMENT_TOP} organic hosts. live: {', '.join(row.get('live') or [])} | queued: {', '.join(row.get('queued') or [])}")
     with cost_action("seo_audit", f"seo-audit-{client_id}"):
         audit["site_crawl"] = build_site_crawl(client_id, domain, pending.get("crawl"))
         try:
@@ -1304,6 +1483,9 @@ def _finish(client_id: int, pending: dict) -> dict:
     except Exception:
         before = {}
     history = list(before.get("history") or [])
+    if held_reason(before):
+        # the audit this one replaces was held: its positions are no baseline to measure movement from
+        history = history[:-1] if before.get("held") else []
     history.append({"at": audit["built_at"],
                     "positions": {r["phrase"]: (r.get("position") if r["state"] == "ranking" else r["state"])
                                   for r in audit["positions"]}})
@@ -1422,7 +1604,8 @@ def run_facts(audit: dict) -> dict:
     """OWNER ONLY: how the run went against its bounds and what it did not get
     to. Never part of a client view."""
     return {"state": "complete", "seconds": audit.get("seconds"), "finish_time_budget_seconds": TIME_BUDGET_SECONDS,
-            "read_depth": POSITION_DEPTH, "queue": audit.get("queue") or {},
+            "read_depth": audit.get("read_depth") or POSITION_DEPTH, "position_mode": audit.get("position_mode") or "queued",
+            "agreement": audit.get("agreement") or {}, "queue": audit.get("queue") or {},
             "phrases": _count(audit.get("positions"), ("ranking", "not_ranking")),
             "pages": _count((audit.get("technical") or {}).get("pages"), (MEASURED,))}
 
@@ -1432,7 +1615,8 @@ def pending_facts(pending: dict) -> dict:
     tasks = pending.get("tasks") or []
     waiting = [t for t in tasks if not t.get("row")]
     return {"state": "waiting", "sent_at": pending.get("started_at"), "minutes_in_flight": round(_age_minutes(pending), 1),
-            "bound_minutes": COLLECT_BOUND_MINUTES, "read_depth": POSITION_DEPTH,
+            "bound_minutes": COLLECT_BOUND_MINUTES, "read_depth": pending.get("read_depth") or POSITION_DEPTH,
+            "position_mode": pending.get("position_mode") or "queued",
             "phrases": {"total": len(tasks), "collected": sum(1 for t in tasks if t.get("collected_at")),
                         "waiting": len(waiting), "not_queued": sum(1 for t in tasks if t.get("row") and not t.get("id"))},
             "queue_cost_usd": round(sum(float(t.get("cost") or 0) for t in tasks), 6),
@@ -1799,9 +1983,14 @@ def client_view(client_id: int, lang: str = None, value: dict = None) -> dict:
     figure with its source and the time it was measured (the client's zone).
     Nothing internal: no buffer, no internal estimate, no cost, no vendor."""
     from core import client_language
+    own_read = value is None
     value = stored(client_id) if value is None else value
     if not value:
         return {"has_audit": False}
+    if own_read and held_reason(value):
+        # HELD: not shown to the client and not handed to an agent (status, prompt_block and the page all read here).
+        # The owner's route passes the stored value itself and still sees it.
+        return {"has_audit": False, "held": True, "held_reason": held_reason(value)}
     audit, history = value["latest"], value.get("history") or []
     lang = lang if lang in LANGS else (audit.get("language") if audit.get("language") in LANGS else client_language.resolve(client_id, None))
     zone = _zone(client_id)
@@ -1995,7 +2184,7 @@ def status(client_id: int) -> dict:
         print(f"[{SERVICE_NAME}] client {client_id}: stored audit unreadable ({type(e).__name__})")
         return {"available": False, "has_audit": False}
     if not view.get("has_audit"):
-        return {"available": True, "has_audit": False}
+        return {"available": True, "has_audit": False, **({"held": True} if view.get("held") else {})}
     return {"available": True, "has_audit": True, "summary": view["summary"], "built_at": view["built_at"],
             "view_url": VIEW_PATH, "open_label": view["open_label"]}
 

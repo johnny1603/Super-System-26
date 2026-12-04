@@ -92,6 +92,13 @@ SERP_DEPTH = 10        # one results page: a deeper read is billed per page
 # vendor's docs the default device is desktop, and the search-engine domain is otherwise chosen by the vendor from
 # the location and the language.
 SERP_DEVICE = "desktop"
+# A LIVE read asks the vendor to resolve Google's redirect wrapper links (`resolve_goto_urls`). Verified in the
+# vendor's documentation 2026-12-05, before it was used in a paid call: a boolean of the live endpoints, default
+# false, no charge, "adds up to 40 seconds to the turnaround time, with a maximum turnaround time of 260 seconds".
+# So a live read gets a longer disconnect of our own than the other calls. In the standard queue the vendor resolves
+# them by default; a high-priority task must ask.
+RESOLVE_WRAPPED = "resolve_goto_urls"
+LIVE_TIMEOUT_SECONDS = 150
 SERP_SE_DOMAIN = "google.co.il"
 TIMEOUT_SECONDS = 60
 # Search volumes in these languages are Google Keyword Planner's (the client's own account), never this vendor's.
@@ -145,10 +152,10 @@ def _require_enabled():
         raise Disabled("the DataForSEO connector is off (admin setting dataforseo_enabled + login)")
 
 
-def _http(method: str, url: str, task, auth: tuple) -> tuple:
+def _http(method: str, url: str, task, auth: tuple, timeout: int = None) -> tuple:
     """(body, http status). The body is {} when it is not JSON. THE one place a request leaves."""
     import httpx
-    response = httpx.request(method, url, json=[task] if method == "POST" else None, auth=auth, timeout=TIMEOUT_SECONDS)
+    response = httpx.request(method, url, json=[task] if method == "POST" else None, auth=auth, timeout=timeout or TIMEOUT_SECONDS)
     # TIMEOUT_SECONDS is OUR OWN disconnect: a call that passes it raises here and is reported as our error, never as the vendor refusing
     try:
         body = response.json()
@@ -175,7 +182,7 @@ def _check(body: dict, http: int):
         raise Refused(tasks[0].get("status_code"), tasks[0].get("status_message"), http)
 
 
-def _send(host: str, kind: str, task, client_id=None, path: str = None, check: bool = True) -> dict:
+def _send(host: str, kind: str, task, client_id=None, path: str = None, check: bool = True, timeout: int = None) -> dict:
     """ONE request. A paid one (the live host, a billed endpoint) is reserved
     in core/dataforseo_budget BEFORE it goes out — NotSent means nothing went —
     and settled with the response's own cost after. Raises Disabled without a
@@ -189,7 +196,8 @@ def _send(host: str, kind: str, task, client_id=None, path: str = None, check: b
     held = dataforseo_budget.reserve(client_id) if paid else None       # NotSent: before anything is sent
     body, http, cost = {}, 0, None
     try:
-        body, http = _http("GET" if kind in GET_KINDS else "POST", HOSTS[host] + path, task, login)
+        body, http = _http("GET" if kind in GET_KINDS else "POST", HOSTS[host] + path, task, login,
+                           **({"timeout": timeout} if timeout else {}))
         cost = cost_of(body)
     finally:
         if paid:
@@ -391,8 +399,22 @@ def full_items(body: dict) -> dict:
 
 def compare_live(keyword: str, language: str = "he") -> dict:
     """The owner's comparison: ONE live read of the first page with every element. {"cost", "meta", "items"}."""
-    body = _send("live", "serp_advanced", _task("serp", keyword=keyword, language=language, depth=SERP_DEPTH), None)
+    body = _send("live", "serp_advanced", _live_task(keyword, language, SERP_DEPTH), None, timeout=LIVE_TIMEOUT_SECONDS)
     return {"cost": cost_of(body), "raw": body, **full_items(body)}
+
+
+def _live_task(keyword: str, language: str, depth: int) -> dict:
+    return {**_task("serp", keyword=keyword, language=language, depth=depth), RESOLVE_WRAPPED: True}
+
+
+def live_positions(keyword: str, language: str = "he", client_id=None, depth: int = SERP_DEPTH) -> dict:
+    """THE AUDIT'S LIVE READ of one phrase in Israel (client work: behind the switch and the ceilings):
+    {"cost", "rows", "meta"}. Every element of the page, read exactly as the owner's comparison reads it: the vendor
+    is asked to resolve the wrapped links, and a link that stays wrapped is named by its displayed address."""
+    _require_enabled()
+    body = _send("live", "serp_advanced", _live_task(keyword, language, depth), client_id, timeout=LIVE_TIMEOUT_SECONDS)
+    got = full_items(body)
+    return {"cost": cost_of(body), "rows": got["items"], "meta": got["meta"]}
 
 
 def compare_collect(task_id: str) -> dict:
@@ -438,10 +460,12 @@ def mark_wrapped(rows: list) -> list:
 
 # ─── The queue: post now, collect later (no `enabled` check here: the callers decide) ───
 
-def _queue(keyword: str, language: str, client_id, depth: int) -> dict:
+def _queue(keyword: str, language: str, client_id, depth: int, priority: int = 1) -> dict:
     """Post ONE results task to the vendor's queue at normal priority (which
     resolves Google's redirect links itself). {"id", "cost"}; billed now."""
-    task = {**_task("serp", keyword=keyword, language=language, depth=depth), "priority": 1}
+    task = {**_task("serp", keyword=keyword, language=language, depth=depth), "priority": 2 if priority == 2 else 1}
+    if priority == 2:
+        task[RESOLVE_WRAPPED] = True          # a high-priority task does not resolve the wrapped links unless asked
     body = _send("live", "serp_post", task, client_id, check=False)
     first = ((body or {}).get("tasks") or [{}])[0]
     if (body or {}).get("status_code") != OK:
@@ -646,9 +670,9 @@ def probe_call(kind: str, host: str = "sandbox", **p) -> dict:
             "items": len(data) if isinstance(data, list) else None}
 
 
-def probe_queue(keyword: str, language: str = "he", depth: int = SERP_DEPTH) -> dict:
+def probe_queue(keyword: str, language: str = "he", depth: int = SERP_DEPTH, priority: int = 1) -> dict:
     """The owner's ONE queued task (needs the login, not the setting): {"id", "cost"}."""
-    return _queue(keyword, language, None, depth)
+    return _queue(keyword, language, None, depth, priority)
 
 
 def probe_collect(task_id: str) -> dict:

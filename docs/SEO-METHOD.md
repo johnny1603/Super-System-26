@@ -90,7 +90,8 @@ reads it against this document and asks: would a senior SEO sign this? It fails 
 5. duplicate variants;
 6. a recommendation the system cannot execute on this site;
 7. a figure without a source and an Israel-time timestamp;
-8. a phrase that entered the audit because the site already appears for it, and came back as not in the results.
+8. a phrase that entered the audit because the site already appears for it, and came back as not in the results;
+9. in an audit read through the queue: a phrase read both ways whose first five organic hosts differ.
 
 A failed review blocks release and alerts the owner with the reasons. A review that could not run is a failed review.
 
@@ -110,6 +111,29 @@ beside the position (`in_other_elements`). It is never a position and never turn
 
 One function decides where the client stands in a results page - `seo_audit.locate` - for the queued audit, the live
 check and the owner's comparison alike, and it looks for every host of the client.
+
+**The documented case, 2026-12-05.** For the phrase "ציור על נעליים" the owner opened in his own browser the exact
+address the vendor reported as checked (google.co.il, Hebrew, Israel, the same location parameter). The real page's
+organic order was: shoetz.online, instagram.com, tap-air.co.il, shin-se-kai.co.il, pinterest.com (one result), with
+an AI overview, an images strip and sponsored products on the page. The LIVE read had that structure and put the
+client 4th among the organic results. The vendor's STANDARD QUEUE, for the same checked address and the same request
+(google.co.il, he, location 2376, desktop), returned eight country subdomains of pinterest. So: on that day the
+vendor's standard queue returned results that did not match the real page, and the live read did.
+
+What follows from it:
+- An audit reads positions LIVE by default. The way is a setting (`seo_audit_position_mode`: live or queued; the
+  depth of a live read `seo_audit_live_depth`: 10, 20 or 30). Queued does not become the default again until a queued
+  way is shown to match the real page.
+- Live reads are background work, stage by stage, under the same ceilings as every paid call. Each asks the vendor to
+  resolve Google's wrapped links (`resolve_goto_urls`, verified in the vendor's documentation: a live parameter,
+  default false, no charge, up to 40 seconds more); a link that stays wrapped is named by its displayed address, and
+  the row says so.
+- THE AGREEMENT CHECK: in every audit two phrases chosen at random are read both ways, ten deep. When the same hosts
+  do not hold the first five organic places, the owner is told with both lists. An audit whose positions stand on the
+  queued read fails the review for it; in live mode it is told and does not hold the audit.
+- An audit read before the way of reading was recorded (every audit until 2026-12-05) is HELD, "measurement
+  unreliable": no client is shown it and no agent quotes a position from it, until a new audit replaces it. Its
+  positions are no baseline for movement.
 
 How the results are read (the vendor's documentation and pricing page, read 2026-12-05):
 - every read sends location Israel, language Hebrew, device desktop and the search-engine domain google.co.il, live

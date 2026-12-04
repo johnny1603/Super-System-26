@@ -99,6 +99,19 @@ def found_not_ranking(audit: dict) -> list:
             if row.get("state") == "not_ranking" and origins.get(_norm(row.get("phrase"))) == "found"]
 
 
+def reads_disagree(audit: dict) -> list:
+    """THE AGREEMENT CHECK (seo_audit.build_agreement): phrases read both ways whose first organic hosts differ. It
+    fails the review of an audit whose positions stand on the QUEUED read - the way that did not match the real page
+    on 2026-12-05. In live mode the difference is told to the owner with both lists (seo_audit._finish) and does not
+    hold the audit: the queued read is then only the one being tested."""
+    agreement = (audit or {}).get("agreement")
+    if not isinstance(agreement, dict) or (audit or {}).get("position_mode") == "live":
+        return []
+    return [f"the two reads of \"{r.get('phrase')}\" do not agree on the first organic hosts. "
+            f"live: {', '.join(r.get('live') or [])} | queued: {', '.join(r.get('queued') or [])}"
+            for r in agreement.get("rows") or [] if r.get("state") == "differ"]
+
+
 def phrases_without_volume(research: dict) -> list:
     if not research:
         return []
@@ -152,7 +165,7 @@ def unsourced_figures(node, path: str = "") -> list:
 def checks(research: dict = None, audit: dict = None) -> list:
     reasons = []
     for name, found in (("own_host", own_host_as_competitor(research, audit)), ("platform", platform_as_competitor(research, audit)),
-                        ("contradiction", contradictions(research, audit)), ("found_not_ranking", found_not_ranking(audit)),
+                        ("contradiction", contradictions(research, audit)), ("found_not_ranking", found_not_ranking(audit)), ("reads_disagree", reads_disagree(audit)),
                         ("no_volume", phrases_without_volume(research)),
                         ("duplicate_variant", duplicate_variants(research)), ("cannot_execute", cannot_execute(research)),
                         ("unsourced", unsourced_figures(research or {}, "research") + unsourced_figures(

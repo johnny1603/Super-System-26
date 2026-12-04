@@ -89,6 +89,8 @@ class Base(unittest.TestCase):
                    (sa, "_review", lambda cid, audit: {"passed": True, "reasons": []}),
                    (sa, "_own_hosts", lambda cid, domain, pages: {"main": domain, "own": [domain], "rows": []}),
                    (sa, "_store_held", lambda cid, audit: self.store.__setitem__(f"held:{cid}", audit)),
+                   # these tests are the QUEUED way of reading; the live way and the agreement check: class LiveMode below
+                   (sa, "_position_mode", lambda: "queued"), (sa, "_pick", lambda words: []),
                    (seo_report, "coverage", lambda cid: {"readable": True, "covered": True}),
                    (dfs, "enabled", lambda: True), (dfs, "queue_positions", self.queue), (dfs, "collect_positions", self.collected),
                    (dfs, "page_check", self.page_check), (dfs, "summary", self.summary),
@@ -1127,6 +1129,176 @@ class TheOwnersSample(unittest.TestCase):
         self.assertIn(sa._e(sa.T["work_move_up"]["he"].format(a=7)), html)
         self.assertIn(sa._e(SAMPLE_NOTE), html)                                          # never mistaken for a real client's report
         self.assertEqual(client_speech.find(html.split("</div>", 1)[1], "he"), [])
+
+
+class LiveMode(Base):
+    """Positions read LIVE, stage by stage in the background; the agreement check; an unreliable audit is held."""
+
+    def setUp(self):
+        super().setUp()
+        patches = [(sa, "_position_mode", lambda: "live"), (sa, "_live_depth", lambda: 10), (sa, "_pick", lambda words: list(words)[:2]),
+                   (dfs, "live_positions", self.live)]
+        self.saved[0:0] = [(module, name, getattr(module, name)) for module, name, _ in patches]     # restored last
+        for module, name, value in patches:
+            setattr(module, name, value)
+
+    def live(self, phrase, lang="he", client_id=None, depth=10):
+        self.calls.append(("live", phrase, client_id, depth))
+        answer = self.serps[phrase]
+        if isinstance(answer, Exception):
+            raise answer
+        return {"cost": 0.002, "rows": answer}
+
+    def test_live_is_the_default_and_the_mode_is_a_setting(self):
+        from core import admin_service
+        self.assertEqual((admin_service.DEFAULT_SETTINGS["seo_audit_position_mode"], admin_service.DEFAULT_SETTINGS["seo_audit_live_depth"]), ("live", 10))
+        saved_mode, saved_depth, saved_get = sa._position_mode, sa._live_depth, admin_service.get_setting
+        real = {name: value for module, name, value in self.saved if module is sa}         # the functions themselves, not the seams
+        sa._position_mode, sa._live_depth = real["_position_mode"], real["_live_depth"]
+        try:
+            for stored_value, mode in (("queued", "queued"), ("live", "live"), ("something", "live"), (None, "live")):
+                admin_service.get_setting = lambda key, default=None, v=stored_value: v
+                self.assertEqual(sa._position_mode(), mode)
+            for stored_value, depth in ((20, 20), (30, 30), (100, 10), ("x", 10)):
+                admin_service.get_setting = lambda key, default=None, v=stored_value: v
+                self.assertEqual(sa._live_depth(), depth)
+        finally:
+            sa._position_mode, sa._live_depth, admin_service.get_setting = saved_mode, saved_depth, saved_get
+
+    def test_nothing_is_read_at_sending_and_the_finish_is_a_later_look(self):
+        pending = sa.start(27)
+        self.assertEqual([c for c in self.calls if c[0] == "live"], [])                    # the request that sends reads nothing
+        self.assertEqual((pending["position_mode"], pending["read_depth"]), ("live", 10))
+        self.assertTrue(all(not t.get("row") and t["sent"]["resolve_goto_urls"] is True and t["sent"]["method"] == "live" for t in pending["tasks"]))
+        first = sa.collect(27)
+        self.assertEqual(first["state"], "waiting")                                       # the reads were made; finishing is the next look
+        self.assertEqual(len([c for c in self.calls if c[0] == "live"]), 4)
+        self.assertEqual({c[2] for c in self.calls if c[0] == "live"}, {27})                # under the client's own ceilings
+        second = sa.collect(27)
+        self.assertEqual(second["state"], "complete")
+        audit = second["audit"]
+        self.assertEqual((audit["position_mode"], audit["read_depth"]), ("live", 10))
+        rows = {r["phrase"]: r for r in audit["positions"]}
+        self.assertEqual((rows[PHRASES[1]]["state"], rows[PHRASES[1]]["position"], rows[PHRASES[1]]["depth"]), ("ranking", 1, 10))
+        self.assertEqual(len([c for c in self.calls if c[0] == "live"]), 4)                 # no phrase is read twice
+
+    def test_one_look_reads_for_a_bounded_time_and_always_at_least_one(self):
+        saved, sa.LIVE_STAGE_SECONDS = sa.LIVE_STAGE_SECONDS, -1
+        try:
+            sa.start(27)
+            for expected in (1, 2, 3, 4):
+                self.assertEqual(sa.collect(27)["state"], "waiting")
+                self.assertEqual(len([c for c in self.calls if c[0] == "live"]), expected)
+            self.assertEqual(sa.collect(27)["state"], "complete")
+        finally:
+            sa.LIVE_STAGE_SECONDS = saved
+
+    def test_a_read_our_ceiling_stopped_closes_its_phrase_and_is_not_sent_again(self):
+        self.serps[PHRASES[2]] = budget.NotSent("daily_cap", "x")
+        sa.start(27)
+        sa.collect(27)
+        audit = sa.collect(27)["audit"]
+        row = {r["phrase"]: r for r in audit["positions"]}[PHRASES[2]]
+        self.assertEqual((row["state"], row["detail"]), ("not_sent", "daily_cap"))
+        self.assertEqual(len([c for c in self.calls if c[0] == "live" and c[1] == PHRASES[2]]), 1)
+
+    def test_the_client_inside_another_element_is_a_note_beside_the_position(self):
+        self.serps[PHRASES[3]] = [{"type": "ai_overview", "position": 1, "absolute": 1, "domain": None, "url": None,
+                                   "inside": [{"type": "ai_overview_reference", "in": "references", "domain": "noa-shoes.co.il", "url": "https://noa-shoes.co.il/x"}]},
+                                  {"type": "organic", "position": 1, "absolute": 2, "domain": "bigshoes.co.il", "url": "https://bigshoes.co.il/p", "title": "t"}]
+        sa.start(27)
+        sa.collect(27)
+        row = {r["phrase"]: r for r in sa.collect(27)["audit"]["positions"]}[PHRASES[3]]
+        self.assertEqual(row["state"], "not_ranking")                                      # inside an element is never a position
+        self.assertEqual([(e["type"], e["as"]) for e in row["in_other_elements"]], [("ai_overview", "references")])
+        self.assertEqual(row["serp"]["types"], {"ai_overview": 1, "organic": 1})
+
+    def test_two_phrases_are_read_both_ways_and_agree(self):
+        sa.start(27)
+        self.assertEqual([c[1] for c in self.calls if c[0] == "serp"], PHRASES[:2])        # the other way: the queue, ten deep
+        self.assertEqual({c[4] for c in self.calls if c[0] == "serp"}, {10})
+        sa.collect(27)
+        agreement = sa.collect(27)["audit"]["agreement"]
+        self.assertEqual((agreement["mode"], agreement["checked"], agreement["differ"]), ("live", 2, []))
+        self.assertEqual(agreement["rows"][0]["live"], agreement["rows"][0]["queued"])
+        self.assertEqual(self.alerts, [])
+
+    def test_reads_that_differ_are_told_to_the_owner_with_both_lists(self):
+        real = self.collected
+
+        def other(task_id, client_id=None):
+            got = real(task_id, client_id)
+            if task_id == "task-" + PHRASES[0]:
+                got = {"ready": True, "rows": serp(*[(n, "organic", f"{c}.pinterest.com") for n, c in enumerate(("jp", "kr", "fr", "dk", "tr"), 1)])}
+            return got
+        dfs.collect_positions = other
+        sa.start(27)
+        sa.collect(27)
+        audit = sa.collect(27)["audit"]
+        self.assertEqual(audit["agreement"]["differ"], [PHRASES[0]])
+        row = audit["agreement"]["rows"][0]
+        self.assertEqual((row["live"][0], row["queued"][0]), ("bigshoes.co.il", "jp.pinterest.com"))
+        self.assertEqual(len(self.alerts), 1)
+        self.assertIn("bigshoes.co.il", self.alerts[0])
+        self.assertIn("jp.pinterest.com", self.alerts[0])
+        from core import seo_review
+        self.assertEqual(seo_review.reads_disagree(audit), [])                            # live mode: told, not held
+        reasons = seo_review.reads_disagree(dict(audit, position_mode="queued"))           # queued mode: the review fails
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("jp.pinterest.com", reasons[0])
+        self.assertIn("reads_disagree", {r["check"] for r in seo_review.checks(None, dict(audit, position_mode="queued"))})
+
+    def test_a_queued_read_that_is_not_back_does_not_hold_the_audit_open(self):
+        self.not_ready[PHRASES[0]] = (40602, "Task In Queue.")
+        sa.start(27)
+        sa.collect(27)
+        self.assertEqual(sa.collect(27)["state"], "waiting")
+        now = sa._now()
+        saved, sa._now = sa._now, lambda: now + timedelta(minutes=sa.AGREEMENT_WAIT_MINUTES + 1)
+        try:
+            audit = sa.collect(27)["audit"]
+        finally:
+            sa._now = saved
+        self.assertEqual([r["state"] for r in audit["agreement"]["rows"]], ["not_checked", "agree"])
+
+    def test_an_audit_read_before_the_way_was_recorded_is_held_from_the_client_and_from_uri(self):
+        legacy = {"client_id": 27, "domain": "noa-shoes.co.il", "language": "he", "built_at": "2026-12-04T15:32:00+00:00",
+                  "positions": [{"phrase": PHRASES[0], "state": "ranking", "position": 54}], "page_one": {"actual": [{"domain": "x.co.il"}]}}
+        self.store[27] = {"latest": legacy, "history": [{"at": legacy["built_at"], "positions": {PHRASES[0]: 54}}]}
+        self.assertEqual(sa.held_reason(self.store[27]), "measurement_unreliable")
+        self.assertEqual(sa.client_view(27), {"has_audit": False, "held": True, "held_reason": "measurement_unreliable"})
+        self.assertEqual(sa.status(27), {"available": True, "has_audit": False, "held": True})
+        self.assertEqual(sa.prompt_block(27), {})                                         # Uri holds no position to quote
+        self.assertEqual(organic_plan._audit_state(27), {})
+        self.assertIn('if not view.get("has_audit"):\n        raise HTTPException(status_code=404',
+                      _src("core", "api_server.py").split("def client_seo_audit_view(", 1)[1].split("\n@app.", 1)[0])
+        # a new audit replaces it: shown again, and the held positions are no baseline for "movement"
+        sa.start(27)
+        sa.collect(27)
+        sa.collect(27)
+        self.assertEqual(sa.held_reason(self.store[27]), "")
+        self.assertTrue(sa.client_view(27)["has_audit"])
+        self.assertEqual(len(self.store[27]["history"]), 1)
+
+    def test_the_owner_can_hold_and_release_an_audit(self):
+        sa.start(27)
+        sa.collect(27)
+        sa.collect(27)
+        self.assertTrue(sa.client_view(27)["has_audit"])
+        self.assertEqual(sa.hold(27, note="rechecking")["reason"], "measurement_unreliable")
+        self.assertFalse(sa.client_view(27)["has_audit"])
+        self.assertTrue(sa.client_view(27, value=self.store[27])["has_audit"])            # the owner's own read still shows it
+        self.assertFalse(sa.hold(27, release=True)["held"])
+        self.assertTrue(sa.client_view(27)["has_audit"])
+        self.assertIn('@app.post("/api/admin/seo-audit/hold/{client_id}", dependencies=_admin_only)', _src("core", "api_server.py"))
+        self.assertIn("load_admin_key", _src("scripts", "seo_audit_hold.sh"))
+
+    def test_the_method_records_the_documented_case(self):
+        method = _src("docs", "SEO-METHOD.md")
+        self.assertIn("**Position is the place among the organic results.**", method)
+        self.assertIn("2026-12-05", method)
+        self.assertIn("ציור על נעליים", method)
+        self.assertIn("standard queue", method)
 
 
 if __name__ == "__main__":

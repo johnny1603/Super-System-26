@@ -7720,6 +7720,13 @@ def admin_serp_compare_start(client_id: int, req: SerpCompareRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+@app.post("/api/admin/seo-audit/hold/{client_id}", dependencies=_admin_only)
+def admin_seo_audit_hold(client_id: int, release: bool = False, note: str = ""):
+    # The owner holds one client's stored audit ("held, measurement unreliable": the client is not shown it, no agent
+    # quotes it) or lifts a hold he set. Nothing is deleted. scripts/seo_audit_hold.sh
+    from core import seo_audit
+    return {"success": True, "data": seo_audit.hold(client_id, note=note, release=release)}
+
 @app.get("/api/admin/seo-audit/raw/{client_id}", dependencies=_admin_only)
 def admin_seo_audit_raw(client_id: int):
     # READ ONLY (scripts/seo_audit_raw.sh ID): what the stored audit holds per phrase, every host of the client found

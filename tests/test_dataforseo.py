@@ -176,8 +176,11 @@ class TheCeilingComesFirst(Base):
         self.assertEqual((got[2]["domain"], got[2].get("unresolved")), ("direct.co.il", None))   # the address is the truth, not the field
         self.assertEqual(len(self.sent), 1)                                                    # no resolver call: it is gone
         source = _src("core", "dataforseo_connector.py")
-        self.assertNotIn("goto_url_converter", source)
-        self.assertNotIn("resolve_goto_urls", source)
+        self.assertNotIn("goto_url_converter", source)          # the separate paid converter stays gone
+        # the request PARAMETER is another thing: verified in the vendor's docs 2026-12-05 (free, live reads), it is
+        # sent by the audit's live read and by the comparison only - never by this plain read
+        self.assertNotIn("resolve_goto_urls", self.sent[0][2] if isinstance(self.sent[0], (list, tuple)) and len(self.sent[0]) > 2 and isinstance(self.sent[0][2], dict) else {})
+        self.assertEqual(source.count("RESOLVE_WRAPPED: True") + source.count("task[RESOLVE_WRAPPED] = True"), 2)
 
     def test_a_position_read_is_posted_to_the_queue_and_billed_at_posting(self):
         posted = ok(cost=0.006, task_code=20100, task_said="Task Created.")
@@ -418,7 +421,7 @@ class TheSandboxAndTheProbe(Base):
         self.assertTrue(all(url.startswith(dfs.HOSTS["live"]) for _, url, _ in self.sent))
         source = _src("core", "dataforseo_connector.py")
         # _post, _work, the queue's post and look, the two unbilled reads, and the site crawl's post, look, pages and links
-        self.assertEqual(source.count('_send("live"'), 12)
+        self.assertEqual(source.count('_send("live"'), 13)
         self.assertEqual(source.count("_send(host,"), 1)                     # only probe_call chooses a host
         for folder in ("core", "agents"):
             for name in os.listdir(os.path.join(ROOT, folder)):

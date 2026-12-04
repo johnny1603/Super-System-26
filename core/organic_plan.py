@@ -465,7 +465,9 @@ def _audit_state(client_id: int) -> dict:
     """{"competitors": page-one occupants, "positions": {phrase: position}} from the stored SEO audit, {} without one."""
     try:
         from core import seo_audit
-        latest = (seo_audit.stored(client_id) or {}).get("latest") or {}
+        value = seo_audit.stored(client_id) or {}
+        # a HELD audit (measurement unreliable) gives no position and no competitor to anything
+        latest = {} if seo_audit.held_reason(value) else (value.get("latest") or {})
     except Exception:
         return {}
     if not latest:
