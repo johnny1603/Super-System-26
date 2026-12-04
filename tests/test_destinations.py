@@ -154,7 +154,7 @@ class TheOrganicReadyMessage(unittest.TestCase):
         self.assertEqual((place["view"], place["anchor"], place["panel"]), ("performance", "seoBox", "seo_audit"))
         script = _src("dashboard", "assets", "take-me.js")
         self.assertIn("fetch('/api/client/seo-audit/view'", script)                           # the report, not the top of a page
-        self.assertIn("frame.setAttribute('sandbox', '')", script)
+        self.assertIn("frame.setAttribute('sandbox', 'allow-top-navigation-by-user-activation')", script)   # no script, no same origin
         self.assertNotIn("window.location", script)                                           # in this page: no sign-in round trip
         self.assertNotIn("window.open", script)
 
@@ -244,7 +244,7 @@ class TheButtonInTheChat(unittest.TestCase):
         self.assertEqual(out["unknown"], 0)                                                   # a key the registry lacks draws nothing
         self.assertEqual((out["shown"], out["scrolled"], out["panel"]), (["performance"], True, "take-me-panel"))
         self.assertEqual(out["fetched"], "/api/client/seo-audit/view")
-        self.assertEqual(out["frame"], {"sandbox": "", "doc": "<html>report</html>"})
+        self.assertEqual(out["frame"], {"sandbox": "allow-top-navigation-by-user-activation", "doc": "<html>report</html>"})
 
 
 if __name__ == "__main__":

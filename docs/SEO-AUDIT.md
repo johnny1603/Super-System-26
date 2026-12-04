@@ -177,3 +177,30 @@ the scheduler's last look (`last_look_at`). `scripts/seo_audit_run.sh` is still 
 
 About $0.14–0.17 more per audit. The real figure is whatever the ledger meters; a crawl whose posting answer carries
 no cost keeps the call's whole $0.10 reserve counted, so the ledger can only overstate it.
+
+## The report in the approved design (the owner, 2026-12-05)
+
+`core/organic_report` builds the DATA of the client's report from stored rows only (no vendor call, no model call, no
+write) and decides what may be shown; `core/organic_report_page` draws it. The design file
+`docs/design/organic-report-design.html` is the one visual source: the page takes the stylesheet, the scroll vine, the
+vines around the three track cards, the four stage icons and the flowers FROM that file at run time.
+
+- Built NEXT TO the old report. The client's route serves the designed page only when the admin setting
+  `organic_report_design_enabled` is on (default off). The Performance card's button and the chat's take-me button
+  both open `/api/client/seo-audit/view`, so they follow that one switch.
+- Owner preview: `bash scripts/organic_report_preview.sh ID page [held]` (saves the page), or in a browser signed in
+  to /admin: `/api/admin/organic-report/ID/preview?held=1&forecast=1`. `held=1` draws an audit that is HELD - a client
+  never sees one.
+- The four headline numbers, in the design's order, each only when measured: best decided position and its phrase,
+  phrases on the first page, the home page's crawl score out of 10, linking sites.
+- A position is drawn only when decided by agreeing reads; a single deep read is drawn as approximate in its own
+  style; unstable / suspect = "measured in the next report"; the AI answer, images and video are notes, never positions.
+- The forecast = measured monthly searches x the median click-through rate by position of the source the owner
+  approved (`organic_report.CTR_SOURCE`: SE Ranking, May-August 2026, not an Israeli sample), position 3 / 2 / 1 =
+  conservative / likely / optimistic. Which topics each horizon counts is OUR assumption (`forecast()` docstring).
+  Always computed for the owner; drawn for a client only when the client setting `organic_report_forecast` is on.
+- Stages: an icon and a time, no stage name. Only tasks the system can execute are listed; the rest go to the owner
+  (`owner.cannot_execute`). A technical task is said in the page's own table, never in the plan's internal words.
+- Uri's opening is BUILT IN CODE from the measured facts (`page.opening`); no model writes it yet.
+- No script on the page. "Ask Uri" is a link to `/dashboard/?ask=website`, which opens his chat.
+- fr / ar / ru copy is our own translation, not yet read by a native speaker.

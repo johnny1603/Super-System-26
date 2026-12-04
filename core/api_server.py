@@ -7616,7 +7616,26 @@ def client_seo_audit_view(request: Request):
         raise HTTPException(status_code=503, detail={"code": "ERR_UNAVAILABLE"})
     if not view.get("has_audit"):
         raise HTTPException(status_code=404, detail={"code": "ERR_NOT_FOUND"})
+    designed = _designed_organic_page(client_id)
+    if designed:
+        return designed
     return HTMLResponse(seo_audit.page_html(view), headers=seo_report.page_headers())
+
+def _designed_organic_page(client_id: int):
+    # The report in the approved design INSTEAD of the old page: only when the owner switched it on (admin setting
+    # organic_report_design_enabled, default off). Anything missing or failing = None = the old page stays.
+    try:
+        from core import admin_service
+        if admin_service.get_setting("organic_report_design_enabled") is not True:
+            return None
+        from core import client_language, organic_report_page as _page
+        report = _page.organic_report.view(client_id)
+        if not report.get("available"):
+            return None
+        return HTMLResponse(_page.page_html(report, client_language.resolve(client_id)), headers=_page.page_headers())
+    except Exception as e:
+        print(f"[organic_page] client {client_id}: designed page not served ({type(e).__name__})")
+        return None
 
 @app.get("/api/seo-audit/run-due", dependencies=_admin_only)
 def seo_audit_run_due():
@@ -7812,8 +7831,30 @@ def admin_organic_report(client_id: int):
     # OWNER PREVIEW of the organic report in the approved design (core/organic_report), built NEXT TO the existing
     # report: the page's data + what is hidden and why + the tasks the system cannot execute. Stored rows only: no
     # vendor call, no model call, no write. No client route reads this module until the owner says so.
-    from core import organic_report
-    return {"success": True, "data": organic_report.view(client_id)}
+    from core import organic_report_page as _page
+    return {"success": True, "data": _page.organic_report.view(client_id)}
+
+def _organic_preview(client_id: int, lang: str, held: int, forecast: int):
+    # THE DESIGNED PAGE for the owner. held=1 draws an audit that is HELD (a client never sees one); forecast=1 draws
+    # the forecast even when it is off for the client. Both are said in the strip at the top of the page.
+    from core import organic_report_page as _page
+    report = _page.organic_report.view(client_id, include_held=bool(held), show_forecast=True if forecast else None)
+    if not report.get("available"):
+        raise HTTPException(status_code=404, detail={"code": "ERR_NOT_FOUND", "why": report.get("reason")})
+    shown = report["owner"]["forecast_shown_to_client"]
+    banner = ("OWNER PREVIEW - not what the client sees today." + (" The audit behind it may be HELD (held=1)." if held else "")
+              + (" Forecast: ON for this client." if shown and not forecast else " Forecast: shown here only, OFF for the client." if forecast else " Forecast: hidden (off for this client)."))
+    return HTMLResponse(_page.page_html(report, lang, banner=banner), headers=_page.page_headers())
+
+@app.get("/api/admin/organic-report/{client_id}/page", dependencies=_admin_only)
+def admin_organic_report_page(client_id: int, lang: str = "he", held: int = 0, forecast: int = 0):
+    return _organic_preview(client_id, lang, held, forecast)
+
+@app.get("/api/admin/organic-report/{client_id}/preview")
+def admin_organic_report_browser(client_id: int, request: Request, lang: str = "he", held: int = 0, forecast: int = 0):
+    # the same page for the owner's BROWSER (the admin session of /admin), so it can be seen as a client would see it
+    _require_admin(request)
+    return _organic_preview(client_id, lang, held, forecast)
 
 @app.get("/api/client/seo-report/export")
 def client_seo_report_export(request: Request, format: str = "docx"):

@@ -19,7 +19,9 @@ THE RULES IT ENFORCES (the owner, 2026-12-05):
 - Platforms and marketplaces are a separate short line, never competitors; the client's own hosts never appear among
   the sites above it.
 - An audience is shown only when the owner stated it or the client confirmed it. A hypothesis is not shown.
-- The forecast ("where this can reach") stays hidden until the owner approves a published click-through source.
+- The forecast ("where this can reach") is computed from the published click-through source the owner approved
+  (CTR_SOURCE) and stays HIDDEN from the client until the owner turns it on for that client (client setting
+  `organic_report_forecast`), after seeing the numbers in the preview.
 - `strategy.internal` (the internal goals and the buffer) is never read here.
 - A plan task the system cannot execute on this site is never shown as ours: it is left out of the client's stages and
   listed for the owner (`owner.cannot_execute`).
@@ -28,7 +30,16 @@ import re
 from datetime import date, datetime
 
 SERVICE_NAME = "organic_report"
-CTR_SETTING = "organic_report_ctr_source"      # admin setting: the published click-through source the owner approved
+FORECAST_SETTING = "organic_report_forecast"   # client setting, default OFF: the owner turns the forecast on per client
+# THE CLICK-THROUGH SOURCE (approved by the owner, 2026-12-05): SE Ranking, "CTR for Google's #1 organic result fell 44%
+# in 2026" - the MEDIAN click-through rate by organic position, May to August 2026. The sample is NOT Israeli.
+# The three scenarios (the owner's): conservative = position 3, likely = position 2, optimistic = position 1.
+CTR_SOURCE = {"name": "SE Ranking", "title": "CTR for Google's #1 organic result fell 44% in 2026",
+              "period": "2026-05/2026-08",
+              "measure": "median", "israeli_sample": False, "by_position": {1: 0.090, 2: 0.040, 3: 0.030}}
+SCENARIOS = (("conservative", 3), ("likely", 2), ("optimistic", 1))
+FIRST_PAGE = 10
+STAGE_ITEMS = 6               # plan steps listed in one stage of the page
 NEXT_REPORT, DECIDED, APPROXIMATE, NOT_FOUND = "next_report", "decided", "approximate", "not_found"
 SHOWN_AUDIENCES = ("stated_by_owner", "confirmed")
 # The elements of a results page in which the client can appear beside the organic results (vendor type -> our note)
@@ -124,11 +135,15 @@ def _above(audit: dict) -> dict:
 def _site(audit: dict) -> dict:
     tech, crawl, links = audit.get("technical") or {}, audit.get("site_crawl") or {}, audit.get("backlinks") or {}
     out, rows = {}, []
-    scores = [p["onpage_score"] for p in tech.get("pages") or [] if p.get("state") == "measured" and isinstance(p.get("onpage_score"), (int, float))]
-    if scores:
-        # the vendor's on-page score is 0-100 a page; the page shows it out of 10 over the pages that were checked
-        out["score"] = {"out_of_10": round(sum(scores) / len(scores) / 10, 1), "pages": len(scores),
-                        **_src("page_crawl", next(p["at"] for p in tech["pages"] if p.get("state") == "measured"))}
+    checked = [p for p in tech.get("pages") or [] if p.get("state") == "measured"]
+    home = next((p for p in checked if isinstance(p.get("onpage_score"), (int, float))), None)      # the home page is checked first
+    if home:
+        # THE SCORE: the data source's own on-page score of the HOME PAGE (0-100), shown out of 10 with stars of 5
+        ten = round(float(home["onpage_score"]) / 10, 1)
+        out["score"] = {"out_of_10": ten, "of_100": round(float(home["onpage_score"]), 2), "stars": max(0, min(5, int(ten / 2 + 0.5))),
+                        "page": home.get("url") or "", **_src("page_crawl", home.get("at") or "")}
+    if checked:
+        out["pages_checked"] = len(checked)
     two = tech.get("two_hosts") or {}
     if two.get("issue"):
         # THE FIRST TECHNICAL ISSUE: the same site answers under two addresses
@@ -144,7 +159,12 @@ def _site(audit: dict) -> dict:
         s = summary["no_structured_data"]
         rows.append({"key": "structured_data", "ok": s["pages"] == 0, "pages": s["pages"], "of": s["of"], **_src("page_crawl", crawled_at)})
     if _measured(tech.get("sitemap")):
-        rows.append({"key": "sitemap", "ok": bool(tech["sitemap"]["value"]), **_src("site_files", tech["sitemap"].get("at"))})
+        row = {"key": "sitemap", "ok": bool(tech["sitemap"]["value"]), "present": bool(tech["sitemap"]["value"]),
+               **_src("site_files", tech["sitemap"].get("at"))}
+        if row["present"] and "not_in_sitemap" in summary:
+            # pages we checked that the site's own map does not list
+            row.update(pages=summary["not_in_sitemap"]["pages"], of=summary["not_in_sitemap"]["of"], ok=summary["not_in_sitemap"]["pages"] == 0)
+        rows.append(row)
     if _measured(crawl.get("orphan_pages")):
         o = crawl["orphan_pages"]
         rows.append({"key": "internal_links", "ok": o["value"] == 0, "pages": o["value"], "of": o.get("of"), **_src("site_crawl", o.get("at"))})
@@ -254,6 +274,31 @@ def _stages(research: dict) -> tuple:
     return shown, cannot
 
 
+def forecast(rows: list) -> dict:
+    """WHERE THIS CAN REACH: monthly visits from Google = the MEASURED monthly searches x the published click-through
+    rate at an organic position (CTR_SOURCE), in the owner's three scenarios (position 3 / 2 / 1).
+    The three horizons differ ONLY in which topics are counted - an assumption of ours, said in `assumption`:
+      six months  = the topics where the client already stands in the first page (a decided position),
+      a year      = the topics where the client was found at all (decided or approximate),
+      two years   = every topic with a measured volume.
+    A horizon with no topic is left out. An estimate: never a commitment and never the agreed goal."""
+    def searches(kinds, limit=None):
+        mine = [r for r in rows if r["position"]["kind"] in kinds and (limit is None or r["position"].get("position", 999) <= limit)]
+        return len(mine), sum(r["monthly_searches"] for r in mine)
+    horizons = []
+    for key, (count, total) in (("six_months", searches((DECIDED,), FIRST_PAGE)), ("year", searches((DECIDED, APPROXIMATE))),
+                                ("two_years", (len(rows), sum(r["monthly_searches"] for r in rows)))):
+        if count:
+            horizons.append({"horizon": key, "topics": count, "monthly_searches": total,
+                             **{name: int(round(total * CTR_SOURCE["by_position"][pos])) for name, pos in SCENARIOS}})
+    if not horizons:
+        return {}
+    return {"horizons": horizons, "source": {k: CTR_SOURCE[k] for k in ("name", "title", "period", "measure", "israeli_sample")},
+            "scenarios": {name: {"position": pos, "ctr": CTR_SOURCE["by_position"][pos]} for name, pos in SCENARIOS},
+            "assumption": "six months counts the topics already on the first page, a year the topics where the site was found at all, "
+                          "two years every measured topic; each at position 3 (conservative) to position 1 (optimistic)"}
+
+
 def stop_rule(goals: dict) -> dict:
     """When we stop and change direction: three months from the day the goals were AGREED. No goals = the rule, no date."""
     at = str((goals or {}).get("agreed_at") or "")[:10]
@@ -276,13 +321,23 @@ def stop_rule(goals: dict) -> dict:
 
 # ─── The whole page ──────────────────────────────────────────────────────────
 
-def _ctr_source():
+def _forecast_on(client_id: int) -> bool:
+    """The owner turned the forecast on for THIS client. Any doubt = off."""
     try:
-        from core import admin_service
-        value = admin_service.get_setting(CTR_SETTING)
+        from core import client_settings
+        return client_settings.get(client_id).get(FORECAST_SETTING) is True
     except Exception:
-        value = None
-    return value if isinstance(value, dict) and value.get("approved") and value.get("name") and value.get("published") else None
+        return False
+
+
+def _search_console_offered() -> bool:
+    """Connecting Google's own data about the site is something we can offer today (the round-2 flag). Off = the page
+    never tells the client it takes one click."""
+    try:
+        from core import round2_flags
+        return bool(round2_flags.search_console_enabled())
+    except Exception:
+        return False
 
 
 def _load(client_id: int) -> tuple:
@@ -304,17 +359,22 @@ def _load(client_id: int) -> tuple:
 
 
 def view(client_id: int, audit_value: dict = None, research: dict = None, goals: dict = None, client: dict = None,
-         ctr_source: dict = None, load: bool = True) -> dict:
+         show_forecast: bool = None, load: bool = True, connect_offered: bool = None, include_held: bool = False) -> dict:
     """The page's data for the OWNER's preview: the client's sections under `page`, and beside them `owner` (what is
     hidden and why, the tasks the system cannot execute). `client_page()` is what a client page may ever be given."""
     from core import seo_audit
     if load and audit_value is None:
         audit_value, research, goals, client = _load(client_id)
-        ctr_source = _ctr_source()
+    if show_forecast is None:
+        show_forecast = _forecast_on(client_id) if load else False
+    if connect_offered is None:
+        connect_offered = _search_console_offered() if load else False
     if not audit_value or not audit_value.get("latest"):
         return {"available": False, "reason": "no_audit"}
-    if seo_audit.held_reason(audit_value):
+    held = seo_audit.held_reason(audit_value)
+    if held and not include_held:
         return {"available": False, "reason": "audit_held"}          # A HELD AUDIT SHOWS NOTHING
+    # include_held is the OWNER'S preview only (the admin routes): no client route passes it
     audit = audit_value["latest"]
     hidden, page = {}, {}
     signed = bool(research) and bool((research.get("review") or {}).get("passed")) and research.get("status") == "ready"
@@ -356,35 +416,43 @@ def view(client_id: int, audit_value: dict = None, research: dict = None, goals:
             hidden["stages"] = "the 90-day plan holds no step the system can execute on this site"
     page["stop_rule"] = stop_rule(goals)
     if (audit.get("search_console") or {"state": "not_connected"}).get("state") == "not_connected":
-        page["not_connected"] = ["search_console"]
-    # THE FORECAST: hidden until the owner approves a published click-through source. Nothing is computed before that.
-    if ctr_source:
-        hidden["forecast"] = f"source approved ({ctr_source.get('name')}, {ctr_source.get('published')}): the computation is built with the page"
+        page["not_connected"] = {"what": ["search_console"], "connect_offered": bool(connect_offered)}
+    # THE FORECAST: always computed for the owner; in the client's page only when the owner turned it on for this client
+    estimate = forecast(rows)
+    if estimate and show_forecast:
+        page["forecast"] = estimate
+    elif estimate:
+        hidden["forecast"] = "computed (see owner.forecast); shown to the client only when the client setting organic_report_forecast is on"
     else:
-        hidden["forecast"] = "no click-through source is approved (admin setting organic_report_ctr_source)"
-    headline = {}
-    if rows:
-        headline["monthly_searches"] = sum(r["monthly_searches"] for r in rows)
-        headline["topics"] = len(rows)
-        decided = [r for r in rows if r["position"]["kind"] == DECIDED]
-        if decided:
-            headline["in_first_ten"] = sum(1 for r in decided if r["position"]["position"] <= 10)
-            best = min(decided, key=lambda r: r["position"]["position"])
-            headline["best_position"] = {"topic": best["topic"], "position": best["position"]["position"]}
+        hidden["forecast"] = "no topic with a measured volume to compute from"
+    # THE FOUR HEADLINE NUMBERS, in the design's order. Each stands on a measurement or is absent.
+    decided = [r for r in rows if r["position"]["kind"] == DECIDED]
+    best = min(decided, key=lambda r: r["position"]["position"], default=None)
+    on_first_page = [r for r in decided if r["position"]["position"] <= FIRST_PAGE]
     own_links = next((r for r in (page.get("site") or {}).get("rows") or [] if r["key"] == "incoming_links"), None)
+    headline = []
+    if best:
+        headline.append({"key": "best_position", "value": best["position"]["position"], "topic": best["lead"]})
+    if decided:
+        headline.append({"key": "first_page", "value": len(on_first_page)})
+    if (page.get("site") or {}).get("score"):
+        headline.append({"key": "site_score", "value": page["site"]["score"]["out_of_10"]})
     if own_links:
-        headline["linking_sites"] = own_links["linking_sites"]
+        headline.append({"key": "linking_sites", "value": own_links["linking_sites"]})
     if headline:
         page["headline"] = headline
-    # what Uri's opening sentences may stand on (the sentences themselves are written and reviewed with the page)
-    strongest = min((r for r in rows if r["position"]["kind"] == DECIDED), key=lambda r: r["position"]["position"], default=None)
-    gap = max((r for r in rows if r["position"]["kind"] in (NOT_FOUND, APPROXIMATE)), key=lambda r: r["monthly_searches"], default=None)
-    facts = {**({"strongest": {"topic": strongest["topic"], "position": strongest["position"]["position"]}} if strongest else {}),
-             **({"biggest_gap": {"topic": gap["topic"], "monthly_searches": gap["monthly_searches"]}} if gap else {})}
-    hidden["opening"] = "Uri's opening sentences are not written yet (they are written from `owner.opening_facts` and pass the reviewer)"
+    # URI'S OPENING stands on these and on nothing else: the strongest decided position, how many more topics are on
+    # the first page, and the biggest topic the site is not on the first page for.
+    gap = max((r for r in rows if r["position"]["kind"] in (NOT_FOUND, APPROXIMATE)
+               or (r["position"]["kind"] == DECIDED and r["position"]["position"] > FIRST_PAGE)), key=lambda r: r["monthly_searches"], default=None)
+    opening = {**({"strongest": {"topic": best["lead"], "position": best["position"]["position"]},
+                   "more_on_first_page": max(0, len(on_first_page) - (1 if best["position"]["position"] <= FIRST_PAGE else 0))} if best else {}),
+               **({"biggest_gap": {"topic": gap["lead"], "monthly_searches": gap["monthly_searches"]}} if gap else {})}
+    page["opening"] = opening
     assert_no_slots(page)
     return {"available": True, "client_id": client_id, "built_at": audit.get("built_at"), "page": page,
-            "owner": {"hidden": hidden, "cannot_execute": cannot, "opening_facts": facts,
+            "owner": {"hidden": hidden, "cannot_execute": cannot, "forecast": estimate,
+                      "forecast_shown_to_client": bool(estimate and show_forecast),
                       "research": "signed" if signed else "not_signed" if research else "none"}}
 
 

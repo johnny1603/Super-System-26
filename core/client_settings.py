@@ -86,6 +86,11 @@ FIELDS = {
         # approval of its items. OFF for every client, internal ones included: the owner turns it on per client.
         "type": "bool", "paying": False, "exempt": False,
         "label_he": "פריטי התכנית השבועית מאושרים בלי אישור לכל פריט (רק כשהלקוח אישר את התדריך ואת התכנית)"},
+    "organic_report_forecast": {
+        # The organic report's "where this can reach" section (core/organic_report.forecast). OFF for every client:
+        # the owner turns it on per client after seeing the numbers in the owner's preview.
+        "type": "bool", "paying": False, "exempt": False,
+        "label_he": "דוח אורגני — להציג ללקוח את חלק ההערכה \"לאן זה יכול להגיע\" (רק אחרי שראית את המספרים)"},
     "drive_assets_free_items": {
         "type": "int", "paying": 150, "exempt": 150, "min": 0, "max": 100000,
         "label_he": "תיקיות דרייב — פריטים שמאונדקסים בחינם"},

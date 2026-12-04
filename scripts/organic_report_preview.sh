@@ -2,6 +2,9 @@
 # OWNER PREVIEW, READ ONLY: the data of the organic report in the approved design for ONE client (core/organic_report).
 #   bash scripts/organic_report_preview.sh 27          # the sections, what is hidden and why, what the system cannot do
 #   bash scripts/organic_report_preview.sh 27 json     # the whole answer as JSON
+#   bash scripts/organic_report_preview.sh 27 page     # THE DESIGNED PAGE, saved as ~/organic-report-27.html
+#   bash scripts/organic_report_preview.sh 27 page held  # the same from an audit that is HELD (owner only)
+# In a browser signed in to /admin: https://app.uallak.com/api/admin/organic-report/27/preview?held=1&forecast=1
 # Reads stored rows only: no vendor call, no model call, nothing written, no client is told. The existing report is
 # not touched. Never prints the admin key. Run in Cloud Shell.
 set -u
@@ -24,6 +27,21 @@ fi
 
 OUT=$(mktemp)
 trap 'rm -f "$OUT"; unset AK' EXIT
+if [ "$MODE" = "page" ]; then
+  HELD=0; [ "${3:-}" = "held" ] && HELD=1
+  FILE="$HOME/organic-report-$ID.html"
+  STATUS=$(curl -s -m 60 -o "$OUT" -w "%{http_code}" -H "X-Admin-Key: $AK" "$URL/page?held=$HELD&forecast=1")
+  echo "HTTP $STATUS  (a read: nothing was sent and nothing was charged)"
+  if [ "$STATUS" = "200" ]; then
+    cp "$OUT" "$FILE"
+    echo "The designed page (forecast drawn for you, whatever the client's setting): $FILE"
+    echo "To see it: cloudshell download $FILE   - then open the file in a browser."
+  else
+    echo "NOTHING IS SHOWN:"; head -c 400 "$OUT"; echo
+    [ "$HELD" = "0" ] && echo "If the audit is held: bash scripts/organic_report_preview.sh $ID page held"
+  fi
+  exit 0
+fi
 STATUS=$(curl -s -m 60 -o "$OUT" -w "%{http_code}" -H "X-Admin-Key: $AK" "$URL")
 echo "HTTP $STATUS  (a read: nothing was sent and nothing was charged)"
 python3 - "$OUT" "$MODE" <<'PY'
@@ -42,7 +60,14 @@ page, owner = d.get("page") or {}, d.get("owner") or {}
 h = page.get("header") or {}
 print(f"\n{h.get('client_name')}  {h.get('domain')}   measured {h.get('at_israel')} (Israel time)   research: {owner.get('research')}")
 print(f"\n== HEADLINE (measured only): {page.get('headline')}")
-print(f"== WHAT URI'S OPENING MAY STAND ON: {owner.get('opening_facts')}")
+print(f"== WHAT URI'S OPENING STANDS ON: {page.get('opening')}")
+fc = owner.get("forecast") or {}
+print(f"== FORECAST (shown to the client: {owner.get('forecast_shown_to_client')}; client setting organic_report_forecast)")
+for hz in fc.get("horizons") or []:
+    print(f"   {hz['horizon']:11} {hz['topics']} topic(s), {hz['monthly_searches']} searches a month -> {hz['conservative']} / {hz['likely']} / {hz['optimistic']} visits a month (position 3 / 2 / 1)")
+if fc:
+    print(f"   source: {fc['source']['name']}, {fc['source']['period']}, {fc['source']['measure']}; Israeli sample: {fc['source']['israeli_sample']}")
+    print(f"   our assumption: {fc['assumption']}")
 words = {"decided": "position {position} (decided by agreeing reads)", "approximate": "about {position} (ONE deep read - approximate)",
          "not_found": "not in the first {depth} (decided)", "next_report": "no position - measured in the next report"}
 print("\n== PART A: WHERE THE CLIENT STANDS")

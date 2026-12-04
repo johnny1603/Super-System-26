@@ -1108,6 +1108,13 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   a vendor goes through it, and is a plain `def` when it blocks. `core/request_timing` times every `/api/` request
   (owner table: `scripts/page_speed_report.sh`; event-loop lateness beside it). Measurement only - deploy flags stay
   the owner's. `tests/test_stored_read.py`, `tests/test_request_timing.py`.
+- **The organic report in the approved design (2026-12-05, docs/SEO-AUDIT.md §The report in the approved design)**:
+  `core/organic_report` = the data and the rules (stored rows only), `core/organic_report_page` = the page; the drawings
+  come from `docs/design/organic-report-design.html` at run time (do not move or delete that file). It replaces the old
+  report only behind the admin setting `organic_report_design_enabled` (OFF — the owner's call); the forecast is drawn
+  for a client only with the client setting `organic_report_forecast` (OFF). Never an invented source address, never a
+  [slot] of the design, never a stage name, never a number of articles a week. Owner preview:
+  `scripts/organic_report_preview.sh ID page [held]`. `tests/test_organic_report.py`.
 - **No invented number before purchase (2026-11-28, `core/sales_truth.py`)**: uallak holds NO market
   or industry data, so the sales chat cannot state one. `market_reality` and `kpis` no longer exist on
   a proposal; `sales_truth.enforce` (last step of `qa_agent_content._enforce_invariants`, both ship

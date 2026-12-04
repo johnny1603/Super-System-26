@@ -49,6 +49,9 @@ DEFAULT_SETTINGS = {
     # core/homepage_v2: the public homepage's new look. OFF until Google has
     # answered the OAuth verification — off = today's page, byte for byte.
     "homepage_v2_enabled": False,
+    # The client's organic report in the approved design (core/organic_report_page) INSTEAD of the old page. OFF:
+    # the owner sees it through the preview first and turns this on when he says so.
+    "organic_report_design_enabled": False,
     # core/chat_prewarm: read the chat's context while the client is typing
     # (same reads the turn makes, just earlier). false = off.
     "chat_prewarm_enabled": True,

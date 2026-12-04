@@ -121,7 +121,8 @@
         // the report is the server's own printable page; shown as a document with no script and no access to this page
         var frame = document.createElement('iframe');
         frame.className = 'take-me-frame';
-        frame.setAttribute('sandbox', '');
+        // no script, no access to this page; the one thing a click inside may do is take the tab to the chat ("ask Uri")
+        frame.setAttribute('sandbox', 'allow-top-navigation-by-user-activation');
         frame.setAttribute('title', t(nameKey));
         frame.srcdoc = html;
         panel.appendChild(frame);

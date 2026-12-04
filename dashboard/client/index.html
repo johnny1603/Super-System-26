@@ -14759,6 +14759,7 @@ async function loadSupport() {
   const params = new URLSearchParams(window.location.search);
   // Captured before the replaceState below (the morning briefing's approval link)
   const approveLink = { spec: params.get('approve'), persona: params.get('persona') };
+  const askPersona = params.get('ask');      // the organic report's "ask Uri" button: open that agent's chat
   if (params.get('connected') === 'google_ads') {
     markGoogleAdsConnected();
     showNotice(uallakI18n.t('notice_gads_connected'), 'success');
@@ -14866,6 +14867,10 @@ async function loadSupport() {
   // page's own data requests are already in flight.
   if (initialView && initialView !== 'home') showView(initialView);
   if (approveLink.spec) openApproval(approveLink.spec, approveLink.persona);
+  if (askPersona && TEAM_PERSONAS[askPersona]) {
+    const openAsk = () => { if (!chatData.dashReady) { setTimeout(openAsk, 300); return; } openAgentWindow(askPersona); };
+    openAsk();
+  }
 })();
 
 // The warm-up (assets/warmup.js) reloads onto a new version only when the
