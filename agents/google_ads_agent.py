@@ -597,6 +597,8 @@ def keyword_volumes(client_id: int, phrases: list, with_bids: bool = False) -> d
         elif "bids_reason" not in extra:
             extra["bids_reason"] = f"account_currency:{currency or 'unknown'}"
     return {**out, "state": "answered", "rows": rows, "no_data": [p for p in phrases if p not in rows],
+            # of those, the ones Google DID return a row for, with no count in it (the rest got no row at all)
+            "null_rows": [p for p, m in metrics.items() if m.get("monthly_searches") is None],
             "call": call, **extra}
 
 

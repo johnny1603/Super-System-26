@@ -1546,10 +1546,9 @@ def _own_hosts(client_id: int, domain: str, pages: list) -> dict:
     """Every host that is the client's (core/seo_method.read_hosts). The seam the tests replace."""
     from core import seo_method
     try:
-        known = seo_method._known_hosts(client_id)
+        return seo_method.client_hosts(client_id, domain, pages, _results_seen)
     except Exception:
-        known = []
-    return seo_method.read_hosts(domain, known, [p.get("url") for p in pages or []], seo_method.same_name(domain, _results_seen))
+        return seo_method.read_hosts(domain, [], [p.get("url") for p in pages or []], seo_method.same_name(domain, _results_seen))
 
 
 _results_seen = []      # the domains of the results pages being finished (set by _finish for the hosts read)

@@ -105,8 +105,43 @@ def phrases_without_volume(research: dict) -> list:
     measured = {_norm(r["phrase"]) for r in (research.get("demand") or {}).get("rows") or [] if isinstance(r.get("volume"), int) and r["volume"] > 0}
     for row in (research.get("demand") or {}).get("rows") or []:
         measured.update(_norm(v) for v in row.get("variants") or [] if _norm(row["phrase"]) in measured)
+    # a KNOWN phrase (agreed / found) Keyword Planner did not measure keeps its topic, marked "not measured": said, not hidden
     return [f"\"{phrase}\" is in topic \"{topic.get('topic')}\" with no measured volume"
-            for topic in research.get("topics") or [] for phrase in topic.get("phrases") or [] if _norm(phrase) not in measured]
+            for topic in research.get("topics") or [] if not (topic.get("known") and topic.get("volume_state") == "not_measured")
+            for phrase in topic.get("phrases") or [] if _norm(phrase) not in measured]
+
+
+def known_phrase_missing(research: dict) -> list:
+    """Every phrase the business already has (agreed, or found for the site) stands in a topic."""
+    if not research:
+        return []
+    in_topics = {_norm(p) for t in research.get("topics") or [] for p in t.get("phrases") or []}
+    for row in (research.get("demand") or {}).get("rows") or []:
+        if _norm(row.get("phrase")) in in_topics:
+            in_topics.update(_norm(v) for v in row.get("variants") or [])
+    return [f"the known phrase \"{k.get('phrase')}\" ({k.get('origin')}) is in no topic"
+            for k in research.get("known_phrases") or [] if _norm(k.get("phrase")) not in in_topics]
+
+
+def stated_outranked(research: dict) -> list:
+    """What the owner stated outranks what was inferred."""
+    audiences = sorted((research or {}).get("audiences") or [], key=lambda a: a.get("rank") or 99)
+    seen_inferred, out = False, []
+    for a in audiences:
+        if a.get("status") == "stated_by_owner" and seen_inferred:
+            out.append(f"the audience \"{a.get('key')}\" was stated by the owner and is ranked {a.get('rank')}, below an inferred audience")
+        seen_inferred = seen_inferred or a.get("status") == "hypothesis"
+    return out
+
+
+def held_audit_as_truth(research: dict) -> list:
+    """With a held audit no topic is in defend / quick wins and no arena is measured."""
+    if not ((research or {}).get("audit_state") or {}).get("held"):
+        return []
+    out = [f"\"{r.get('topic')}\" is in {r.get('group')} although the audit is held"
+           for r in ((research or {}).get("strategy") or {}).get("map") or [] if r.get("group") in ("defend", "quick_wins")]
+    return out + [f"the arena of \"{name}\" is read from a held audit" for name, a in ((research or {}).get("arena") or {}).items()
+                  if (a or {}).get("state") == "measured"]
 
 
 def duplicate_variants(research: dict) -> list:
@@ -153,7 +188,8 @@ def checks(research: dict = None, audit: dict = None) -> list:
     reasons = []
     for name, found in (("own_host", own_host_as_competitor(research, audit)), ("platform", platform_as_competitor(research, audit)),
                         ("contradiction", contradictions(research, audit)), ("found_not_ranking", found_not_ranking(audit)),
-                        ("no_volume", phrases_without_volume(research)),
+                        ("no_volume", phrases_without_volume(research)), ("known_missing", known_phrase_missing(research)),
+                        ("stated_outranked", stated_outranked(research)), ("held_audit", held_audit_as_truth(research)),
                         ("duplicate_variant", duplicate_variants(research)), ("cannot_execute", cannot_execute(research)),
                         ("unsourced", unsourced_figures(research or {}, "research") + unsourced_figures(
                             {k: (audit or {}).get(k) for k in ("page_one", "above", "site_crawl", "technical", "backlinks")}, "audit"))):

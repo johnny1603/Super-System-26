@@ -7745,9 +7745,36 @@ def admin_seo_research(client_id: int):
 def admin_seo_research_run(client_id: int):
     # The method run for one client (docs/SEO-METHOD.md): the stored audit + Keyword Planner + the thinking calls.
     # NO paid search read, nothing told to the client, nothing changed on a site. Plain `def`: minutes of blocking work.
+    # ANSWERS AT ONCE with the run's id (2026-12-05: the run outlived the caller's connection); the work happens in a
+    # request of its own (`/work`), stored stage by stage. A second run while one is in flight is refused.
     from core import seo_method
-    seo_method.research(client_id, _home_lang(client_id, ""))
-    return {"success": True, "data": seo_method.owner_view(client_id)}
+    opened = seo_method.run(client_id, _home_lang(client_id, ""))
+    return {"success": opened["started"], "data": opened}
+
+@app.post("/api/admin/seo-research/{client_id}/work", dependencies=_admin_only)
+def admin_seo_research_work(client_id: int, run: str = ""):
+    # The run itself, called by the service (seo_method._hand_over). Plain `def`: minutes of blocking work.
+    from core import seo_method
+    return {"success": True, "data": seo_method.work(client_id, run)}
+
+@app.get("/api/admin/seo-research/{client_id}/status", dependencies=_admin_only)
+def admin_seo_research_status(client_id: int, cost: bool = False):
+    # FREE, stored rows only: where the run stands. With cost: what each metered run of the method cost (client_costs).
+    from core import seo_method
+    data = seo_method.run_status(client_id)
+    if cost:
+        from core import cost_tracker
+        costs = cost_tracker.action_costs("seo_research")
+        costs["latest"] = [r for r in costs.get("latest") or [] if r.get("client_id") == client_id]
+        data["cost"] = costs
+    return {"success": True, "data": data}
+
+@app.get("/api/admin/seo-research/{client_id}/dropped", dependencies=_admin_only)
+def admin_seo_research_dropped(client_id: int, ask: bool = False):
+    # READ ONLY: what Keyword Planner did with every candidate of the stored run that is in no topic. With ask it asks
+    # Keyword Planner now for exactly those phrases (no money; counts in the client's daily planner calls).
+    from core import seo_method
+    return {"success": True, "data": seo_method.dropped_report(client_id, ask)}
 
 @app.get("/api/admin/article-cost", dependencies=_admin_only)
 def admin_article_cost():

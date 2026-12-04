@@ -175,7 +175,7 @@ def view(client_id: int, run: dict = None) -> dict:
     seen = sorted({i.get("domain") for e in run.get("phrases") or [] for name in ALL_READS for i in (e.get(name) or {}).get("items") or []
                    if i.get("domain")})
     try:
-        hosts = seo_method.read_hosts(domain, seo_method._known_hosts(client_id), [], seo_method.same_name(domain, seen)) if domain else {}
+        hosts = seo_method.client_hosts(client_id, domain, [], seen) if domain else {}
     except Exception as e:
         hosts = {"main": domain, "own": [domain], "rows": [], "detail": type(e).__name__}
     out = dict(run, hosts=hosts, position_means="position among the organic results (the vendor's rank_group); "

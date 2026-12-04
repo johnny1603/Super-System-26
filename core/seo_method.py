@@ -27,8 +27,16 @@ SERVICE_NAME = "seo_method"
 PREFIX = "seo_research:"
 MEASURED, NOT_MEASURED = "measured", "not_measured"
 HYPOTHESIS, CONFIRMED = "hypothesis", "confirmed"
+STATED = "stated_by_owner"        # an audience the OWNER stated in the client file: it sets the rank, it is no hypothesis
 MAX_AUDIENCES = 6
-SEEDS_PER_AUDIENCE = 8
+SEEDS_PER_AUDIENCE = 10
+IDEAS_SEEDS = 5                   # Keyword Planner's ideas call is handed this many seeds at a time (google_ads_agent.KEYWORD_IDEAS_SEEDS)
+VOLUME_BATCH = 100                # exact phrases in one volumes call
+MIN_VOLUME = 10                   # a candidate is DROPPED only when its volume was MEASURED and is below this
+MAX_CARRIED = 60                  # not-measured candidates of the last run that are asked again in the next
+RUN_STALE_MINUTES = 15            # a run that has not finished in this long no longer blocks a new one
+WORK_CALL_TIMEOUT_S = 330
+HELD_SAFE = ("domain", "built_at", "site_crawl", "phrases", "technical")   # what a HELD audit may still give: no position read
 MAX_TOPICS = 25
 ORDERS_DAYS = 365
 INTENTS = ("buy", "compare", "learn", "brand")
@@ -346,42 +354,97 @@ def _business_inputs(client_id: int) -> dict:
         from agents.client_agent import get_accounts
         return sorted({a.get("platform") for a in get_accounts(client_id) or [] if a.get("status") == "active" and a.get("platform")})
 
-    for name, read in (("business", business), ("store", store), ("client_file", knowledge), ("brand_brief", brief), ("channels", channels)):
+    def reported():
+        from core import reported_sales
+        got = reported_sales.summary(client_id, ORDERS_DAYS)
+        return {k: got.get(k) for k in ("days", "reported_count", "reported_revenue", "channels", "unknown")}
+
+    for name, read in (("business", business), ("store", store), ("reported_sales", reported), ("client_file", knowledge),
+                       ("brand_brief", brief), ("channels", channels)):
         take(name, read)
     out["not_read"] = missing
     return out
 
 
+def stated_lines(brief: str) -> list:
+    """The lines of the brand brief the OWNER stated (marked [stated]), as written. Only a marked line counts."""
+    out = []
+    for line in str(brief or "").splitlines():
+        if "[stated]" in line:
+            text = _text(line.replace("[stated]", "").strip(" -*\t"), 300)
+            if text and text not in out:
+                out.append(text)
+    return out[:60]
+
+
+def sales_seen(store: dict, reported: dict) -> dict:
+    """WHICH PART OF THE SALES WE SAW. The site's orders are never the whole business: a sale closed in a chat or in
+    person is in none of them. The share of all sales that we see is not known unless the owner states it."""
+    site = ({"state": MEASURED, "orders": store.get("orders"), "days": store.get("days_read") or ORDERS_DAYS, "source": "site_store"}
+            if isinstance(store, dict) and store.get("orders") is not None else {"state": NOT_MEASURED, "why": "the site's orders were not read"})
+    off = ({"state": MEASURED, "sales": reported.get("reported_count") or 0, "revenue": reported.get("reported_revenue"),
+            "days": reported.get("days"), "channels": reported.get("channels") or [], "source": "owner_reported"}
+           if isinstance(reported, dict) and "reported_count" in reported else {"state": NOT_MEASURED, "why": "the sales reported outside the site were not read"})
+    said_site = f"{site['orders']} orders on the site in {site['days']} days" if site["state"] == MEASURED else "the site's orders: not read"
+    said_off = (f"{off['sales']} sale(s) the owner reported from outside the site" if off["state"] == MEASURED
+                else "sales outside the site: not read")
+    return {"site_orders": site, "reported_off_site": off, "visible_share": "unknown",
+            "line": f"Sales seen: {said_site}; {said_off}. What share of ALL the business's sales this is: not known. "
+                    "The audiences are not ranked as if the site's orders were the whole business."}
+
+
 BUSINESS_SYSTEM = f"""You are a senior SEO strategist studying ONE business before any keyword work. You are given what we hold:
-its catalogue and categories, AGGREGATES of its real orders (what sold, when, order sizes, peak days), its client file,
-its brand brief and its connected channels. Some sources may be missing (not_read): work from what is there and say so.
+its catalogue and categories, AGGREGATES of the orders placed ON ITS SITE (what sold, when, order sizes, peak days), the
+sales its owner reported from OUTSIDE the site, its client file, its brand brief, the lines of that brief the OWNER STATED
+(stated_by_owner, numbered) and its connected channels. Some sources may be missing (not_read): work from what is there and say so.
+
+TWO RULES OF EVIDENCE.
+A. WHAT THE OWNER STATED OUTRANKS WHAT YOU INFER. An audience that a line of stated_by_owner names is not a hypothesis:
+   give it stated_line = that line's number and quote the line as its evidence. Stated audiences are listed FIRST, in the
+   order of value the owner's own lines give them. What you infer from the data comes after them, never above.
+B. THE SITE'S ORDERS ARE NOT ALL THE SALES. sales_seen says which sales we saw. A business may close most of its sales in
+   a chat or in person, and none of those is in the order data. Never rank audiences as if the site's orders were the
+   whole business. The picture must say which part of the sales was seen, and when sales_seen.visible_share is
+   "unknown" it must say that the share of all sales is not known.
 
 Produce:
-1. picture: at most 90 words - what the business sells, to whom it visibly sells, what the order data shows.
-2. audiences: up to {MAX_AUDIENCES} audience HYPOTHESES, ranked by how strongly the DATA supports them (rank 1 = strongest).
+1. picture: at most 110 words - what the business sells, to whom it visibly sells, what the order data shows, and which
+   part of the sales that data is.
+2. audiences: up to {MAX_AUDIENCES} audiences. Stated ones first (rule A), then HYPOTHESES ranked by how strongly the DATA supports them.
    Think like a professional: who buys and why - for themselves or as a gift, for which occasions (look at peak days
    and months against the calendar), which communities or fandoms the products speak to, repeat or bulk buyers,
    businesses buying for staff or customers, and any other pattern the data shows.
    Each: key (short latin slug), who (at most 12 words), why (at most 18 words: why they buy THIS business's products),
-   evidence (ONE line quoting the data that supports it: a product name, a count, a date, a share), strength
-   (strong | some | weak). An audience with no line of evidence in the data is not listed.
+   evidence (ONE line quoting what supports it: the owner's line, a product name, a count, a date, a share), strength
+   (strong | some | weak), stated_line (the number of the owner's line that names this audience, or null).
+   An audience with neither an owner's line nor a line of evidence in the data is not listed.
 Never invent a product, a number or a date. Never use knowledge of the business that is not in the data.
 Write who / why / picture in the language given as `language`; evidence may quote the data as it is.
-Return JSON only: {{"picture": "", "audiences": [{{"key": "", "who": "", "why": "", "evidence": "", "strength": ""}}]}}"""
+Return JSON only: {{"picture": "", "audiences": [{{"key": "", "who": "", "why": "", "evidence": "", "strength": "", "stated_line": null}}]}}"""
 
 DEMAND_SYSTEM = f"""You are a senior SEO strategist. For each audience of ONE business, list how THAT audience searches Google
-in Israel, in Hebrew, BEYOND the product's name: the need, the occasion, the recipient, the comparison, the question.
-Per audience: intents (up to 4, each at most 10 words: what they are trying to do) and seeds (up to {SEEDS_PER_AUDIENCE}
-search phrases, 1-5 words, the way people type). Seeds must be things this business's catalogue can answer.
-No competitor brand names. No phrase that only restates one product's exact name.
-Return JSON only: {{"audiences": [{{"key": "", "intents": [""], "seeds": [""]}}]}}"""
+in Israel, in Hebrew, BEYOND the product's name. Work audience by audience, and for each cover every one of these kinds:
+- occasion: the occasions this audience buys for (for a gift buyer: every occasion people buy a gift for);
+- recipient: who it buys for (age, relation, role);
+- intent: the way it asks for what it wants ("original gift", "personal gift", "custom ...");
+- need: the problem or wish behind the purchase;
+- product: the kind of product, in the words a buyer who does not know the business would use.
+Per audience: intents (up to 4, each at most 10 words: what they are trying to do) and seeds (up to {SEEDS_PER_AUDIENCE},
+each a search phrase of 1-5 words the way people type, with its kind). Seeds must be things this business's catalogue
+can answer. No competitor brand names. No phrase that only restates one product's exact name.
+Return JSON only: {{"audiences": [{{"key": "", "intents": [""], "seeds": [{{"seed": "", "kind": ""}}]}}]}}"""
 
 TOPICS_SYSTEM = f"""You are a senior SEO strategist. Group the measured search phrases of ONE business into TOPICS: phrases that
-one page could answer belong to one topic. At most {MAX_TOPICS} topics. Use ONLY the phrases given, each in exactly one topic.
+one page could answer belong to one topic. At most {MAX_TOPICS} topics. Use ONLY the phrases given. Each phrase goes in
+exactly one topic, or - when nothing this business sells answers it - in not_fitting with the reason.
+A phrase given with "known": true is one the business already agreed on or already appears for: it is ALWAYS in a topic,
+never in not_fitting.
 Per topic: topic (at most 6 words, the language of the phrases), intent - exactly one of buy | compare | learn | brand
 (brand = looking for one specific brand or shop), audience (the key of the audience it serves best, from the list given,
-or "" when none), fit (high | medium | low: how directly the catalogue answers it), phrases (the phrases, as given).
-Return JSON only: {{"topics": [{{"topic": "", "intent": "", "audience": "", "fit": "", "phrases": [""]}}]}}"""
+or "" when none), fit (high | medium | low: how directly the catalogue answers it), fit_reason (at most 14 words: what
+in the catalogue answers it), phrases (the phrases, as given).
+Return JSON only: {{"topics": [{{"topic": "", "intent": "", "audience": "", "fit": "", "fit_reason": "", "phrases": [""]}}],
+"not_fitting": [{{"phrase": "", "why": ""}}]}}"""
 
 
 def _ask(system: str, payload: dict, client_id: int, max_tokens: int) -> dict:
@@ -396,21 +459,28 @@ def _text(value, limit: int) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
 
 
-def clean_audiences(raw: dict) -> list:
-    """Ranked hypotheses. One without a line of evidence is dropped: a hypothesis is a claim about data, not a guess."""
-    out, seen = [], set()
+def clean_audiences(raw: dict, stated: list = None) -> list:
+    """The audiences, ranked. WHAT THE OWNER STATED SETS THE RANK: an audience tied to a real stated line of the client
+    file (`stated_line` = its number in `stated`) is `stated_by_owner`, not a hypothesis, and stands above every
+    inferred one whatever order the model wrote them in. A hypothesis without a line of evidence is dropped."""
+    stated, out, seen = list(stated or []), [], set()
     for item in (raw or {}).get("audiences") or []:
         if not isinstance(item, dict):
             continue
         key = re.sub(r"[^a-z0-9_]+", "_", str(item.get("key") or "").lower()).strip("_")[:40]
-        evidence = _text(item.get("evidence"), 220)
+        line = item.get("stated_line")
+        line = line if isinstance(line, int) and not isinstance(line, bool) and 1 <= line <= len(stated) else None
+        evidence = _text(item.get("evidence"), 220) or (stated[line - 1][:220] if line else "")
         if not key or key in seen or not evidence or not _text(item.get("who"), 120):
             continue
         seen.add(key)
-        out.append({"key": key, "who": _text(item["who"], 120), "why": _text(item.get("why"), 180), "evidence": evidence,
-                    "strength": item.get("strength") if item.get("strength") in ("strong", "some", "weak") else "some",
-                    "status": HYPOTHESIS})
-    out = out[:MAX_AUDIENCES]
+        row = {"key": key, "who": _text(item["who"], 120), "why": _text(item.get("why"), 180), "evidence": evidence,
+               "strength": item.get("strength") if item.get("strength") in ("strong", "some", "weak") else "some",
+               "status": STATED if line else HYPOTHESIS}
+        if line:
+            row.update(stated_text=stated[line - 1], shown_as="stated by the owner", strength="strong")
+        out.append(row)
+    out = ([a for a in out if a["status"] == STATED] + [a for a in out if a["status"] != STATED])[:MAX_AUDIENCES]
     for rank, item in enumerate(out, 1):
         item["rank"] = rank
     return out
@@ -456,42 +526,192 @@ def _ideas(client_id: int, seeds: list) -> dict:
     return google_ads_agent.keyword_ideas(client_id, seeds)
 
 
-def measure_demand(client_id: int, lang: str, seeds: list) -> dict:
-    """Seeds -> Google's own ideas -> the 12 monthly values and the paid click range for what is kept."""
+# What Keyword Planner did with ONE candidate. Only `number` and `zero` are measurements.
+#   number             a row with a monthly count
+#   zero               a row whose count is 0
+#   no_count           Google answered and gave this phrase no count (a row without a number, or no row)
+#   idea_without_count an idea Google returned itself, with no monthly count beside it
+#   refused / error    the call failed: Google's refusal, or anything else
+#   not_sent           OUR daily ceiling stopped the call before Google was asked
+#   not_asked          no call carried this phrase
+PLANNER_FAILED = {"refused": "refused", "not_sent": "not_sent", "not_connected": "not_connected"}
+
+
+def _exact_volumes(client_id: int, phrases: list) -> dict:
+    """Keyword Planner's answer for EXACTLY these phrases, as it came. The seam the tests replace."""
+    from agents import google_ads_agent
+    return google_ads_agent.keyword_volumes(client_id, phrases) or {}
+
+
+def known_phrases(client_id: int, audit: dict) -> list:
+    """The phrases the business ALREADY HAS: the ones agreed with the client, and the ones the stored audit holds as
+    agreed or as found for the site - each with the volume Keyword Planner measured for it there, when it did.
+    Every one of them is a seed and stands in a topic: the core of the business can never fall out of the research."""
     from core import seo_audit
-    at, ideas, states = _now(), {}, []
-    for start in range(0, len(seeds), 10):
-        got = _ideas(client_id, seeds[start:start + 10])
-        states.append(got.get("state"))
-        for idea in got.get("ideas") or []:
-            phrase = _text(idea.get("keyword"), 80)
-            if phrase and phrase not in ideas:
-                ideas[phrase] = idea.get("monthly_searches")
-    for seed in seeds:
-        ideas.setdefault(seed, None)
-    measured = sorted((p for p, v in ideas.items() if isinstance(v, int) and v > 0), key=lambda p: -ideas[p])[:150]
-    detail, vol_state, vol_detail, source, _ = seo_audit._volumes(client_id, lang, measured) if measured else ({}, NOT_MEASURED, "", "keyword_planner", {})
-    rows, dropped = [], []
-    for phrase, volume in ideas.items():
-        row = detail.get(seo_audit._norm(phrase)) or {}
-        volume = row.get("volume") if isinstance(row.get("volume"), int) else volume
-        if not isinstance(volume, int) or volume <= 0:
-            dropped.append({"phrase": phrase, "why": "no measured monthly volume"})
-            continue
-        rows.append({"phrase": phrase, "volume": volume, "monthly": row.get("monthly") or [], "low_bid": row.get("low_bid"),
-                     "high_bid": row.get("high_bid"), "state": MEASURED, "source": "keyword_planner", "at": at, "at_israel": _israel(at)})
+    out, index = [], {}
+
+    def add(phrase, origin, volume=None):
+        phrase = _text(phrase, 80)
+        key = seo_audit._norm(phrase)
+        if not key:
+            return
+        if key not in index:
+            index[key] = {"phrase": phrase, "origin": origin}
+            out.append(index[key])
+        if isinstance(volume, dict) and volume.get("state") == MEASURED and isinstance(volume.get("value"), int):
+            index[key].update(volume=volume["value"], volume_at=volume.get("at") or "", volume_source=volume.get("source") or "keyword_planner")
+
+    try:
+        for phrase in seo_audit._agreed(client_id) or []:
+            add(phrase, "agreed")
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: agreed phrases unreadable ({type(e).__name__})")
+    phrases = (audit or {}).get("phrases")
+    for row in (phrases.get("rows") if isinstance(phrases, dict) else None) or []:
+        if row.get("origin") in ("agreed", "found"):
+            add(row.get("phrase"), row["origin"], row.get("volume"))
+    return out
+
+
+def measure_demand(client_id: int, lang: str, seeds: list, known: list = None, by_audience: dict = None, carried: list = None) -> dict:
+    """Seeds -> Google's own ideas -> an EXACT read of every candidate that matters.
+
+    THE RULE (the owner, 2026-12-05): a candidate is DROPPED only when a volume was MEASURED and is below MIN_VOLUME.
+    Not returned, failed, or not sent because of our own ceiling = NOT MEASURED: it stays a candidate, it is listed
+    with what Keyword Planner did with it, and the next run asks for it again. Not measured is never zero.
+
+    Seeds go to the ideas call IDEAS_SEEDS at a time, per audience (so an audience's ideas are known as its own);
+    every seed, every known phrase and every idea with a count is then read EXACTLY, with its months and its bids."""
+    from core import seo_audit
+    at, cand, calls = _now(), {}, []
+
+    def note(phrase, origin, audience=""):
+        phrase = _text(phrase, 80)
+        if not phrase:
+            return None
+        row = cand.setdefault(phrase, {"phrase": phrase, "origin": origin, "audiences": [], "planner": "not_asked", "volume": None})
+        if audience and audience not in row["audiences"]:
+            row["audiences"].append(audience)
+        return row
+
+    for item in known or []:
+        row = note(item.get("phrase"), item.get("origin") or "known")
+        if row:
+            row["known"] = True
+    for phrase in carried or []:
+        note(phrase, "carried")
+    groups = {k: list(dict.fromkeys(_text(s, 80) for s in v if _text(s, 80))) for k, v in (by_audience or {}).items()}
+    loose = [s for s in dict.fromkeys(_text(s, 80) for s in seeds or []) if s and not any(s in v for v in groups.values())]
+    if loose:
+        groups[""] = loose
+    tried = {key: {"seeds_tried": list(mine), "ideas_returned": 0, "calls": []} for key, mine in groups.items()}
+    for key, mine in groups.items():
+        for seed in mine:
+            note(seed, "seed", key)
+        for start in range(0, len(mine), IDEAS_SEEDS):
+            chunk = mine[start:start + IDEAS_SEEDS]
+            got = _ideas(client_id, chunk) or {}
+            state = str(got.get("state") or "error")
+            ideas = got.get("ideas") or []
+            calls.append({"kind": "ideas", "audience": key, "seeds": chunk, "state": state, "error": _text(got.get("error"), 200),
+                          "ideas": len(ideas), "at": _now()})
+            tried[key]["calls"].append(state)
+            if state != "answered":
+                for seed in chunk:
+                    if cand[seed]["planner"] == "not_asked":
+                        cand[seed].update(planner=PLANNER_FAILED.get(state, "error"), detail=_text(got.get("error"), 200))
+                continue
+            tried[key]["ideas_returned"] += len(ideas)
+            for idea in ideas:
+                row = note(idea.get("keyword"), "idea", key)
+                if not row:
+                    continue
+                volume = idea.get("monthly_searches")
+                if isinstance(volume, int) and not isinstance(volume, bool) and volume > 0:
+                    row.update(volume=volume, planner="number")
+                elif row["planner"] == "not_asked":
+                    row["planner"] = "idea_without_count"
+            for seed in chunk:
+                if cand[seed]["planner"] == "not_asked":
+                    cand[seed]["planner"] = "no_count"
+    # THE EXACT READ: everything with a count (its months and bids), and every seed / known / carried phrase without
+    # one - a phrase the ideas call did not return a number for is asked for BY NAME before anything is said of it
+    numbered = sorted((r for r in cand.values() if isinstance(r["volume"], int)), key=lambda r: -r["volume"])[:150]
+    unread = [r for r in cand.values() if not isinstance(r["volume"], int) and r["origin"] != "idea"]
+    exact, detail = [r["phrase"] for r in numbered + unread], {}
+    for start in range(0, len(exact), VOLUME_BATCH):
+        chunk = exact[start:start + VOLUME_BATCH]
+        rows, state, said, _source, _record = seo_audit._volumes(client_id, lang, chunk)
+        calls.append({"kind": "volumes", "phrases": len(chunk), "state": state, "error": _text(said, 200), "measured": len(rows or {}), "at": _now()})
+        for phrase in chunk:
+            row, got = cand[phrase], (rows or {}).get(seo_audit._norm(phrase))
+            if state != MEASURED:
+                if not isinstance(row["volume"], int):
+                    row.update(planner={seo_audit.NOT_SENT: "not_sent", seo_audit.REFUSED: "refused"}.get(state, "error"), detail=_text(said, 200))
+                continue
+            if isinstance(got, dict) and isinstance(got.get("volume"), int) and not isinstance(got.get("volume"), bool):
+                row.update(volume=got["volume"], planner="number" if got["volume"] > 0 else "zero")
+                detail[phrase] = got
+            elif not isinstance(row["volume"], int):
+                row["planner"] = "no_count"
+    # a known phrase this run could not measure keeps the volume the stored audit measured for it, said as such
+    for item in known or []:
+        row = cand.get(_text(item.get("phrase"), 80))
+        if row and not isinstance(row["volume"], int) and isinstance(item.get("volume"), int):
+            row.update(volume=item["volume"], planner_now=row["planner"], planner="number", from_audit=True,
+                       at=item.get("volume_at") or at)
+    rows, dropped, unmeasured = [], [], []
+    for row in cand.values():
+        volume = row["volume"]
+        if not isinstance(volume, int):
+            unmeasured.append({k: row[k] for k in ("phrase", "origin", "audiences", "planner", "detail", "known") if row.get(k) not in (None, "", [])})
+        elif volume < MIN_VOLUME:
+            dropped.append({"phrase": row["phrase"], "volume": volume, "planner": row["planner"],
+                            "why": f"measured: {volume} searches a month, below {MIN_VOLUME}"})
+        else:
+            got, when = detail.get(row["phrase"]) or {}, row.get("at") or at
+            rows.append({"phrase": row["phrase"], "volume": volume, "monthly": got.get("monthly") or [], "low_bid": got.get("low_bid"),
+                         "high_bid": got.get("high_bid"), "state": MEASURED, "source": "keyword_planner", "at": when, "at_israel": _israel(when),
+                         "origin": row["origin"], "audiences": row["audiences"],
+                         **({"known": True} if row.get("known") else {}), **({"from_audit": True} if row.get("from_audit") else {})})
     before = len(rows)
-    rows = merge_variants(sorted(rows, key=lambda r: -r["volume"]))
+    # a known phrase leads its group of close variants, so it is never the one folded away
+    rows = merge_variants(sorted(rows, key=lambda r: (not r.get("known"), -r["volume"])))
+    rows.sort(key=lambda r: -r["volume"])
+    measured_of = {}
+    for row in rows:
+        for key in row["audiences"]:
+            measured_of.setdefault(key, []).append(row["phrase"])
+    for key, entry in tried.items():
+        entry["measured"] = measured_of.get(key, [])
+    failed = [c for c in calls if c["state"] not in ("answered", MEASURED)]
     return {"state": MEASURED if rows else NOT_MEASURED, "source": "keyword_planner", "at": at, "at_israel": _israel(at),
-            "market": "Israel, Hebrew, Google Search", "ideas_states": sorted({str(s) for s in states}),
-            "volumes_state": vol_state, "volumes_detail": vol_detail, "rows": rows, "dropped": dropped,
-            "merged_variants": before - len(rows)}
+            "market": "Israel, Hebrew, Google Search", "ideas_states": sorted({c["state"] for c in calls if c["kind"] == "ideas"}),
+            "volumes_state": next((c["state"] for c in reversed(calls) if c["kind"] == "volumes"), NOT_MEASURED),
+            "rows": rows, "dropped": dropped, "not_measured": unmeasured, "merged_variants": before - len(rows),
+            "min_volume": MIN_VOLUME, "calls": calls, "by_audience": tried,
+            "planner_calls": {"made": len(calls), "failed": len(failed), "stopped_by_our_ceiling": sum(1 for c in calls if c["state"] in ("not_sent", seo_audit.NOT_SENT)),
+                              "cut_short": bool(failed)}}
 
 
-def clean_topics(raw: dict, rows: list, audiences: list) -> list:
+def not_fitting(raw: dict, rows: list) -> list:
+    """The measured phrases the grouping call left out because nothing the business sells answers them, with the
+    reason. A KNOWN phrase is never left out, whatever the model wrote."""
+    by_phrase, out = {r["phrase"]: r for r in rows or []}, []
+    for item in (raw or {}).get("not_fitting") or []:
+        phrase = item.get("phrase") if isinstance(item, dict) else None
+        if phrase in by_phrase and not by_phrase[phrase].get("known") and phrase not in [o["phrase"] for o in out]:
+            out.append({"phrase": phrase, "volume": by_phrase[phrase]["volume"], "why": _text(item.get("why"), 160) or "does not fit what the business sells"})
+    return out
+
+
+def clean_topics(raw: dict, rows: list, audiences: list, left_out: list = None, unmeasured_known: list = None) -> list:
     """Topics as the model grouped them, held to the measured phrases: one phrase, one topic; an unknown phrase is ignored;
-    a phrase the model left out becomes a topic of its own (nothing measured disappears)."""
-    by_phrase = {r["phrase"]: r for r in rows}
+    a phrase the model left out becomes a topic of its own (nothing measured disappears) unless it is in `left_out`
+    (does not fit what the business sells - listed, with the reason). A KNOWN phrase always stands in a topic: a topic
+    that holds one is never cut by the cap, and a known phrase with no measured volume gets a topic that says so."""
+    skip = {o["phrase"] for o in left_out or []}
+    by_phrase = {r["phrase"]: r for r in rows if r["phrase"] not in skip}
     keys, used, topics = {a["key"] for a in audiences or []}, set(), []
     for item in (raw or {}).get("topics") or []:
         if not isinstance(item, dict):
@@ -502,15 +722,48 @@ def clean_topics(raw: dict, rows: list, audiences: list) -> list:
         used.update(phrases)
         topics.append({"topic": _text(item.get("topic"), 60) or phrases[0], "intent": item.get("intent") if item.get("intent") in INTENTS else "learn",
                        "audience": item.get("audience") if item.get("audience") in keys else "",
-                       "fit": item.get("fit") if item.get("fit") in ("high", "medium", "low") else "medium", "phrases": phrases})
-    for phrase in by_phrase:
+                       "fit": item.get("fit") if item.get("fit") in ("high", "medium", "low") else "medium",
+                       "fit_reason": _text(item.get("fit_reason"), 140), "phrases": phrases})
+    for phrase, row in by_phrase.items():
         if phrase not in used:
-            topics.append({"topic": phrase, "intent": "learn", "audience": "", "fit": "medium", "phrases": [phrase], "grouped_by": "code"})
+            mine = [a for a in row.get("audiences") or [] if a in keys]
+            topics.append({"topic": phrase, "intent": "learn", "audience": mine[0] if len(mine) == 1 else "", "fit": "medium",
+                           "fit_reason": "", "phrases": [phrase], "grouped_by": "code"})
     for topic in topics:
         ranked = sorted(topic["phrases"], key=lambda p: -by_phrase[p]["volume"])
         topic["phrases"], topic["lead"] = ranked, ranked[0]
         topic["volume"] = sum(by_phrase[p]["volume"] for p in ranked)
-    return sorted(topics, key=lambda t: -t["volume"])[:MAX_TOPICS]
+        known = [p for p in ranked if by_phrase[p].get("known")]
+        if known:
+            topic["known"], topic["known_phrases"] = True, known
+    topics.sort(key=lambda t: -t["volume"])
+    kept = [t for t in topics if t.get("known")]
+    kept += [t for t in topics if not t.get("known")][:max(0, MAX_TOPICS - len(kept))]
+    kept.sort(key=lambda t: -t["volume"])
+    for item in unmeasured_known or []:
+        kept.append({"topic": item["phrase"], "intent": "buy", "audience": "", "fit": "high", "fit_reason": "a phrase the business already has",
+                     "phrases": [item["phrase"]], "lead": item["phrase"], "volume": 0, "volume_state": NOT_MEASURED,
+                     "volume_why": f"Keyword Planner: {item.get('planner') or 'not_asked'}", "known": True, "known_phrases": [item["phrase"]],
+                     "grouped_by": "code"})
+    return kept
+
+
+def audience_demand(audiences: list, demand: dict, topics: list, seeds: dict) -> dict:
+    """Per audience: what was tried and what came of it. An audience that ends with no phrase is REPORTED as
+    "no demand found" with everything that was tried - never silently emptied."""
+    out = {}
+    for audience in audiences or []:
+        key = audience["key"]
+        tried = (demand.get("by_audience") or {}).get(key) or {}
+        mine = [t for t in topics or [] if t.get("audience") == key]
+        failed = [s for s in tried.get("calls") or [] if s != "answered"]
+        out[key] = {"seeds_tried": (seeds.get(key) or {}).get("seeds") or tried.get("seeds_tried") or [],
+                    "ideas_returned": tried.get("ideas_returned", 0), "measured_phrases": len(tried.get("measured") or []),
+                    "topics": [t["topic"] for t in mine], "monthly_searches": sum(t["volume"] for t in mine),
+                    "result": ("found" if mine else "not_measured" if failed and not tried.get("measured")
+                               else "no_demand_found"),
+                    **({"calls_failed": failed} if failed else {})}
+    return out
 
 
 # ─── Stage 5: the arena (read from the STORED audit; no new search is bought) ─
@@ -640,45 +893,119 @@ def responsible_page(topic: dict, arena: dict, inventory: dict, audit: dict) -> 
             "why": "no existing page is responsible for this topic"}
 
 
-def build_strategy(topics: list, arenas: dict, inventory: dict, audit: dict, caps: dict, audiences: list) -> dict:
+def technical_actions(hosts: dict, audit: dict, inventory: dict, caps: dict, positions_known: bool) -> list:
+    """The technical fixes the host check and the audit FOUND, for weeks 1-5 - each marked by what the system can do
+    on this site. Nothing is listed that was not found."""
+    main, out = (hosts or {}).get("main") or "", []
+    technical = (audit or {}).get("technical")
+    technical = technical if isinstance(technical, dict) else {}
+    above = {}
+    for row in ((technical.get("two_hosts") or {}).get("outranks_main") or []) if positions_known else []:
+        above.setdefault(row["host"], []).append(row)
+    listed = set()
+    for row in (hosts or {}).get("rows") or []:
+        host = row.get("host")
+        if not row.get("own") or host == main or row.get("state") != MEASURED or _under(row.get("redirects_to") or "\x00", main):
+            continue
+        canonical = row.get("canonical_host") or ""
+        said = ("declares itself as the canonical address" if canonical == host else
+                "declares no canonical address" if not canonical else
+                f"declares {canonical} as canonical" if not _under(canonical, main) else "declares the main domain as canonical, with no redirect")
+        over = above.get(host) or []
+        listed.add(host)
+        out.append({"weeks": "1-2", "action": "redirect_host", "section": "technical", "topic": "the whole site", "target_page": f"https://{main}/",
+                    "what": f"redirect every address of {host} to {main}: it answers {row.get('status_code')} with no redirect and {said}"
+                            + (f"; it stands above the main domain for {len(over)} phrase(s)" if over else ""),
+                    "found_by": "host check", "found_at_israel": row.get("at_israel"), **({"priority": "top", "evidence": over} if over else {}),
+                    "who_does": who_does("redirect_host", caps)})
+    for host, over in sorted(above.items()):
+        if host not in listed:
+            out.append({"weeks": "1-2", "action": "redirect_host", "section": "technical", "priority": "top", "topic": "the whole site",
+                        "target_page": f"https://{main}/", "evidence": over, "found_by": "audit",
+                        "what": f"redirect {host} to the main domain: it stands above the main domain for {len(over)} phrase(s)",
+                        "who_does": who_does("redirect_host", caps)})
+    out.sort(key=lambda a: a.get("priority") != "top")
+    schema = (technical.get("summary") or {}).get("no_structured_data") or {}
+    if schema.get("pages"):
+        pages = [p["url"] for p in technical.get("pages") or [] if (p.get("issues") or {}).get("no_structured_data")]
+        out.append({"weeks": "2-5", "action": "add_schema", "section": "technical", "topic": "structured data",
+                    "target_page": pages[0] if len(pages) == 1 else f"{len(pages) or schema['pages']} page(s)", "pages": pages[:20],
+                    "what": f"add structured data (product, price, business) to {schema['pages']} of the {schema.get('of')} pages checked: they carry none",
+                    "found_by": "audit page checks", "who_does": who_does("add_schema", caps)})
+    for clash in (inventory or {}).get("cannibalisation") or []:
+        out.append({"weeks": "2-4", "action": "fix_cannibalisation", "section": "technical", "topic": clash["topic"],
+                    "target_page": clash["pages"][0]["url"], "pages": [p["url"] for p in clash["pages"]],
+                    "what": f"decide the one page for \"{clash['topic']}\": {len(clash['pages'])} pages claim it", "found_by": "page inventory",
+                    "who_does": who_does("fix_cannibalisation", caps)})
+    return out
+
+
+def build_strategy(topics: list, arenas: dict, inventory: dict, audit: dict, caps: dict, audiences: list,
+                   hosts: dict = None, audit_state: dict = None) -> dict:
+    """One topic, one page; the three groups; a 90-day plan in which every action names its topic and its page.
+    A HELD AUDIT IS NOT TRUTH: with one, no topic is put in "defend" or "quick wins" - the groups are "not determined,
+    the audit is held", never an empty list read as zero."""
+    held = bool((audit_state or {}).get("held"))
+    no_audit = (audit_state or {}).get("state") == "none"
+    why_unknown = ("the audit is held (" + str((audit_state or {}).get("reason") or "") + ")" if held
+                   else "no audit is stored" if no_audit else "")
     rank_of = {a["key"]: a["rank"] for a in audiences or []}
+    stated = {a["key"] for a in audiences or [] if a.get("status") == STATED}
     rows = []
     for topic in topics:
         arena = arenas.get(topic["topic"]) or {}
         position = arena.get("client_position")
-        group = ("defend" if isinstance(position, int) and position <= DEFEND_TO else
+        group = ("not_determined" if why_unknown else
+                 "defend" if isinstance(position, int) and position <= DEFEND_TO else
                  "quick_wins" if isinstance(position, int) and position <= QUICK_TO else "new_territory")
         hard = (arena.get("difficulty") or {}).get("score")
-        value = topic["volume"] * INTENT_WEIGHT[topic["intent"]] * FIT_WEIGHT[topic["fit"]] * (1.15 if rank_of.get(topic["audience"]) == 1 else 1)
+        unmeasured = topic.get("volume_state") == NOT_MEASURED
+        weight = 1.25 if topic["audience"] in stated else 1.15 if rank_of.get(topic["audience"]) == 1 else 1
+        value = topic["volume"] * INTENT_WEIGHT[topic["intent"]] * FIT_WEIGHT[topic["fit"]] * weight
         effort = (hard or 3) * (1.5 if group == "new_territory" else 1)
         page = responsible_page(topic, arena, inventory, audit)
-        rows.append({"topic": topic["topic"], "lead": topic["lead"], "group": group, "volume": topic["volume"], "intent": topic["intent"],
+        rows.append({"topic": topic["topic"], "lead": topic["lead"], "group": group, "volume": topic["volume"] if not unmeasured else NOT_MEASURED,
+                     "intent": topic["intent"],
                      "audience": topic["audience"], "position": position if position is not None else NOT_MEASURED,
-                     "difficulty": hard if hard is not None else NOT_MEASURED, "priority": round(value / effort, 1),
-                     "priority_basis": "volume x buying intent x fit, divided by difficulty (new territory x1.5 effort); "
-                                       "profitability is not in it: not known", "page": page,
+                     "difficulty": hard if hard is not None else NOT_MEASURED, "priority": NOT_MEASURED if unmeasured else round(value / effort, 1),
+                     "priority_basis": "volume x buying intent x fit (x1.25 for an audience the owner stated), divided by difficulty "
+                                       "(new territory x1.5 effort); profitability is not in it: not known", "page": page,
+                     "target_page": page.get("url") or f"a new {page.get('page_type')} page for \"{topic['lead']}\"",
+                     **({"known": True} if topic.get("known") else {}),
                      "who_does": who_does(page["action"], caps)})
-    rows.sort(key=lambda r: -r["priority"])
-    plan, order = [], 0
-    # FIRST: another host of the client standing above its main domain. Nothing else is worth doing before it.
-    technical = (audit or {}).get("technical")
-    two = (technical.get("two_hosts") if isinstance(technical, dict) else None) or {}
-    for host in sorted({o["host"] for o in two.get("outranks_main") or []}):
-        over = [o for o in two["outranks_main"] if o["host"] == host]
-        order += 1
-        plan.append({"order": order, "weeks": "1", "action": "redirect_host", "priority": "top",
-                     "what": f"redirect {host} to the main domain: it stands above the main domain for {len(over)} phrase(s)",
-                     "evidence": over, "who_does": who_does("redirect_host", caps)})
-    for clash in (inventory or {}).get("cannibalisation") or []:
-        order += 1
-        plan.append({"order": order, "weeks": "1-2", "action": "fix_cannibalisation", "what": f"decide the one page for \"{clash['topic']}\"",
-                     "pages": [p["url"] for p in clash["pages"]], "who_does": who_does("fix_cannibalisation", caps)})
-    for weeks, group in (("1-4", "defend"), ("2-8", "quick_wins"), ("6-13", "new_territory")):
-        for row in [r for r in rows if r["group"] == group][:6 if group != "new_territory" else 4]:
-            order += 1
-            plan.append({"order": order, "weeks": weeks, "action": row["page"]["action"], "topic": row["topic"],
-                         "what": (f"strengthen {row['page']['url']}" if row["page"]["action"] == "strengthen_page"
-                                  else f"build a new {row['page']['page_type']} page"), "who_does": row["who_does"]})
+    number = lambda r: r["priority"] if isinstance(r["priority"], (int, float)) else -1      # noqa: E731
+    rows.sort(key=lambda r: -number(r))
+    plan = technical_actions(hosts, audit, inventory, caps, not why_unknown)
+    notes = {}
+    if not plan:
+        notes["technical"] = ("the host check found no other host of the client without a redirect, the audit's page checks found no page "
+                              "without structured data" + ("" if (audit or {}).get("technical") else " (no page checks are stored)")
+                              + ", and the inventory found no two pages on one topic")
+
+    def content(row, weeks, section):
+        return {"weeks": weeks, "action": row["page"]["action"], "section": section, "topic": row["topic"], "lead": row["lead"],
+                "target_page": row["target_page"],
+                "what": (f"strengthen {row['page']['url']} for \"{row['lead']}\"" if row["page"]["action"] == "strengthen_page"
+                         else f"build a new {row['page']['page_type']} page for \"{row['lead']}\""),
+                "why": row["page"].get("why"), "who_does": row["who_does"]}
+
+    if why_unknown:
+        chosen = [r for r in rows if r.get("known")] + [r for r in rows if not r.get("known")]
+        for row in chosen[:10]:
+            plan.append(content(row, "3-13", "content"))
+        notes["defend"] = notes["quick_wins"] = f"not determined: {why_unknown}. No position is read from it."
+        if not chosen:
+            notes["content"] = "no topic has a measured volume yet"
+    else:
+        for weeks, group in (("1-4", "defend"), ("2-8", "quick_wins"), ("6-13", "new_territory")):
+            mine = [r for r in rows if r["group"] == group][:6 if group != "new_territory" else 4]
+            for row in mine:
+                plan.append(content(row, weeks, group))
+            if not mine:
+                notes[group] = {"defend": f"no topic stands in the first {DEFEND_TO} places", "quick_wins": f"no topic stands at {DEFEND_TO + 1}-{QUICK_TO}",
+                                "new_territory": "every topic already has a measured position"}[group]
+    for order, step in enumerate(plan, 1):
+        step["order"] = order
     goals = []
     for row in rows:
         if row["group"] == "quick_wins" and isinstance(row["position"], int):
@@ -688,10 +1015,19 @@ def build_strategy(topics: list, arenas: dict, inventory: dict, audit: dict, cap
         elif row["group"] == "defend":
             goals.append({"topic": row["topic"], "from": row["position"], "internal_target": row["position"], "with_buffer": DEFEND_TO,
                           "basis": "hold the measured position"})
-    return {"map": rows, "plan_90_days": plan,
-            "groups": {g: [r["topic"] for r in rows if r["group"] == g] for g in ("defend", "quick_wins", "new_territory")},
-            # INTERNAL: a proposal for the owner. No client view reads this key; the buffer never leaves it.
-            "internal": {"goals_3_months": goals, "buffer": INTERNAL_BUFFER, "for": "owner_only"}}
+    missing = ""
+    if not goals:
+        missing = (f"a goal is a move from a MEASURED position, and none is usable: {why_unknown}. A new audit that is not held gives the positions."
+                   if why_unknown else "no topic has a measured position in the first 20 places: there is nothing to defend or to move up yet")
+    groups = {g: [r["topic"] for r in rows if r["group"] == g] for g in ("defend", "quick_wins", "new_territory")}
+    out = {"map": rows, "plan_90_days": plan, "plan_notes": notes, "groups": groups,
+           # INTERNAL: a proposal for the owner. No client view reads this key; the buffer never leaves it.
+           "internal": {"goals_3_months": goals, "buffer": INTERNAL_BUFFER, "for": "owner_only", **({"missing": missing} if missing else {})}}
+    if why_unknown:
+        out["groups"]["not_determined"] = [r["topic"] for r in rows]
+        out["groups_state"] = {"defend": f"not determined: {why_unknown}", "quick_wins": f"not determined: {why_unknown}",
+                               "new_territory": f"not determined: {why_unknown}"}
+    return out
 
 
 # ─── The store, the run, the one question ────────────────────────────────────
@@ -721,51 +1057,296 @@ def _platform(client_id: int) -> str:
     return "wordpress" if any(a.get("platform") == "wordpress" and a.get("status") == "active" for a in get_accounts(client_id) or []) else ""
 
 
-def research(client_id: int, lang: str = None) -> dict:
+class RunReplaced(RuntimeError):
+    """Another run took this client's place: this one stops and stores nothing."""
+
+
+def _minutes_ago(at: str) -> float:
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(at)).total_seconds() / 60
+    except (ValueError, TypeError):
+        return float(RUN_STALE_MINUTES)
+
+
+def in_flight(run: dict) -> bool:
+    return bool(run) and run.get("state") == "running" and _minutes_ago(run.get("started_at")) < RUN_STALE_MINUTES
+
+
+def run_status(client_id: int) -> dict:
+    """FREE: the stored row only. Where the run stands, stage by stage."""
+    run = dict((stored(client_id) or {}).get("run") or {})
+    partial = run.pop("partial", None) or {}
+    return {"client_id": client_id, "run": run, "in_flight": in_flight(run), "stored_so_far": sorted(partial),
+            "stale": run.get("state") == "running" and not in_flight(run)}
+
+
+def start_run(client_id: int, lang: str = None) -> dict:
+    """Open a run and answer AT ONCE with its id. A second run while one is in flight is REFUSED."""
+    import uuid
+    value = stored(client_id) or {}
+    run = value.get("run") or {}
+    if in_flight(run):
+        return {"started": False, "code": "run_in_flight", "run": {k: v for k, v in run.items() if k != "partial"}}
+    at = _now()
+    run = {"id": uuid.uuid4().hex[:12], "state": "running", "stage": "queued", "started_at": at, "started_at_israel": _israel(at),
+           "language": lang or "he", "stages": []}
+    value["run"] = run
+    _store(client_id, value)
+    return {"started": True, "run": run}
+
+
+def _stage(client_id: int, run_id: str, name: str, partial: dict = None):
+    """Store where the run stands and what it has so far. A run that was replaced stops here."""
+    if not run_id:
+        return
+    value = stored(client_id) or {}
+    run = value.get("run") or {}
+    if run.get("id") != run_id:
+        raise RunReplaced(run_id)
+    at = _now()
+    run["stage"] = name
+    run.setdefault("stages", []).append({"stage": name, "at": at, "at_israel": _israel(at)})
+    if partial:
+        run.setdefault("partial", {}).update(partial)
+    value["run"] = run
+    _store(client_id, value)
+
+
+def work(client_id: int, run_id: str) -> dict:
+    """The run itself, inside a request of its own. Taken once: a second delivery of the same call does nothing."""
+    run = (stored(client_id) or {}).get("run") or {}
+    if run.get("id") != run_id or run.get("state") != "running" or run.get("stage") != "queued":
+        return {"ran": False, "code": "not_this_run"}
+    try:
+        out = research(client_id, run.get("language") or "he", run_id=run_id)
+        return {"ran": True, "status": out.get("status")}
+    except RunReplaced:
+        return {"ran": False, "code": "replaced"}
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: research run {run_id} failed ({type(e).__name__}: {str(e)[:200]})")
+        value = stored(client_id) or {}
+        if (value.get("run") or {}).get("id") == run_id:
+            at = _now()
+            value["run"].update(state="failed", failed_at=at, failed_at_israel=_israel(at), error=type(e).__name__)
+            _store(client_id, value)
+        return {"ran": False, "code": "failed", "error": type(e).__name__}
+
+
+def _hand_over(client_id: int, run_id: str):
+    """Give the run a request of its own (work after a response only moves while a request is in flight): the service
+    calls itself. Refused or unreachable = the run happens on this thread instead. The seam the tests replace."""
+    import os
+    import threading
+
+    def call():
+        key = os.environ.get("ADMIN_KEY", "")
+        if key:
+            try:
+                import httpx
+                from core import agent_actions
+                answer = httpx.post(f"{agent_actions._self_url()}/api/admin/seo-research/{int(client_id)}/work", params={"run": run_id},
+                                    headers={"X-Admin-Key": key}, timeout=WORK_CALL_TIMEOUT_S)
+                if answer.status_code == 200:
+                    return
+            except Exception as e:
+                if type(e).__name__ in ("ReadTimeout", "RemoteProtocolError"):
+                    return                                   # it arrived and is running in that request
+        work(client_id, run_id)
+
+    threading.Thread(target=call, name="seo-research-work", daemon=True).start()
+
+
+def run(client_id: int, lang: str = None) -> dict:
+    """What the owner's "run" does: open the run, hand it over, answer at once."""
+    opened = start_run(client_id, lang)
+    if opened["started"]:
+        _hand_over(client_id, opened["run"]["id"])
+    return opened
+
+
+def audit_facts(client_id: int) -> tuple:
+    """(what the stored audit may give this research, the state of that audit). A HELD audit is not truth: none of its
+    position reads is used - not the positions, not the results pages, not who stood above. What it measured WITHOUT
+    a results read (the crawl, the page checks, the phrases' Keyword Planner volumes) is still used, and said."""
+    from core import seo_audit
+    value = seo_audit.stored(client_id) or {}
+    latest = value.get("latest") or {}
+    if not latest:
+        return {}, {"state": "none", "held": False}
+    reason = seo_audit.held_reason(value)
+    if not reason:
+        return latest, {"state": "used", "held": False, "built_at": latest.get("built_at")}
+    safe = {k: latest[k] for k in HELD_SAFE if k in latest}
+    if isinstance(safe.get("technical"), dict):
+        safe["technical"] = {k: v for k, v in safe["technical"].items() if k != "two_hosts"}
+    return safe, {"state": "held", "held": True, "reason": reason, "built_at": latest.get("built_at"), "used": sorted(k for k in safe if k != "built_at"),
+                  "not_used": ["positions", "page_one", "above", "backlinks", "technical.two_hosts"]}
+
+
+def seen_in_results(client_id: int) -> list:
+    """Domains that stood in the results pages we hold for this client (the stored audit, held or not, and the owner's
+    comparison). CANDIDATES for the host list only: a visit decides whether one is the client's."""
+    seen = set()
+    try:
+        from core import seo_audit
+        seen.update(seo_audit._seen_domains(((seo_audit.stored(client_id) or {}).get("latest") or {}).get("positions")))
+    except Exception:
+        pass
+    try:
+        from core import serp_compare
+        for entry in (serp_compare._load(client_id) or {}).get("phrases") or []:
+            for read in entry.values():
+                if isinstance(read, dict):
+                    seen.update(i.get("domain") for i in read.get("items") or [] if isinstance(i, dict) and i.get("domain"))
+    except Exception:
+        pass
+    return sorted(d for d in seen if d)
+
+
+def client_hosts(client_id: int, domain: str, pages: list = None, seen: list = None) -> dict:
+    """THE host list of a client, one rule for the audit, the comparison and the research: the main domain, the hosts
+    we hold for its site and store, the hosts the crawl walked, and every host in a results page that carries its name."""
+    return read_hosts(domain, _known_hosts(client_id), [p.get("url") for p in pages or []],
+                      same_name(domain, sorted(set(seen or []) | set(seen_in_results(client_id)))))
+
+
+def research(client_id: int, lang: str = None, run_id: str = None) -> dict:
     """The whole method for one client, from what is stored + Keyword Planner + the thinking calls. No paid search read.
-    Stored as `proposed`; it becomes `ready` only when the reviewer signs it (core/seo_review)."""
+    Stored as `proposed`; it becomes `ready` only when the reviewer signs it (core/seo_review). With `run_id` it stores
+    where it stands after every stage (`_stage`)."""
     from core import seo_audit, seo_review
     from core.cost_tracker import cost_action
     started, lang = time.time(), lang or "he"
-    stored_audit = seo_audit.stored(client_id) or {}
-    # a HELD audit (measurement unreliable) is not read: the arena then says "not measured" by name
-    audit = {} if seo_audit.held_reason(stored_audit) else (stored_audit.get("latest") or {})
+    audit, audit_state = audit_facts(client_id)
+    before = stored(client_id) or {}
     domain = audit.get("domain") or seo_audit._domain(client_id)
     out = {"client_id": client_id, "language": lang, "domain": domain, "started_at": _now(), "method": "docs/SEO-METHOD.md",
-           "audit_used": audit.get("built_at") or NOT_MEASURED}
-    with cost_action("seo_research", f"seo-research-{client_id}"):
+           "audit_used": audit.get("built_at") if audit_state["state"] == "used" else NOT_MEASURED, "audit_state": audit_state}
+    with cost_action("seo_research", f"seo-research-{client_id}-{run_id or int(started)}"):
+        _stage(client_id, run_id, "asset")
         pages = ((audit.get("site_crawl") or {}).get("pages")) or []
-        out["hosts"] = read_hosts(domain, _known_hosts(client_id), [p.get("url") for p in pages])
+        out["hosts"] = client_hosts(client_id, domain, pages)
         out["inventory"] = build_inventory(pages)
         out["capabilities"] = capabilities(_platform(client_id))
+        _stage(client_id, run_id, "business", {"hosts": out["hosts"]})
         inputs = _business_inputs(client_id)
-        business = _ask(BUSINESS_SYSTEM, {"language": lang, **inputs}, client_id, 2500)
-        out["business"] = {"picture": _text(business.get("picture"), 700), "sources_read": sorted(k for k in inputs if k != "not_read"),
-                           "not_read": inputs["not_read"], "at": _now()}
-        confirmed = {a["key"]: a for a in (stored(client_id).get("audiences") or []) if a.get("status") == CONFIRMED}
-        out["audiences"] = [confirmed.get(a["key"], a) for a in clean_audiences(business)]
+        stated = stated_lines(inputs.get("brand_brief"))
+        seen = sales_seen(inputs.get("store"), inputs.get("reported_sales"))
+        business = _ask(BUSINESS_SYSTEM, {"language": lang, **inputs, "sales_seen": seen,
+                                          "stated_by_owner": [{"line": n, "text": t} for n, t in enumerate(stated, 1)]}, client_id, 2800)
+        out["business"] = {"picture": _text(business.get("picture"), 800), "sales_seen": seen, "stated_lines_read": len(stated),
+                           "sources_read": sorted(k for k in inputs if k != "not_read"), "not_read": inputs["not_read"], "at": _now()}
+        confirmed = {a["key"]: a for a in (before.get("audiences") or []) if a.get("status") == CONFIRMED}
+        out["audiences"] = [({**a, "status": CONFIRMED, **{k: confirmed[a["key"]][k] for k in ("confirmed_by", "confirmed_at", "confirmed_at_israel")
+                                                             if k in confirmed[a["key"]]}} if a["key"] in confirmed and a["status"] != STATED else a)
+                            for a in clean_audiences(business, stated)]
+        _stage(client_id, run_id, "demand_seeds", {"business": out["business"], "audiences": out["audiences"]})
+        known = known_phrases(client_id, audit)
         asked = _ask(DEMAND_SYSTEM, {"language": lang, "audiences": out["audiences"], "catalog": (inputs.get("store") or {}).get("catalog"),
-                                     "business": inputs.get("business")}, client_id, 2500)
-        seeds, by_audience = [], {}
+                                     "business": inputs.get("business"), "already_known_phrases": [k["phrase"] for k in known]}, client_id, 3500)
+        by_audience = {}
         for item in asked.get("audiences") or []:
             if isinstance(item, dict) and any(a["key"] == item.get("key") for a in out["audiences"]):
-                mine = [_text(s, 80) for s in (item.get("seeds") or [])[:SEEDS_PER_AUDIENCE] if _text(s, 80)]
-                by_audience[item["key"]] = {"intents": [_text(i, 90) for i in (item.get("intents") or [])[:4]], "seeds": mine}
-                seeds += mine
+                mine = []
+                for seed in (item.get("seeds") or [])[:SEEDS_PER_AUDIENCE]:
+                    text, kind = (_text(seed.get("seed"), 80), _text(seed.get("kind"), 20)) if isinstance(seed, dict) else (_text(seed, 80), "")
+                    if text and text not in [m["seed"] for m in mine]:
+                        mine.append({"seed": text, "kind": kind if kind in ("occasion", "recipient", "intent", "need", "product") else ""})
+                by_audience[item["key"]] = {"intents": [_text(i, 90) for i in (item.get("intents") or [])[:4]],
+                                            "seeds": [m["seed"] for m in mine], "seed_kinds": {m["seed"]: m["kind"] for m in mine}}
         out["demand_seeds"] = by_audience
-        out["demand"] = measure_demand(client_id, lang, list(dict.fromkeys(seeds)))
+        out["known_phrases"] = known
+        carried = [c["phrase"] for c in ((before.get("demand") or {}).get("not_measured") or []) if c.get("origin") != "idea"][:MAX_CARRIED]
+        _stage(client_id, run_id, "demand", {"demand_seeds": by_audience})
+        out["demand"] = measure_demand(client_id, lang, [], known, {k: v["seeds"] for k, v in by_audience.items()}, carried)
         rows = out["demand"]["rows"]
+        _stage(client_id, run_id, "topics", {"demand": {k: out["demand"][k] for k in ("planner_calls", "calls", "dropped", "not_measured")}})
         grouped = _ask(TOPICS_SYSTEM, {"audiences": [{"key": a["key"], "who": a["who"]} for a in out["audiences"]],
-                                       "phrases": [{"phrase": r["phrase"], "volume": r["volume"]} for r in rows]}, client_id, 4000) if rows else {}
-        out["topics"] = clean_topics(grouped, rows, out["audiences"])
-        out["arena"] = {t["topic"]: read_arena(t, audit, out["hosts"]) for t in out["topics"]}
-        out["strategy"] = build_strategy(out["topics"], out["arena"], out["inventory"], audit, out["capabilities"], out["audiences"])
+                                       "catalog": (inputs.get("store") or {}).get("catalog"),
+                                       "phrases": [{"phrase": r["phrase"], "volume": r["volume"], **({"known": True} if r.get("known") else {})}
+                                                   for r in rows]}, client_id, 5000) if rows else {}
+        out["not_fitting"] = not_fitting(grouped, rows)
+        in_rows = {seo_audit._norm(p) for r in rows for p in [r["phrase"]] + (r.get("variants") or [])}
+        unmeasured_known = [c for c in out["demand"]["not_measured"] if c.get("known") and seo_audit._norm(c["phrase"]) not in in_rows]
+        out["topics"] = clean_topics(grouped, rows, out["audiences"], out["not_fitting"], unmeasured_known)
+        out["demand_by_audience"] = audience_demand(out["audiences"], out["demand"], out["topics"], by_audience)
+        _stage(client_id, run_id, "arena_and_strategy", {"topics": [t["topic"] for t in out["topics"]]})
+        held_why = (f"the stored audit is held ({audit_state.get('reason')}): its results pages are not read" if audit_state["held"]
+                    else "no audit is stored" if audit_state["state"] == "none" else "")
+        out["arena"] = {t["topic"]: ({"state": NOT_MEASURED, "why": held_why, "audit_held": audit_state["held"], "needs_phrase": t["lead"]}
+                                     if held_why else read_arena(t, audit, out["hosts"])) for t in out["topics"]}
+        out["strategy"] = build_strategy(out["topics"], out["arena"], out["inventory"], audit, out["capabilities"], out["audiences"],
+                                         out["hosts"], audit_state)
     out["built_at"] = _now()
     out["built_at_israel"] = _israel(out["built_at"])
     out["seconds"] = round(time.time() - started, 1)
+    _stage(client_id, run_id, "review")
     out["review"] = seo_review.review("strategy", client_id, research=out, audit=audit)
     out["status"] = "ready" if out["review"]["passed"] else "held_by_review"
+    if run_id:
+        now = stored(client_id) or {}
+        current = now.get("run") or {}
+        if current.get("id") != run_id:
+            raise RunReplaced(run_id)
+        at = _now()
+        out["run"] = {**{k: v for k, v in current.items() if k != "partial"}, "state": "done", "stage": "done", "finished_at": at,
+                      "finished_at_israel": _israel(at), "seconds": out["seconds"]}
     _store(client_id, out)
+    return out
+
+
+def dropped_report(client_id: int, ask: bool = False) -> dict:
+    """READ ONLY, for the owner: what Keyword Planner did with every candidate of the stored run that is not in a
+    topic. A run stored with its calls says it candidate by candidate. An older run did not keep that: then what the
+    stored run CAN say is said, and `ask` asks Keyword Planner NOW for exactly those phrases (no money; it counts in
+    the client's daily planner calls) and prints what comes back for each: a number, zero, a row without a number,
+    no row, an error, or not sent because of our ceiling."""
+    value = stored(client_id) or {}
+    demand = value.get("demand") or {}
+    listed = [dict(d, list="dropped") for d in demand.get("dropped") or []] + [dict(d, list="not_measured") for d in demand.get("not_measured") or []]
+    kept_calls = "calls" in demand
+    seeds = [s for v in (value.get("demand_seeds") or {}).values() for s in (v.get("seeds") or [])]
+    unique = list(dict.fromkeys(seeds))
+    out = {"client_id": client_id, "built_at_israel": value.get("built_at_israel"), "run_kept_per_candidate": kept_calls,
+           "ideas_states": demand.get("ideas_states"), "volumes_state": demand.get("volumes_state"), "volumes_detail": demand.get("volumes_detail"),
+           "planner_calls": demand.get("planner_calls"), "candidates": []}
+    if not kept_calls:
+        # the run of before 2026-12-05: seeds were handed to the ideas call ten at a time and the call takes five, so
+        # half of every ten were never sent; and a phrase the ideas call gave no number for was never asked for by name
+        sent = sum(min(IDEAS_SEEDS, len(unique[i:i + 10])) for i in range(0, len(unique), 10))
+        out["old_run"] = {"seeds": len(unique), "seeds_sent_to_keyword_planner": sent, "seeds_never_sent": len(unique) - sent,
+                          "why": "the code handed the ideas call ten seeds at a time and that call takes the first five; "
+                                 "which seeds were cut cannot be told from the stored run (the stored order is not the order sent)",
+                          "exact_read_of_dropped": "never made: only phrases that already had a number were read by name"}
+    for item in listed:
+        phrase = item.get("phrase")
+        if kept_calls:
+            said = item.get("planner") or ("number" if isinstance(item.get("volume"), int) else "not_asked")
+        elif phrase in unique:
+            said = "a seed: EITHER never sent (cut by our code) OR sent and returned without a count - the stored run cannot tell which"
+        else:
+            said = "an idea Keyword Planner returned itself, with no monthly count beside it; never asked for by name"
+        out["candidates"].append({"phrase": phrase, "list": item["list"], "stored_run_says": said, "volume": item.get("volume"),
+                                  "detail": item.get("detail") or item.get("why") or ""})
+    if ask and listed:
+        now = {}
+        phrases = [c["phrase"] for c in out["candidates"] if c["phrase"]]
+        for start in range(0, len(phrases), VOLUME_BATCH):
+            chunk = phrases[start:start + VOLUME_BATCH]
+            got = _exact_volumes(client_id, chunk)
+            state = str(got.get("state") or "error")
+            for phrase in chunk:
+                row = (got.get("rows") or {}).get(phrase)
+                now[phrase] = ({"returned": "a row with a number" if row["volume"] > 0 else "a row with zero", "volume": row["volume"]}
+                               if isinstance(row, dict) and isinstance(row.get("volume"), int) else
+                               {"returned": "a row with no number (null)"} if state == "answered" and phrase in (got.get("null_rows") or []) else
+                               {"returned": "no row"} if state == "answered" else
+                               {"returned": "not sent: our own daily ceiling stopped the call", "detail": _text(got.get("error"), 200)} if state == "not_sent" else
+                               {"returned": f"error ({state})", "detail": _text(got.get("error"), 200)})
+        at = _now()
+        out["asked_now"] = {"at": at, "at_israel": _israel(at), "source": "keyword_planner, exact phrases, Israel, Hebrew"}
+        for item in out["candidates"]:
+            item["keyword_planner_now"] = now.get(item["phrase"])
     return out
 
 
@@ -816,7 +1397,7 @@ def confirmed_audiences(client_id: int) -> list:
 
 
 def owner_view(client_id: int) -> dict:
-    """What the owner approves before any audit is paid for: the picture, the hypotheses with their evidence, the topics
+    """What the owner approves before any audit is paid for: the picture, the audiences with their evidence, the topics
     with volume and intent, the phrase list in three groups, what was dropped, and the reviewer's word."""
     value = stored(client_id)
     if not value:
@@ -824,14 +1405,22 @@ def owner_view(client_id: int) -> dict:
     strategy = value.get("strategy") or {}
     by_topic = {t["topic"]: t for t in value.get("topics") or []}
     groups = {g: [{"topic": name, "lead": by_topic[name]["lead"], "volume": by_topic[name]["volume"], "intent": by_topic[name]["intent"],
+                   "volume_state": by_topic[name].get("volume_state") or MEASURED, "known": bool(by_topic[name].get("known")),
                    "phrases": by_topic[name]["phrases"]} for name in names if name in by_topic]
               for g, names in (strategy.get("groups") or {}).items()}
+    demand = value.get("demand") or {}
     return {"client_id": client_id, "status": value.get("status"), "built_at_israel": value.get("built_at_israel") or value.get("built_at"),
-            "audit_used": value.get("audit_used"), "business": value.get("business"), "audiences": value.get("audiences"),
-            "topics": [{k: t[k] for k in ("topic", "intent", "audience", "fit", "volume", "lead", "phrases")} for t in value.get("topics") or []],
-            "phrase_groups": groups, "dropped": (value.get("demand") or {}).get("dropped"),
-            "merged_variants": (value.get("demand") or {}).get("merged_variants"),
+            "audit_used": value.get("audit_used"), "audit_state": value.get("audit_state"),
+            "business": value.get("business"), "audiences": value.get("audiences"),
+            "topics": [{k: t.get(k) for k in ("topic", "intent", "audience", "fit", "fit_reason", "volume", "volume_state", "known", "lead", "phrases")}
+                       for t in value.get("topics") or []],
+            "phrase_groups": groups, "groups_state": strategy.get("groups_state"),
+            "known_phrases": value.get("known_phrases"), "demand_by_audience": value.get("demand_by_audience"),
+            "dropped": demand.get("dropped"), "not_measured": demand.get("not_measured"), "not_fitting": value.get("not_fitting"),
+            "planner_calls": demand.get("planner_calls"), "min_volume": demand.get("min_volume"),
+            "merged_variants": demand.get("merged_variants"),
             "not_measured_arena": [name for name, a in (value.get("arena") or {}).items() if a.get("state") != MEASURED],
             "hosts": value.get("hosts"), "inventory_summary": {k: (value.get("inventory") or {}).get(k) for k in ("by_role", "cannibalisation", "state")},
-            "capabilities": value.get("capabilities"), "plan_90_days": strategy.get("plan_90_days"),
-            "internal": strategy.get("internal"), "review": value.get("review"), "seconds": value.get("seconds")}
+            "capabilities": value.get("capabilities"), "plan_90_days": strategy.get("plan_90_days"), "plan_notes": strategy.get("plan_notes"),
+            "internal": strategy.get("internal"), "review": value.get("review"), "seconds": value.get("seconds"),
+            "run": {k: v for k, v in (value.get("run") or {}).items() if k != "partial"}}
