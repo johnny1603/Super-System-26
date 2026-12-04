@@ -180,18 +180,24 @@ def view(client_id: int, run: dict = None) -> dict:
         hosts = {"main": domain, "own": [domain], "rows": [], "detail": type(e).__name__}
     out = dict(run, hosts=hosts, position_means="position among the organic results (the vendor's rank_group); "
                                                 "`absolute` is the place among all elements of the page (rank_absolute)")
-    def shown(read: dict) -> dict:
+    def shown(read: dict, phrase: str) -> dict:
         # the whole answer stays in the store; the view says only that it is there
-        read = {**{k: v for k, v in (read or {}).items() if k != "raw"}, "raw_stored": isinstance((read or {}).get("raw"), dict)}
+        raw = (read or {}).get("raw")
+        read = {**{k: v for k, v in (read or {}).items() if k != "raw"}, "raw_stored": isinstance(raw, dict)}
+        # THE VENDOR'S OWN TASK ID of the read, to hand to its support: a queued read's is the posted task's, a live
+        # read's is in its answer
+        first = ((raw.get("tasks") or [{}])[0] if isinstance(raw, dict) else {}) or {}
+        read["task_id"] = read.get("id") or first.get("id") or ""
         if read.get("state") == "measured":
             items = read.get("items") or []
             read["client"] = seo_audit.locate(items, domain, hosts)
+            read["suspect"] = seo_audit.suspect_reason(items, phrase)          # the same plausibility check the audit runs
             read["addresses"] = {"elements": len(items), "with_host": sum(1 for i in items if i.get("domain")),
                                  "organic": sum(1 for i in items if i.get("type") == "organic"),
                                  "organic_with_host": sum(1 for i in items if i.get("type") == "organic" and i.get("domain")),
                                  "organic_link_still_wrapped": sum(1 for i in items if i.get("type") == "organic"
                                                                    and (i.get("unresolved") or i.get("host_from")))}
         return read
-    out["phrases"] = [{**entry, **{name: shown(entry.get(name)) for name in ALL_READS if name in entry}} for entry in run.get("phrases") or []]
+    out["phrases"] = [{**entry, **{name: shown(entry.get(name), entry.get("phrase") or "") for name in ALL_READS if name in entry}} for entry in run.get("phrases") or []]
     out["waiting"] = sum(1 for e in run.get("phrases") or [] for name in ALL_READS if (e.get(name) or {}).get("state") == "queued")
     return out

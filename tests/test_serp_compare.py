@@ -182,6 +182,20 @@ class TheWholeAnswerIsKept(unittest.TestCase):
         live = server.split('@app.post("/api/admin/serp-compare/{client_id}/live", dependencies=_admin_only)', 1)[1].split("\n@app.", 1)[0]
         self.assertLess(live.index('req.confirm != "SPEND"'), live.index("serp_compare.live_again("))
 
+    def test_the_vendors_task_ids_are_shown_for_its_support(self):
+        out = sc.start(27, ["x"])
+        entry = out["phrases"][0]
+        self.assertEqual(entry["queue_10"]["task_id"], "aaaaaaaa-0001")                # the posted task's id
+        self.stored["run"]["phrases"][0]["live_10"]["raw"]["tasks"][0]["id"] = "bbbbbbbb-0009"
+        self.assertEqual(sc.view(27)["phrases"][0]["live_10"]["task_id"], "bbbbbbbb-0009")   # a live read's is in its answer
+        self.assertIn("VENDOR TASK IDS", _src("scripts", "serp_compare.sh"))
+
+    def test_the_comparison_runs_the_same_plausibility_check(self):
+        self.stored["run"] = {"domain": MAIN, "phrases": [{"phrase": "ציור על נעליים", "live_10": {"state": "measured", "items": [
+            {"type": "organic", "position": n, "absolute": n, "domain": f"{c}.pinterest.com", "url": f"https://{c}.pinterest.com/x", "title": "Pin"}
+            for n, c in enumerate(("jp", "kr", "fr", "dk", "tr", "ru", "www", "il"), 1)]}}]}
+        self.assertEqual(sc.view(27)["phrases"][0]["live_10"]["suspect"]["reason"], "one_site_many_subdomains")
+
     def test_a_read_that_names_no_site_says_so(self):
         self.stored["run"] = {"domain": MAIN, "phrases": [{"phrase": "x", "live_10": {"state": "measured", "items": [
             {"type": "organic", "position": 1, "absolute": 1, "domain": None, "url": None, "unresolved": "no_address"}]}}]}
@@ -261,7 +275,7 @@ class TheComparison(unittest.TestCase):
 class AHostAboveTheMainDomain(unittest.TestCase):
     def rows(self):
         def page(*domains):
-            return [{"position": i + 1, "type": "organic", "domain": d, "url": f"https://{d}/p{i + 1}", "title": d} for i, d in enumerate(domains)]
+            return [{"position": i + 1, "type": "organic", "domain": d, "url": f"https://{d}/p{i + 1}", "title": f"{d} דף"} for i, d in enumerate(domains)]
         return [sa._position_row("נעלי אנימה", page("a.co.il", "b.co.il", "c.co.il", "d.co.il", "e.co.il", PLATFORM, "f.co.il", MAIN), MAIN, AT),
                 sa._position_row("נעליים עם דמויות אנימה", page("a.co.il", "b.co.il", MAIN, "c.co.il", "d.co.il", "e.co.il", PLATFORM), MAIN, AT)]
 

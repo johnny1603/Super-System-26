@@ -146,6 +146,16 @@ for e in d.get("phrases") or []:
         print(f"   {TITLES[n]:17} organic: {organic}")
         for o in c.get("elsewhere") or []:
             print(f"   {'':17} NOTE (not a position): {o['host']} is inside the {o['type']} element at place {o.get('absolute')} of the page ({o.get('as')})")
+    print("\n   PLAUSIBILITY (the check every audit read passes):")
+    for n in READS:
+        s = reads[n].get("suspect") or {}
+        if reads[n].get("state") == "measured":
+            print(f"   {TITLES[n]:17} " + (f"SUSPECT - {s.get('reason')} ({s.get('share')})" if s else "looks like a results page for this phrase"))
+    print("\n   VENDOR TASK IDS (for the vendor's support):")
+    for n in READS:
+        r = reads[n]
+        if r:
+            print(f"   {TITLES[n]:17} {r.get('task_id') or 'not stored'}   sent {r.get('at_israel') or r.get('at') or ''} (Israel time)")
     print("\n   SITES INSIDE THE OTHER ELEMENTS (ai_overview, images, video...; * = a host of the client):")
     for n in READS:
         for i in reads[n].get("items") or []:
