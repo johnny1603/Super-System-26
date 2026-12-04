@@ -118,6 +118,40 @@ async def _revalidate_pages(request: Request, call_next):
         response.headers["Cache-Control"] = "no-cache"
     return response
 
+# Every /api/ request is timed (core/request_timing): the server time per route, kept in this instance's memory for
+# the owner's table (scripts/page_speed_report.sh) and sent back as a Server-Timing header. Durations and route
+# templates only. The event loop is watched too: a blocking `async def` handler queues every other request BEFORE
+# its time is measured, and only the loop's own lateness shows that.
+_ID_SEGMENT = re.compile(r"/\d+(?=/|$)")
+
+async def _loop_sampler():
+    import asyncio
+    from core import request_timing
+    loop = asyncio.get_running_loop()
+    while True:
+        busy, before = request_timing.in_flight(), loop.time()
+        await asyncio.sleep(request_timing.LAG_SAMPLE_SECONDS)
+        request_timing.note_lag((loop.time() - before - request_timing.LAG_SAMPLE_SECONDS) * 1000, busy)
+
+@app.middleware("http")
+async def _time_requests(request: Request, call_next):
+    from core import request_timing
+    if request_timing.claim_sampler():
+        import asyncio
+        asyncio.get_running_loop().create_task(_loop_sampler())
+    ticket = request_timing.begin()
+    try:
+        response = await call_next(request)
+    except Exception:
+        request_timing.abandon(ticket)
+        raise
+    # the route TEMPLATE ("/api/client/actions/{action_id}"), never the address that was asked for
+    route = getattr(request.scope.get("route"), "path", "") or _ID_SEGMENT.sub("/{id}", request.url.path)
+    ms = request_timing.end(ticket, request.method, route, response.status_code)
+    if route.startswith("/api/"):
+        response.headers["Server-Timing"] = f"app;dur={ms}"
+    return response
+
 app.mount("/chat", StaticFiles(directory=os.path.join(BASE_DIR, "dashboard", "onboarding"), html=True), name="chat")
 app.mount("/terms", StaticFiles(directory=os.path.join(BASE_DIR, "dashboard", "terms"), html=True), name="terms")
 # Public, no login: the privacy policy URL on the Google OAuth consent screen
@@ -7595,6 +7629,20 @@ def admin_seo_audit_status(client_id: int):
     # stored and nothing else: no call to the data source, nothing sent, nothing charged, nothing finished.
     from core import seo_audit
     return {"success": True, "data": seo_audit.flight_status(client_id)}
+
+@app.get("/api/admin/request-timing", dependencies=_admin_only)
+def admin_request_timing(prefix: str = "/api/"):
+    # READ ONLY (scripts/page_speed_report.sh): the server time of every data request, per client page - median and
+    # worst on a warm instance, and separately the requests that arrived after the instance was idle. This instance only.
+    from core import request_timing
+    return {"success": True, "data": request_timing.report(prefix if prefix.startswith("/api/") else "/api/")}
+
+@app.post("/api/admin/request-timing/reset", dependencies=_admin_only)
+def admin_request_timing_reset():
+    # Empties the timing table of this instance (before a measured run). Touches nothing else.
+    from core import request_timing
+    request_timing.reset()
+    return {"success": True}
 
 @app.get("/api/admin/article-cost", dependencies=_admin_only)
 def admin_article_cost():
