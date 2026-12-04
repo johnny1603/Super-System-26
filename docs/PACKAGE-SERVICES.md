@@ -46,8 +46,11 @@ The rule never reads `billing_exempt` to decide what is covered: an internal acc
 refused like anyone, and gets it the way a client does - through the edit. (The flag is read in one place: an
 owner-created account with no grant row at all may be given its first services from the same edit.)
 
-Known and NOT changed here: `core/branding.coverage` treats an internal account as covered whatever its
-package says. The owner's view shows it next to the branding gate.
+Two places used to open a gate for an internal account whatever its package said; both were closed on
+2026-12-05, after the owner marked the services on client 27's card: `core/branding.coverage` (branding) and
+the default of `client_settings.article_package_check` (an article asked for in the chat). The Gmail agent's
+`gmail_agent_internal_access` is different and stays: an explicit per-client decision of the owner, off by
+default.
 
 ## Not verified against production
 

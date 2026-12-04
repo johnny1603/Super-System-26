@@ -185,6 +185,7 @@ class ATestAccountIsABillingExemptionNeverAGate(Base):
     def test_an_internal_account_without_organic_is_refused_like_anyone(self):
         self.assertEqual(seo_report.coverage(27), {"readable": True, "covered": False})
         self.assertFalse(ps.view(27)["gates"]["organic"])
+        self.assertEqual(sorted(ps.view(27)["gates"]), ["branding", "not_in_package", "organic"])   # no bypass to report
 
     def test_it_gets_organic_the_way_a_client_does_through_the_edit(self):
         view = ps.set_services(27, ["website", "google_ads", "media", "organic"])
@@ -215,6 +216,11 @@ class ATestAccountIsABillingExemptionNeverAGate(Base):
 
 
 class Wiring(unittest.TestCase):
+    def test_an_article_from_the_chat_is_checked_against_the_package_for_an_internal_account_too(self):
+        from core import client_settings
+        self.assertTrue(client_settings.defaults(True)["article_package_check"])        # the owner, 2026-12-05
+        self.assertTrue(client_settings.defaults(False)["article_package_check"])
+
     def test_the_paid_upgrade_row_records_what_it_adds(self):
         server = _src("core", "api_server.py")
         route = server.split('@app.get("/api/upgrade-success")', 1)[1].split("\n@app.", 1)[0]

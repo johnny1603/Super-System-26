@@ -237,9 +237,7 @@ def view(client_id: int) -> dict:
         "owner_edit": edit, "effective": effective, "options": options,
         "gates": {
             "organic": seo_report.covered(effective),
-            "branding_by_package": branding.covered(effective),
-            # said as it is: core/branding treats an internal account as covered whatever its package says
-            "branding_internal_bypass": exempt,
+            "branding": branding.covered(effective),
             "not_in_package": client_journey.capabilities_outside(effective),
         },
     }

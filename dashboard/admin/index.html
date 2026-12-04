@@ -3011,7 +3011,7 @@ function renderServices(clientId, d) {
     ${boxes}
     <div class="drawer-stat-row" style="border:none;color:var(--gray);font-size:12px;margin-top:6px;">שדרוגים ששולמו:</div>
     ${upgrades}
-    <div class="drawer-stat-row" style="border:none;font-size:12px;">שער אורגני: <b>${d.gates.organic ? 'פתוח' : 'סגור'}</b> · שער מיתוג לפי החבילה: <b>${d.gates.branding_by_package ? 'פתוח' : 'סגור'}</b>${d.gates.branding_internal_bypass ? ' (חשבון פנימי: המיתוג פתוח היום בלי קשר לחבילה)' : ''}</div>
+    <div class="drawer-stat-row" style="border:none;font-size:12px;">שער אורגני: <b>${d.gates.organic ? 'פתוח' : 'סגור'}</b> · שער מיתוג: <b>${d.gates.branding ? 'פתוח' : 'סגור'}</b></div>
     <div class="drawer-stat-row" style="border:none;font-size:12px;color:var(--gray);">חיבורים שמחוץ לחבילה: ${esc(outside)}</div>
     <div id="svc-msg" style="font-size:12px;margin:8px 0;"></div>
     <button class="drawer-action-btn" id="svc-save" onclick="saveServices(${Number(clientId)})">שמירת השירותים</button>

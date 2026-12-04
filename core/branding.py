@@ -192,13 +192,15 @@ def covered(services) -> bool:
 
 
 def coverage(client_id: int) -> dict:
-    """{"readable", "covered"}. An internal (billing_exempt) account is covered
-    — the owner tests everything there. A package that cannot be read is NOT
-    covered (fail closed) and is said to be unreadable."""
+    """{"readable", "covered"}, from the package and nothing else. A package
+    that cannot be read is NOT covered (fail closed) and is said to be unreadable.
+
+    An internal (billing_exempt) account is read EXACTLY like a paying one
+    (the owner, 2026-12-05): a test account is a billing exemption, never a
+    gate exemption - it gets branding the way a client does, in the package
+    (admin, the client's card, "services in the package"). Until that date it
+    was covered whatever its package said, so the gate was never rehearsed."""
     try:
-        from agents.client_agent import get_client
-        if (get_client(client_id) or {}).get("billing_exempt"):
-            return {"readable": True, "covered": True}
         from core.client_journey import _chosen_package
         package = _chosen_package(client_id) or {}
     except Exception as e:

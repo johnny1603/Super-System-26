@@ -432,7 +432,7 @@ class Studio(Base):
         for services in ([], None, ["google", "meta", "organic_seo"]):
             self.assertFalse(branding.covered(services), services)
 
-    def test_coverage_fails_closed_and_internal_accounts_are_covered(self):
+    def test_coverage_fails_closed_and_an_internal_account_is_read_like_anyone(self):
         branding.coverage = self.saved[3][2]                 # the real one
         import agents.client_agent as client_agent
         import core.client_journey as journey
@@ -445,9 +445,16 @@ class Studio(Base):
             self.assertEqual(branding.coverage(27), {"readable": True, "covered": False})
             journey._chosen_package = lambda cid: {"recommended_services": ["media", "meta"]}
             self.assertEqual(branding.coverage(27), {"readable": True, "covered": True})
+            # a test account is a billing exemption, never a gate exemption (the owner, 2026-12-05)
             client_agent.get_client = lambda cid: {"id": cid, "billing_exempt": True}
             journey._chosen_package = lambda cid: {}
+            self.assertEqual(branding.coverage(27), {"readable": False, "covered": False})
+            journey._chosen_package = lambda cid: {"recommended_services": ["google ads"], "billing_exempt": True}
+            self.assertEqual(branding.coverage(27), {"readable": True, "covered": False})
+            journey._chosen_package = lambda cid: {"recommended_services": ["google ads", "branding"], "billing_exempt": True}
             self.assertEqual(branding.coverage(27), {"readable": True, "covered": True})
+            self.assertNotIn("billing_exempt", _src("core", "branding.py").split("def coverage(", 1)[1].split("\ndef ", 1)[0]
+                             .split('"""', 2)[2])
         finally:
             client_agent.get_client, journey._chosen_package = saved
 
