@@ -89,6 +89,16 @@ def contradictions(research: dict, audit: dict) -> list:
     return out
 
 
+def found_not_ranking(audit: dict) -> list:
+    """A phrase taken into the audit BECAUSE the site already appears for it, and then stored as not in the results:
+    the two reads contradict each other, and the audit may be reading the wrong host or the wrong results."""
+    phrases = (audit or {}).get("phrases")
+    origins = {_norm(p.get("phrase")): p.get("origin") for p in (phrases.get("rows") if isinstance(phrases, dict) else None) or []}
+    return [f"\"{row.get('phrase')}\" entered the audit as a phrase the site already appears for, and the audit stored it as not found"
+            for row in (audit or {}).get("positions") or []
+            if row.get("state") == "not_ranking" and origins.get(_norm(row.get("phrase"))) == "found"]
+
+
 def phrases_without_volume(research: dict) -> list:
     if not research:
         return []
@@ -142,7 +152,8 @@ def unsourced_figures(node, path: str = "") -> list:
 def checks(research: dict = None, audit: dict = None) -> list:
     reasons = []
     for name, found in (("own_host", own_host_as_competitor(research, audit)), ("platform", platform_as_competitor(research, audit)),
-                        ("contradiction", contradictions(research, audit)), ("no_volume", phrases_without_volume(research)),
+                        ("contradiction", contradictions(research, audit)), ("found_not_ranking", found_not_ranking(audit)),
+                        ("no_volume", phrases_without_volume(research)),
                         ("duplicate_variant", duplicate_variants(research)), ("cannot_execute", cannot_execute(research)),
                         ("unsourced", unsourced_figures(research or {}, "research") + unsourced_figures(
                             {k: (audit or {}).get(k) for k in ("page_one", "above", "site_crawl", "technical", "backlinks")}, "audit"))):
