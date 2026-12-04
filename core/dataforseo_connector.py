@@ -51,6 +51,15 @@ ENDPOINTS = {
     # THE QUEUE (the vendor's standard method): a task is posted, its results are collected later. Billed on posting.
     "serp_post": "/serp/google/organic/task_post",
     "serp_get": "/serp/google/organic/task_get/regular/{id}",    # GET, not charged
+    # THE SITE CRAWL (vendor docs read 2026-12-04; NOT YET RUN LIVE): a task is posted with a page cap, the vendor
+    # crawls on its own time, the results are read later. Billed per crawled page, on the posted task only.
+    "crawl_post": "/on_page/task_post",
+    "crawl_summary": "/on_page/summary/{id}",                    # GET, not charged
+    "crawl_pages": "/on_page/pages",                             # POST, not charged
+    "crawl_links": "/on_page/links",                             # POST, not charged
+    # link totals for SEVERAL domains in one request each (docs read 2026-12-04; not yet run live)
+    "bulk_backlinks": "/backlinks/bulk_backlinks/live",
+    "bulk_referring_domains": "/backlinks/bulk_referring_domains/live",
 }
 # Google wraps result links in its own redirect (google.<tld>/goto?url=<opaque token>). A wrapped row comes back
 # with Google as its `domain`, so who really holds the position is unreadable (measured live 2026-12-03: every row
@@ -58,7 +67,16 @@ ENDPOINTS = {
 # THE RULE, whatever the method: a row that is still wrapped is never reported as Google's and never guessed —
 # it keeps its position and title and gets url None, domain None and `unresolved` (`mark_wrapped`).
 GOTO = re.compile(r"^https?://(?:www\.)?google\.[a-z.]+/goto\?", re.IGNORECASE)
-UNBILLED = ("coverage", "user_data", "serp_get")     # the vendor's docs say these are not charged; a cost that comes back anyway is counted and said
+GET_KINDS = ("coverage", "user_data", "serp_get", "crawl_summary")
+# the vendor's docs say these are not charged; a cost that comes back anyway is counted and said
+UNBILLED = GET_KINDS + ("crawl_pages", "crawl_links")
+# The vendor's pricing page, read 2026-12-04: a basic crawl (no JavaScript, no resources) is billed per crawled page.
+# Used ONLY to keep the page cap inside what one call holds in reserve; the money itself is metered from the answer.
+CRAWL_USD_PER_PAGE_LISTED = 0.00015
+CRAWL_PAGES_DEFAULT = 300
+CRAWL_PAGES_MAX = 600                    # 600 pages at the listed price = $0.09, inside the $0.10 one call reserves
+CRAWL_ROWS_PER_READ = 1000               # the vendor's maximum `limit` for the pages / links reads
+BROKEN_LINKS_KEPT = 100
 OK = 20000                               # the vendor's success status_code
 CREATED = (20000, 20100)                 # a posted task was accepted
 QUEUE_WAITING = (40601, 40602)           # the vendor's "task handed" / "task in queue": not ready yet
@@ -162,11 +180,13 @@ def _send(host: str, kind: str, task, client_id=None, path: str = None, check: b
     held = dataforseo_budget.reserve(client_id) if paid else None       # NotSent: before anything is sent
     body, http, cost = {}, 0, None
     try:
-        body, http = _http("GET" if kind in UNBILLED else "POST", HOSTS[host] + path, task, login)
+        body, http = _http("GET" if kind in GET_KINDS else "POST", HOSTS[host] + path, task, login)
         cost = cost_of(body)
     finally:
         if paid:
-            dataforseo_budget.settle(held, cost, kind)
+            # A crawl is billed per page AS IT IS CRAWLED: an answer that carries no cost (or zero) at posting does
+            # not mean it is free. The call's reserve then stays counted — it covers the whole page cap.
+            dataforseo_budget.settle(held, None if kind == "crawl_post" and not cost else cost, kind)
         elif host == "live":
             # an unbilled read that was charged anyway. The sandbox is never metered: its cost field is dummy data too.
             dataforseo_budget.unexpected(dataforseo_budget.owner(client_id), cost, kind)
@@ -213,7 +233,20 @@ def _task(kind: str, **p) -> dict:
     if kind == "summary":
         return {"target": p["domain"], "include_subdomains": True}
     if kind == "referring_domains":
-        return {"target": p["domain"], "limit": ROW_LIMIT, "order_by": ["rank,desc"]}
+        return {"target": p["domain"], "limit": max(1, min(1000, int(p.get("limit") or ROW_LIMIT))), "order_by": ["rank,desc"]}
+    if kind in ("bulk_backlinks", "bulk_referring_domains"):
+        return {"targets": [str(d) for d in (p.get("domains") or [])][:20]}
+    if kind == "crawl_post":
+        # nothing that costs extra is switched on (no JavaScript, no resources, no rendering);
+        # respect_sitemap is what lets the crawl say a page is one no other page links to
+        return {"target": p["domain"], "max_crawl_pages": max(1, min(CRAWL_PAGES_MAX, int(p.get("max_pages") or CRAWL_PAGES_DEFAULT))),
+                "respect_sitemap": True}
+    if kind == "crawl_pages":
+        return {"id": p["id"], "limit": CRAWL_ROWS_PER_READ, "offset": int(p.get("offset") or 0),
+                "filters": ["resource_type", "=", "html"]}
+    if kind == "crawl_links":
+        return {"id": p["id"], "limit": BROKEN_LINKS_KEPT,
+                "filters": [["direction", "=", "internal"], "and", ["is_broken", "=", True]]}
     if kind == "domain_intersection":
         return {"targets": {str(i + 1): c for i, c in enumerate((p.get("competitors") or [])[:5])},
                 "exclude_targets": [p["domain"]], "limit": ROW_LIMIT}
@@ -235,7 +268,25 @@ def _parse(kind: str, body: dict):
         first = result[0] if result else {}
         return {"backlinks": first.get("backlinks"), "referring_domains": first.get("referring_domains")}
     if kind == "referring_domains":
-        return [{"domain": r.get("domain"), "rank": r.get("rank"), "backlinks": r.get("backlinks")} for r in _rows(body)]
+        return [{"domain": r.get("domain"), "rank": r.get("rank"), "backlinks": r.get("backlinks"),
+                 "spam_score": r.get("backlinks_spam_score")} for r in _rows(body)]
+    if kind == "bulk_backlinks":
+        return {str(r.get("target")): r.get("backlinks") for r in _rows(body) if r.get("target")}
+    if kind == "bulk_referring_domains":
+        return {str(r.get("target")): r.get("referring_domains") for r in _rows(body) if r.get("target")}
+    if kind == "crawl_pages":
+        # a key the crawl did not return stays None: the audit then says "not measured", never zero
+        out = []
+        for r in _rows(body):
+            meta, checks = r.get("meta") or {}, r.get("checks") or {}
+            out.append({"url": r.get("url"), "status_code": r.get("status_code"), "click_depth": r.get("click_depth"),
+                        "links_in": meta.get("inbound_links_count"), "links_out": meta.get("internal_links_count"),
+                        "links_out_external": meta.get("external_links_count"), "orphan": checks.get("is_orphan_page"),
+                        "broken_links": r.get("broken_links")})
+        return out
+    if kind == "crawl_links":
+        return [{"from": r.get("link_from"), "to": r.get("link_to"), "status_code": r.get("page_to_status_code")}
+                for r in _rows(body)]
     if kind == "domain_intersection":
         return [{"domain": (r.get("domain_intersection") or {}).get("1", {}).get("target_domain") or r.get("domain")}
                 for r in _rows(body)]
@@ -323,6 +374,68 @@ def _collected(task_id: str, client_id) -> dict:
             "said": str(first.get("status_message") or (body or {}).get("status_message") or "no readable answer")}
 
 
+# ─── The site crawl: post now, read later ────────────────────────────────────
+
+def queue_crawl(domain: str, client_id=None, max_pages: int = CRAWL_PAGES_DEFAULT) -> dict:
+    """Post ONE crawl of the client's own site, at most `max_pages` pages (the
+    cap is also the spending cap of the task). {"id", "cost", "max_pages"}.
+    The cost is the answer's own; when the answer carries none (the vendor
+    bills as it crawls) the call's reserve stays counted in its place."""
+    _require_enabled()
+    task = _task("crawl_post", domain=domain, max_pages=max_pages)
+    body = _send("live", "crawl_post", task, client_id, check=False)
+    first = ((body or {}).get("tasks") or [{}])[0]
+    if (body or {}).get("status_code") != OK:
+        raise Refused((body or {}).get("status_code"), (body or {}).get("status_message") or "no readable answer", 200)
+    if first.get("status_code") not in CREATED or not first.get("id"):
+        raise Refused(first.get("status_code"), first.get("status_message") or "the task was not created", 200)
+    return {"id": str(first["id"]), "cost": cost_of(body), "max_pages": task["max_crawl_pages"]}
+
+
+def _task_id(task_id: str) -> str:
+    if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", str(task_id or "")):
+        raise ValueError("not a task id")
+    return str(task_id)
+
+
+def crawl_state(task_id: str, client_id=None) -> dict:
+    """One look at a posted crawl (not charged): {"finished", "pages_crawled",
+    "pages_in_queue", "max_pages"} — or {"finished": False, "code", "said"}
+    with the vendor's own status while it has nothing to show."""
+    _require_enabled()
+    body = _send("live", "crawl_summary", None, client_id, path=ENDPOINTS["crawl_summary"].format(id=_task_id(task_id)), check=False)
+    first = ((body or {}).get("tasks") or [{}])[0]
+    result = (first.get("result") or [{}])[0] if first.get("result") else {}
+    if (body or {}).get("status_code") != OK or first.get("status_code") != OK or not result:
+        return {"finished": False, "code": first.get("status_code") or (body or {}).get("status_code"),
+                "said": str(first.get("status_message") or (body or {}).get("status_message") or "no readable answer")}
+    status = result.get("crawl_status") or {}
+    return {"finished": result.get("crawl_progress") == "finished", "progress": result.get("crawl_progress"),
+            "pages_crawled": status.get("pages_crawled"), "pages_in_queue": status.get("pages_in_queue"),
+            "max_pages": status.get("max_crawl_pages")}
+
+
+def crawl_pages(task_id: str, client_id=None, max_pages: int = CRAWL_PAGES_DEFAULT) -> list:
+    """The crawled pages of a posted crawl (not charged): url, status, click
+    depth, internal links in and out, and whether the crawl marks the page as
+    one no other page links to. A figure the crawl did not return is None."""
+    _require_enabled()
+    rows, offset = [], 0
+    while len(rows) < max_pages:
+        got = _parse("crawl_pages", _send("live", "crawl_pages", _task("crawl_pages", id=_task_id(task_id), offset=offset), client_id))
+        rows += got
+        if len(got) < CRAWL_ROWS_PER_READ:
+            break
+        offset += CRAWL_ROWS_PER_READ
+    return rows[:max_pages]
+
+
+def crawl_broken_links(task_id: str, client_id=None) -> list:
+    """The broken INTERNAL links the crawl found (not charged): [{"from", "to", "status_code"}]."""
+    _require_enabled()
+    return _parse("crawl_links", _send("live", "crawl_links", _task("crawl_links", id=_task_id(task_id)), client_id))
+
+
 # ─── Client work (live only; every one refuses while off) ────────────────────
 
 def summary(domain: str, client_id=None) -> dict:
@@ -330,9 +443,22 @@ def summary(domain: str, client_id=None) -> dict:
     return _work("summary", client_id, domain=domain)
 
 
-def referring_domains(domain: str, client_id=None) -> list:
-    """The domains that link to `domain`, strongest first."""
-    return _work("referring_domains", client_id, domain=domain)
+def referring_domains(domain: str, client_id=None, limit: int = ROW_LIMIT) -> list:
+    """The domains that link to `domain`, strongest first: domain, the vendor's
+    rank, links, and the vendor's spam score of those links. Billed per row."""
+    return _work("referring_domains", client_id, domain=domain, limit=limit)
+
+
+def bulk_link_counts(domains: list, client_id=None) -> dict:
+    """{domain: {"backlinks", "referring_domains"}} for several domains: TWO
+    paid requests whatever their number. A domain the vendor did not answer
+    for is absent; a figure it did not give is None."""
+    domains = [str(d) for d in dict.fromkeys(domains or []) if d][:20]
+    if not domains:
+        return {}
+    links = _work("bulk_backlinks", client_id, domains=domains)
+    sites = _work("bulk_referring_domains", client_id, domains=domains)
+    return {d: {"backlinks": links.get(d), "referring_domains": sites.get(d)} for d in domains if d in links or d in sites}
 
 
 def link_gap(domain: str, competitors: list, client_id=None) -> list:

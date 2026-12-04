@@ -107,3 +107,26 @@ link totals $0.024036. All four answered Ok.
   place — to settle before the switch is turned on.
 - The `ranked_keywords` answer shape is written from the vendor's documentation pattern and is
   confirmed only by the sandbox run.
+
+## The site crawl and the bulk link totals (2026-12-04 — from the vendor's documentation, NOT YET RUN LIVE)
+
+| Kind | Path | Method | Charged |
+|---|---|---|---|
+| `crawl_post` | `/on_page/task_post` | POST | per crawled page (listed $0.00015, basic crawl) |
+| `crawl_summary` | `/on_page/summary/{id}` | GET | no |
+| `crawl_pages` | `/on_page/pages` | POST | no |
+| `crawl_links` | `/on_page/links` | POST | no |
+| `bulk_backlinks` | `/backlinks/bulk_backlinks/live` | POST | per request |
+| `bulk_referring_domains` | `/backlinks/bulk_referring_domains/live` | POST | per request |
+
+- The crawl is posted with `target`, `max_crawl_pages` and `respect_sitemap: true` — nothing that costs extra
+  (no JavaScript, no resources, no browser rendering; a test fails if one of those names appears in the connector).
+- `max_crawl_pages` is bounded by `CRAWL_PAGES_MAX` (600) so the whole crawl at the listed price fits the $0.10 one
+  call reserves. An answer with no cost at posting keeps that reserve counted (`settle(..., None)`).
+- `GET_KINDS` decides the HTTP method; `UNBILLED` decides whether a reserve is held. They are no longer the same list.
+- Field names parsed (`click_depth`, `meta.inbound_links_count`, `meta.internal_links_count`,
+  `checks.is_orphan_page`, `link_from` / `link_to` / `page_to_status_code`, `backlinks_spam_score`) were read from the
+  documentation pages. A field that does not come back is stored as missing, never as zero — so a wrong name shows
+  up as `no_data` on the first live run, not as a false clean site. Check the first live audit for exactly that.
+- Not confirmed in the documentation: whether the posting answer's `cost` is the cap or the actual pages; the codes a
+  crawl summary returns before the crawl starts; the exact filter example used for broken internal links.

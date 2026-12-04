@@ -363,6 +363,52 @@ class HebrewVolumesStayWithGoogle(Base):
 
 
 class TheSandboxAndTheProbe(Base):
+    def test_the_site_crawl_is_posted_with_a_page_cap_and_nothing_that_costs_extra(self):
+        # vendor docs read 2026-12-04; not yet run live
+        task = dfs._task("crawl_post", domain="a.co.il", max_pages=5000)
+        self.assertEqual(task, {"target": "a.co.il", "max_crawl_pages": dfs.CRAWL_PAGES_MAX, "respect_sitemap": True})
+        self.assertEqual(dfs._task("crawl_post", domain="a.co.il")["max_crawl_pages"], 300)
+        for extra in ("enable_javascript", "load_resources", "enable_browser_rendering", "enable_content_parsing"):
+            self.assertNotIn(extra, _src("core", "dataforseo_connector.py"))
+        # the page cap at the listed price always fits what one call holds in reserve
+        self.assertLessEqual(dfs.CRAWL_PAGES_MAX * dfs.CRAWL_USD_PER_PAGE_LISTED, budget.RESERVE_USD)
+        self.assertEqual((dfs.ENDPOINTS["crawl_post"], dfs.ENDPOINTS["crawl_pages"], dfs.ENDPOINTS["crawl_links"]),
+                         ("/on_page/task_post", "/on_page/pages", "/on_page/links"))
+        for free in ("crawl_summary", "crawl_pages", "crawl_links"):
+            self.assertIn(free, dfs.UNBILLED)
+        self.assertNotIn("crawl_post", dfs.UNBILLED)
+
+    def test_a_crawl_posted_without_a_cost_keeps_its_reserve(self):
+        # billed per page as it crawls: an answer with no cost at posting is not a free crawl
+        body = ok(result=None)
+        body["tasks"][0].update(id="0a1b2c3d-0000-0000-0000-000000000000", status_code=20100)
+        body["cost"] = 0
+        self.answer = (body, 200)
+        got = dfs.queue_crawl("a.co.il", 27, max_pages=300)
+        self.assertEqual((got["id"], got["max_pages"]), ("0a1b2c3d-0000-0000-0000-000000000000", 300))
+        self.assertAlmostEqual(self.ledger()["by_client"]["27"], budget.RESERVE_USD)   # the reserve stays counted
+
+    def test_the_crawl_reads_are_free_and_a_missing_figure_stays_missing(self):
+        self.answer = (ok(cost=0, result=[{"items": [
+            {"url": "https://a.co.il/", "status_code": 200, "click_depth": 0, "resource_type": "html",
+             "meta": {"inbound_links_count": 4, "internal_links_count": 9, "external_links_count": 1}, "checks": {"is_orphan_page": False}},
+            {"url": "https://a.co.il/x", "status_code": 200, "meta": {}, "checks": {}}]}]), 200)
+        rows = dfs.crawl_pages("0a1b2c3d-0000-0000-0000-000000000000", 27)
+        self.assertEqual(rows[0], {"url": "https://a.co.il/", "status_code": 200, "click_depth": 0, "links_in": 4, "links_out": 9,
+                                   "links_out_external": 1, "orphan": False, "broken_links": None})
+        self.assertEqual((rows[1]["links_in"], rows[1]["orphan"], rows[1]["click_depth"]), (None, None, None))
+        self.assertEqual((self.counters, self.ledger()), ({}, {}))           # nothing was held: these reads are not paid
+        with self.assertRaises(ValueError):
+            dfs.crawl_pages("../../x", 27)
+
+    def test_link_totals_for_several_domains_are_two_requests(self):
+        self.answer = (ok(result=[{"items": [{"target": "b.co.il", "backlinks": 120, "referring_domains": 14}]}]), 200)
+        got = dfs.bulk_link_counts(["b.co.il", "c.co.il", "b.co.il"], 27)
+        self.assertEqual(got, {"b.co.il": {"backlinks": 120, "referring_domains": 14}})      # c.co.il: no answer, so absent
+        self.assertEqual([url.rsplit("/v3", 1)[1] for _, url, _ in self.sent],
+                         ["/backlinks/bulk_backlinks/live", "/backlinks/bulk_referring_domains/live"])
+        self.assertEqual(self.sent[0][2], {"targets": ["b.co.il", "c.co.il"]})
+
     def test_client_work_can_never_reach_the_sandbox(self):
         self.answer = (ok(result=[{"items": []}]), 200)
         for call in (lambda: dfs.summary("a.co.il", 27), lambda: dfs.referring_domains("a.co.il", 27),
@@ -371,7 +417,8 @@ class TheSandboxAndTheProbe(Base):
             call()
         self.assertTrue(all(url.startswith(dfs.HOSTS["live"]) for _, url, _ in self.sent))
         source = _src("core", "dataforseo_connector.py")
-        self.assertEqual(source.count('_send("live"'), 6)                    # _post, _work, the queue's post and look, the two unbilled reads
+        # _post, _work, the queue's post and look, the two unbilled reads, and the site crawl's post, look, pages and links
+        self.assertEqual(source.count('_send("live"'), 10)
         self.assertEqual(source.count("_send(host,"), 1)                     # only probe_call chooses a host
         for folder in ("core", "agents"):
             for name in os.listdir(os.path.join(ROOT, folder)):
