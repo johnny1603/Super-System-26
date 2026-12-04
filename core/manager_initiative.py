@@ -84,7 +84,8 @@ yourself: the client did not write to you. A specialist on your team was just as
 service, answered what it is, and promised that you would come back with the pricing. You are keeping that promise now.
 
 Your data: "asked_of" (the specialist's name), "client_asked" (the client's own words to them), "wants" (what they
-want to add), "client_knowledge" (what we know about their business; may be empty), "what_follows" ("card" = a card
+want to add), "client_knowledge" (what we know about their business: what they sell, bought, connected and planned -
+never what is running; may be empty), "seen_now" (what our system sees in their account now), "what_follows" ("card" = a card
 with the price and what the service includes appears right under your message; "quote" = a written priced offer
 follows your message), "reply_language".
 
@@ -336,16 +337,25 @@ def _knowledge(client_id: int) -> dict:
         return {}
 
 
+def _seen(client_id: int) -> dict:
+    from core import state_claims
+    return state_claims.seen(client_id)
+
+
 def _opening(client_id: int, client: dict, item: dict, lang: str) -> str:
     """The manager's own turn: his opening words, or the fixed line when the
-    turn fails or holds a number (the price is never the model's)."""
+    turn fails or holds a number (the price is never the model's). What is
+    live is never the model's either (core/state_claims): a sentence saying a
+    campaign runs or a site is live with nothing seen behind it is removed."""
     fallback = (OPENING_FALLBACK.get(lang) or OPENING_FALLBACK["he"]).format(who=_specialist(item.get("from"), lang))
     try:
         import json
-        from core import claude_json, manager_identity
-        system = OPENING_SYSTEM + manager_identity.prompt_line(manager_identity.for_client(client or {}, lang))
+        from core import claude_json, manager_identity, state_claims
+        state = _seen(client_id)
+        system = OPENING_SYSTEM + state_claims.RULE + manager_identity.prompt_line(manager_identity.for_client(client or {}, lang))
         payload = {"asked_of": _specialist(item.get("from"), "en"), "client_asked": item.get("message") or "",
                    "wants": item.get("ask") or item.get("card") or "", "client_knowledge": _knowledge(client_id),
+                   "seen_now": state_claims.block(state),
                    "what_follows": "card" if item.get("card") else "quote", "reply_language": lang}
         result = claude_json.safe_claude_json_call(
             claude_json.cached_system(system), json.dumps(payload, ensure_ascii=False, default=str),
@@ -358,7 +368,9 @@ def _opening(client_id: int, client: dict, item: dict, lang: str) -> str:
     if not text or len(text) > OPENING_MAX_CHARS or _has_number(text):
         print(f"[{SERVICE_NAME}] client {client_id}: the opening turn was unusable — fixed line used")
         return fallback
-    return text
+    text, removed = state_claims.guard(text, state)
+    state_claims.report(client_id, "manager_opening", removed)
+    return text or fallback
 
 
 def _post(client_id: int, text: str) -> bool:

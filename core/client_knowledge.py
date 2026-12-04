@@ -77,14 +77,18 @@ MAX_RESEARCH_CHARS_SLICE = 450
 MAX_MARKET_REALITY_CHARS = 800
 MAX_SUGGESTION_TITLES = 8
 
-# client_journey milestone keys -> plain English for the prompt
+# client_journey milestone keys -> plain English for the prompt. A label says
+# what the milestone PROVES and no more (2026-12-05: "website live" was a
+# connected site and "first ad campaign launched" was a paused campaign that
+# once existed; every chat read both, every turn). A milestone is HISTORY:
+# what runs now is account_state / seen_now, never this list.
 _MILESTONE_LABELS = {
     "journey_signup": "signed up",
     "journey_subscribed": "subscription started",
     "journey_first_connection": "first platform connected",
     "journey_all_connected": "all required platforms connected",
-    "journey_website": "website live",
-    "journey_first_campaign": "first ad campaign launched",
+    "journey_website": "website connected to us",
+    "journey_first_campaign": "an ad campaign was switched on at least once (not a statement that one runs now)",
     "journey_first_content": "first content produced",
     "journey_first_lead": "first lead received",
     "journey_first_sale": "first deal won from a lead",

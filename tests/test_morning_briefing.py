@@ -99,7 +99,10 @@ class Base(unittest.TestCase):
         self.saved = {n: getattr(mb, n) for n in (
             "_db", "_client", "_post_chat", "_log", "_conversions", "_open_cards", "_google_ads_health",
             "_llm", "_send_whatsapp", "_whatsapp_configured", "_send_email", "_alert", "_action_title",
-            "_active_clients", "_now")}
+            "_active_clients", "_now", "_seen")}
+        self.seen = {"site": "connected", "campaigns": {"google": {"state": "running", "running": 1, "paused": 0},
+                                                         "meta": {"state": "not_connected", "running": 0, "paused": 0}}}
+        mb._seen = lambda cid: self.seen
         mb._db = lambda: self.db
         mb._client = lambda cid: dict(CLIENT)
         mb._active_clients = lambda: [dict(CLIENT)]
@@ -158,6 +161,43 @@ class QuietDay(Base):
         self.assertEqual(out["source"], "fallback")
         self.assertIn("מעקב שוטף אחרי הקמפיינים בחיפוש", self.chat[0])
         self.assertTrue(self.chat[0].strip())
+
+
+class WhatIsLiveIsSeenNotComposed(Base):
+    """The owner, 2026-12-05: the briefing is written unprompted from the same kind of call as the opening that told
+    client 27 its campaigns were running. A connected ad account is not a campaign."""
+
+    def setUp(self):
+        super().setUp()
+        self.seen["campaigns"]["google"] = {"state": "none", "running": 0, "paused": 0}
+
+    def test_a_connected_account_with_no_campaign_is_not_followed(self):
+        self.llm_answer = RuntimeError("model down")
+        self.run_at(MONDAY)
+        self.assertNotIn("קמפיינ", self.chat[0])
+        self.assertIn("החשבון שלך", self.chat[0])
+
+    def test_the_model_is_told_what_is_seen_and_a_claim_beyond_it_is_removed(self):
+        self.llm_answer = {"urgent_line": "", "lines": ["בוקר טוב דנה. הקמפיינים בחיפוש רצים יפה."], "approval_line": -1}
+        self.run_at(MONDAY)
+        system, payload = self.llm_calls[0]
+        self.assertIn("THE STATE OF THE WORLD", system)
+        self.assertIn("no campaign exists", payload["seen_now"]["google_campaigns"])
+        self.assertEqual(payload["in_progress"], [])
+        self.assertNotIn("seen", payload)
+        self.assertEqual(self.chat[0], "בוקר טוב דנה.")
+
+    def test_nothing_left_means_the_code_text(self):
+        self.llm_answer = {"urgent_line": "", "lines": ["הקמפיינים בחיפוש רצים יפה."], "approval_line": -1}
+        out = self.run_at(MONDAY)
+        self.assertEqual(out["source"], "fallback")
+        self.assertNotIn("רצים", self.chat[0])
+
+    def test_a_campaign_that_is_seen_running_may_be_said(self):
+        self.seen["campaigns"]["google"] = {"state": "running", "running": 2, "paused": 0}
+        self.llm_answer = {"urgent_line": "", "lines": ["בוקר טוב דנה, הקמפיינים בחיפוש רצים."], "approval_line": -1}
+        self.run_at(MONDAY)
+        self.assertEqual(self.chat[0], "בוקר טוב דנה, הקמפיינים בחיפוש רצים.")
 
 
 class BusyDay(Base):
@@ -388,11 +428,14 @@ class LoginMomentDedupe(unittest.TestCase):
     def setUp(self):
         self.calls.clear()
         self.saved = (self.ea._acted_within, self.ea._collect_login_facts, mb.briefing_today)
+        self.saved_seen = self.ea._seen_now
+        self.ea._seen_now = lambda cid: {"site": "connected", "campaigns": {}}
         self.ea._acted_within = lambda *a: False
         self.seen_since = []
 
     def tearDown(self):
         self.ea._acted_within, self.ea._collect_login_facts, mb.briefing_today = self.saved
+        self.ea._seen_now = self.saved_seen
 
     def facts(self, new_leads=0):
         def collect(client_id, since=None):
@@ -418,6 +461,8 @@ class LoginMomentDedupe(unittest.TestCase):
         self.assertTrue(out["sent"])
         self.assertEqual(len(self.calls), 1)
         self.assertIn("briefing_sent_today", self.calls[0][1])
+        self.assertIn("seen_now", self.calls[0][1])                         # what is live is seen, never composed
+        self.assertIn("THE STATE OF THE WORLD", str(self.calls[0][0]))
 
     def test_no_briefing_today_keeps_the_old_behaviour(self):
         mb.briefing_today = lambda cid, day=None: {}

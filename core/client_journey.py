@@ -326,6 +326,38 @@ def note_connections_complete(client_id: int) -> dict:
     return {"newly_completed": True, "at": connections_completed_at(client_id)}
 
 
+# ─── Is a campaign on? ───────────────────────────────────────────────────────
+# Every campaign the system creates is created PAUSED (both ads agents), so a
+# `campaign_created` row proves that a paused campaign once existed - nothing
+# more. Until 2026-12-05 that row WAS "first campaign launched": every chat was
+# told so each turn, the dashboard marked the milestone, and the home page hid
+# the Google Ads invitation ("already started"). A campaign is ON when we
+# switched it on (`campaign_resumed`) or the platform lists one as running now
+# (a campaign switched on by hand in the platform leaves no row of ours).
+
+ADS_AGENTS = {"google": "google_ads_agent", "meta": "meta_ads_agent"}
+CAMPAIGN_ON_ACTIONS = ("campaign_resumed",)
+
+
+def _running_now(client_id: int, platform: str) -> bool:
+    from core import state_claims
+    return state_claims.running_now(client_id, platform)
+
+
+def campaign_on(client_id: int, activity: list = None, platforms: tuple = ("google", "meta")) -> dict:
+    """{"on": bool, "at": the date we switched one on, "" when it is only seen
+    running}. `activity`: newest-first rows when the caller already holds them."""
+    agents = {ADS_AGENTS[p] for p in platforms}
+    if activity is None:
+        activity = (_db().table("client_activity").select("agent_name,action_type,created_at")
+                    .eq("client_id", client_id).in_("action_type", list(CAMPAIGN_ON_ACTIONS))
+                    .order("created_at", desc=True).limit(50).execute().data or [])
+    row = _first(activity, lambda r: r.get("action_type") in CAMPAIGN_ON_ACTIONS and r.get("agent_name") in agents)
+    if row:
+        return {"on": True, "at": row.get("created_at", "") or ""}
+    return {"on": any(_running_now(client_id, p) for p in platforms), "at": ""}
+
+
 # ─── The journey ─────────────────────────────────────────────────────────────
 
 def journey(client_id: int) -> dict:
@@ -373,19 +405,23 @@ def journey(client_id: int) -> dict:
     add("journey_all_connected", "" if not status["complete"] else
         (first_connect.get("created_at", "") or ""), f"{len(status['connected'])}")
 
-    # 5. Website live (provisioned by us OR connected by them — either counts)
+    # 5. Website connected (provisioned by us OR connected by them — either
+    #    counts). Connected is what we know; whether it is live is not read here.
     site = _first(activity, lambda r: r.get("agent_name") == "website_agent"
                   and r.get("action_type") in ("website_provisioned", "website_connected"))
     if not site and any(a["platform"] == "wordpress" for a in accounts):
         site = {"created_at": ""}  # connected before this milestone existed
     add("journey_website", site.get("created_at", "") if site else "")
 
-    # 6. First campaign launched (either ads platform — one milestone, because
-    #    the client experiences "we're live" once, not twice)
-    campaign = _first(activity, lambda r: r.get("action_type") in
-                      ("campaign_created", "google_ads_campaign_created",
-                       "meta_ads_campaign_created"))
-    add("journey_first_campaign", campaign.get("created_at", ""))
+    # 6. First campaign ON (either ads platform — one milestone, because the
+    #    client experiences "we're live" once, not twice). A campaign that was
+    #    created is created paused and is NOT this milestone: see campaign_on.
+    try:
+        campaign = campaign_on(client_id, activity)
+    except Exception as e:
+        print(f"[client_journey] client {client_id}: campaign state unread ({type(e).__name__}) - not marked")
+        campaign = {"on": False, "at": ""}
+    milestones.append({"key": "journey_first_campaign", "done": campaign["on"], "at": campaign["at"], "detail": ""})
 
     # 7. First content published (an SEO article or any generated media —
     #    both are "we started making things for you")

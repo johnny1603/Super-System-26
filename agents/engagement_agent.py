@@ -542,6 +542,12 @@ Return JSON only:
 {{"message": "the message", "asked_for_feedback": false}}"""
 
 
+def _seen_now(client_id: int) -> dict:
+    """What the system sees in the account now (core/state_claims): the only source for "running" / "live"."""
+    from core import state_claims
+    return state_claims.seen(client_id)
+
+
 def run_login_moment(client_id: int, language: str = None) -> dict:
     """Called when a client opens their dashboard. Returns
     {"message": str, "sent": bool} — empty message means nothing was worth
@@ -578,14 +584,17 @@ def run_login_moment(client_id: int, language: str = None) -> dict:
     from core import manager_identity
     manager = manager_identity.for_client(client, language)
     manager_name = f"{manager['names']['en']} ({manager['names']['he']} in Hebrew, {manager['gender']})"
+    from core import state_claims
+    seen = _seen_now(client_id)
     payload = {"client_name": client.get("name", ""), "ui_language": language,
-               "your_name": manager["name"], **facts}
+               "your_name": manager["name"], "seen_now": state_claims.block(seen), **facts}
     try:
         result = timed_step(
             AGENT_NAME, "login_moment_llm",
             lambda: safe_claude_json_call(
                 cached_system(LOGIN_MOMENT_SYSTEM.format(language_rule=LANGUAGE_RULE, manager_name=manager_name,
-                                                         manager_voice=manager_identity.MANAGER_VOICE)),
+                                                         manager_voice=manager_identity.MANAGER_VOICE)
+                              + state_claims.RULE),
                 json.dumps(payload, ensure_ascii=False),
                 max_tokens=CHAT_TURN_MAX_TOKENS, model=CHAT_TURN_MODEL, effort=CHAT_TURN_EFFORT,
                 client_id=client_id, cost_category="engagement_login"))
@@ -593,7 +602,9 @@ def run_login_moment(client_id: int, language: str = None) -> dict:
         print(f"[{AGENT_NAME}] login moment generation failed for client {client_id}: {e}")
         return {"success": False, "message": "", "sent": False}
 
-    message = (result.get("message") or "").strip()
+    # A greeting that says a campaign runs or the site is live with nothing seen behind it loses that sentence
+    message, removed = state_claims.guard((result.get("message") or "").strip(), seen)
+    state_claims.report(client_id, "login_moment", removed)
     if not message:
         return {"success": True, "message": "", "sent": False}
 

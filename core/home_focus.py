@@ -344,7 +344,9 @@ def _started(client_id: int, service: str, cover: dict) -> bool:
         from core import seo_report
         return bool(cover.get("organic")) and bool(seo_report.latest(client_id))
     if service == "google_ads":
-        return _activity_exists(client_id, ("campaign_created", "google_ads_campaign_created"))
+        # a campaign that was only CREATED is paused (a test campaign included): that is not "started"
+        from core import client_journey
+        return client_journey.campaign_on(client_id, platforms=("google",))["on"]
     if service == "automation":
         return "manychat" in cover.get("connected", set())
     return False

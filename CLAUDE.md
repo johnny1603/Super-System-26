@@ -571,7 +571,8 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   outcome is posted into אורי's thread and the window polls for it (append-only).
 - `core/client_settings.py` — per-client limits (weekly article cap, package check,
   repeat-topic block, scheduled "auto articles", draft revision cap), defaults by TIER
-  (paying keeps every brake; billing_exempt gets none and no scheduled writing). One
+  (paying keeps every brake; billing_exempt gets none and no scheduled writing - EXCEPT the package check, on for
+  both since 2026-12-05: a billing exemption is never a gate exemption). One
   `app_settings` row per client (`client_settings:<id>`), no migration; edited in the
   Control Room. `admin_service.get_settings` skips those keys.
 - `core/chat_fallback.py` — **no client-facing chat ever dead-ends on an error.** Two
@@ -937,7 +938,8 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   redesigned by the system — human hands only, no automatic price). app_settings `branding:<id>`
   + `brand_kit:<id>`, cleared with the client. Client entry (2026-11-16): home hero + Lior's 🎨 header button + the Media button → ONE studio
   (`openBrandStudio`, gallery / reject / cards via `POST /api/client/branding/card`); a package
-  without branding gets ONE `upgrade_to_branding` card; internal accounts count as covered.
+  without branding gets ONE `upgrade_to_branding` card; an internal account is read from its package like anyone
+  (2026-12-05: the bypass in `branding.coverage` is removed - branding is ticked on the admin card).
   `tests/test_branding.py`.
 - **Home focus (2026-11-16, `docs/HOME-FOCUS.md`)**: `core/home_focus` — agent invitation cards
   (branding-banner style, ≤3, only real services not started, a package that can't be read = none),
@@ -1014,6 +1016,20 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   in the monthly report. Words: `client_speech` rows `search_terms`, `impression_share`,
   `lost_budget`, `lost_rank`. Craft rules: `knowledge/paid-media-craft.md` §4.1.
   `tests/test_search_reports.py`.
+- **A claim about the state of the world is guarded like a claim about money (2026-12-05, `core/state_claims.py`)**:
+  anything the model asserts about what is live, running or online gets the same treatment as anything it asserts
+  about a price. We protected the price and left reality unguarded: the manager's own opening told client 27 "the
+  site is live and the Google and Meta campaigns are running" with no campaign in the account - composed from what
+  was BOUGHT, CONNECTED and PLANNED. A false claim about a client's own business is the more damaging of the two.
+  Every message we write UNPROMPTED (the manager's opening, the morning briefing, the login moment - a new one joins
+  them) gives the model `seen_now` (`seen` -> `block`: the two campaign lists and the website, read through
+  client_state's own cache; unreadable = not known = may not be claimed), appends `state_claims.RULE`, and passes the
+  text through `guard`: a sentence saying a campaign runs or a site is live with nothing seen behind it is REMOVED
+  (never rewritten; nothing left = the caller's fixed line) and the owner hears once (`report`). The check is a net of
+  word patterns in five languages, measured not trusted. **A label says what its fact proves and no more:** every
+  campaign is created PAUSED, so `campaign_created` is not "launched" - `client_journey.campaign_on` (we switched one
+  on, or the platform lists one running) is the ONE answer for the milestone, the chats' `milestones_reached` and the
+  home page's "already started". `tests/test_state_claims.py`.
 - **No invented number before purchase (2026-11-28, `core/sales_truth.py`)**: uallak holds NO market
   or industry data, so the sales chat cannot state one. `market_reality` and `kpis` no longer exist on
   a proposal; `sales_truth.enforce` (last step of `qa_agent_content._enforce_invariants`, both ship

@@ -32,7 +32,7 @@ class Base(unittest.TestCase):
         self.store, self.posts, self.cards, self.quotes, self.alerts, self.signals = {}, [], [], [], [], []
         self.opening = "שמעתי מאורי ששאלתם על קידום אורגני, ולקחתי את זה אליי. ההצעה עם המחיר כאן למטה."
         self.card_out = None
-        self.saved = [(mi, n, getattr(mi, n)) for n in ("_read", "_write", "_alert", "_lang", "_post", "_knowledge", "_now")]
+        self.saved = [(mi, n, getattr(mi, n)) for n in ("_read", "_write", "_alert", "_lang", "_post", "_knowledge", "_now", "_seen")]
         mi._read = lambda cid: {"items": [dict(i) for i in self.store.get(cid, [])]}
         mi._write = lambda cid, value: self.store.__setitem__(cid, [dict(i) for i in value.get("items") or []])
         mi._alert = self.alerts.extend
@@ -40,6 +40,9 @@ class Base(unittest.TestCase):
         mi._post = lambda cid, text: self.posts.append((cid, text)) or True
         mi._knowledge = lambda cid: {"business": "נעלי כלה בעיצוב אישי"}
         mi._now = lambda: NOW
+        self.seen = {"site": "connected", "campaigns": {"google": {"state": "none", "running": 0, "paused": 0},
+                                                         "meta": {"state": "not_connected", "running": 0, "paused": 0}}}
+        mi._seen = lambda cid: self.seen
         mi._overdue_alerted.clear()
         # the modules _open and request reach
         self.modules = {n: sys.modules.get(n) for n in ("agents.support_agent", "agents.client_agent", "core.agent_actions",
@@ -113,6 +116,33 @@ class ThePromiseIsRecorded(Base):
 
 
 class TheManagerOpens(Base):
+    def test_what_is_live_is_never_his_to_compose(self):
+        # client 27, 2026-12-04: "the site is live and the Google and Meta campaigns are running" - no campaign existed
+        self.opening = ("שמעתי מאורי ששאלתם על קידום אורגני, ולקחתי את זה אליי. האתר כבר באוויר והקמפיינים בגוגל ובמטא רצים. "
+                        "ההצעה עם המחיר כאן למטה.")
+        mi.request(27, "website", ask="Add organic SEO", card="upgrade_to_organic", now=NOW)
+        mi.open_now(27, NOW)
+        said = self.posts[0][1]
+        self.assertNotIn("רצים", said)
+        self.assertIn("ההצעה עם המחיר כאן למטה.", said)                     # the rest of his words stay
+        payload = self.model_calls[0][1]
+        self.assertIn("seen_now", payload)
+        self.assertIn("no campaign exists", payload)
+        self.assertIn("THE STATE OF THE WORLD", self.model_calls[0][0])
+        self.assertTrue(any("manager_opening" in str(s[2]) for s in self.signals))   # the owner hears of it
+
+    def test_a_running_campaign_may_be_said_and_nothing_left_means_the_fixed_line(self):
+        self.seen["campaigns"]["google"] = {"state": "running", "running": 1, "paused": 0}
+        self.opening = "שמעתי מאורי. הקמפיינים בגוגל רצים. ההצעה למטה."
+        mi.request(27, "website", card="upgrade_to_organic", now=NOW)
+        mi.open_now(27, NOW)
+        self.assertIn("הקמפיינים בגוגל רצים.", self.posts[0][1])
+        self.seen["campaigns"]["google"] = {"state": "paused_only", "running": 0, "paused": 1}
+        self.opening = "הקמפיינים בגוגל רצים."
+        mi.request(28, "website", card="upgrade_to_organic", now=NOW)
+        mi.open_now(28, NOW)
+        self.assertEqual(self.posts[1][1], mi.OPENING_FALLBACK["he"].format(who=mi._specialist("website", "he")))
+
     def test_he_opens_the_priced_card_in_the_main_chat_himself(self):
         mi.request(27, "website", ask="Add organic SEO", card="upgrade_to_organic", message="מה הדוח יראה לי?", now=NOW)
         self.assertEqual(mi.open_now(27, NOW), [{"id": self.store[27][0]["id"], "state": "opened"}])

@@ -174,7 +174,8 @@ Lines (each ONE short sentence; skip a line that has nothing):
     adds the link itself).
 Greet naturally inside the first line, not as a separate header.
 QUIET DAY (no new leads, no conversions, nothing done, nothing waiting): exactly ONE line —
-greet and name what is in progress (`in_progress`). Never a generic "how can I help".
+greet and name what is in progress (`in_progress`). Never a generic "how can I help". If `in_progress` is
+empty, greet and say you are looking after their account - nothing more.
 At most ONE call to action in the whole message (normally the approval).
 `day_kind` "short" (Friday or the eve of a holiday): at most 2 lines; a light, fitting closing
 word for Shabbat or the holiday is fine.
@@ -271,6 +272,12 @@ def _llm(system, payload: dict, client_id: int) -> dict:
                                  max_tokens=CHAT_TURN_MAX_TOKENS, model=model_routing.locked_model("manager"),
                                  effort=CHAT_TURN_EFFORT, client_id=client_id, cost_category=COST_CATEGORY,
                                  retry_empty=False, json_retry=False)
+
+
+def _seen(client_id: int) -> dict:
+    """What the system sees in the account now (core/state_claims): the only source for "running" / "live"."""
+    from core import state_claims
+    return state_claims.seen(client_id)
 
 
 def _send_whatsapp(phone: str, text: str) -> bool:
@@ -376,7 +383,12 @@ def _kind_of(card: dict) -> str:
 
 def collect_facts(client_id: int, client: dict, now: datetime, lang: str = "he") -> dict:
     """Everything the briefing may say, each value proven by a row, labelled in
-    the client's language."""
+    the client's language. "Following the campaigns" is said only when a
+    campaign is seen running: a connected ad account is not a campaign."""
+    from core import state_claims
+    seen = _seen(client_id)
+    watched = {"google_ads": state_claims.campaigns_running(seen, "google"),
+               "meta_ads": state_claims.campaigns_running(seen, "meta")}
     since = _since(client_id, now)
     leads = _rows("client_leads", "status,source,created_at", client_id=client_id,
                   gte=("created_at", since), limit=100)
@@ -412,11 +424,12 @@ def collect_facts(client_id: int, client: dict, now: datetime, lang: str = "he")
     in_progress += [s.get("title", "") for s in approved_sugg if s.get("title")]
     if not in_progress:
         in_progress = [_tx(LINES["follow_up"], lang, x=_tx(CAPABILITY_TEXT[p], lang))
-                       for p in connected if p in CAPABILITY_TEXT][:2]
+                       for p in connected if p in CAPABILITY_TEXT and watched.get(p, True)][:2]
 
     return {
         "since": since,
         "connected": connected,
+        "seen": seen,
         "new_leads": len(leads),
         "lead_channels": sorted({r.get("source", "") for r in leads if r.get("source")}),
         "leads_waiting_for_reply": len(waiting),
@@ -436,8 +449,8 @@ def urgent_items(client_id: int, connected: list) -> list:
         h = _google_ads_health(client_id) or {}
         if h.get("ok") is False:
             out.append({"key": f"google_ads_access_lost:{h.get('dead_since') or h.get('checked_at') or ''}",
-                        "what": "the connection to their search-ads account stopped working, so their running "
-                                "campaigns cannot be watched or adjusted until they reconnect it"})
+                        "what": "the connection to their search-ads account stopped working, so the account "
+                                "cannot be watched or adjusted until they reconnect it"})
     return out
 
 
@@ -489,6 +502,26 @@ URGENT_HE = {
     "google_ads_access_lost": "דבר אחד דחוף היום: החיבור לחשבון הקמפיינים בחיפוש הפסיק לעבוד, "
                               "וצריך לחבר אותו מחדש כדי שנוכל להמשיך לשמור על הקמפיינים.",
 }
+
+
+def stated(client_id: int, lines: list, facts: dict) -> list:
+    """The model's lines without any sentence that says a campaign runs or a
+    site is live when the system does not see it (core/state_claims). Raises
+    when nothing usable is left, so the code-built text is sent instead."""
+    from core import state_claims
+    kept, removed = [], []
+    for line in lines:
+        text, gone = state_claims.guard(line, facts.get("seen"))
+        removed += gone
+        if text:
+            kept.append(text)
+    state_claims.report(client_id, "morning_briefing", removed)
+    if not removed:
+        return lines
+    link = _approval_link(facts["waiting_for_approval"][0]) if facts["waiting_for_approval"] and not is_quiet(facts) else ""
+    if not kept or (link and not any(link in line for line in kept)):
+        raise ValueError("claimed what is not seen")
+    return kept
 
 
 def fallback_lines(facts: dict, kind: str, urgent: list, lang: str = "he") -> list:
@@ -546,17 +579,19 @@ def run_for_client(client_id: int, now: datetime = None, client: dict = None) ->
     from core import manager_identity
     manager = manager_identity.for_client(client, lang)
     # The same name + voice line every other prompt uses (core/manager_identity)
-    system = SYSTEM.format(max_lines=MAX_LINES[kind]) + manager_identity.prompt_line(manager) \
+    from core import state_claims
+    system = SYSTEM.format(max_lines=MAX_LINES[kind]) + state_claims.RULE + manager_identity.prompt_line(manager) \
         + client_language.REPLY_LANGUAGE_RULE
     payload = {"reply_language": client_language.payload(lang),
                "client_name": client.get("name", ""), "your_name": manager["name"], "day_kind": kind,
                "weekday": WEEKDAYS[lang][local.weekday()],
                "urgent": [u["what"] for u in urgent],
-               **{k: v for k, v in facts.items() if k not in ("since", "connected")},
+               "seen_now": state_claims.block(facts["seen"]),
+               **{k: v for k, v in facts.items() if k not in ("since", "connected", "seen")},
                "waiting_for_approval": [{"title": w["title"], "kind": w["kind"]} for w in facts["waiting_for_approval"]]}
     source = "llm"
     try:
-        lines = shape(_llm(system, payload, client_id), facts, kind, urgent)
+        lines = stated(client_id, shape(_llm(system, payload, client_id), facts, kind, urgent), facts)
     except Exception as e:      # includes ClaudeJSONError: the client still gets a real briefing
         print(f"[morning_briefing] client {client_id}: model text unavailable ({type(e).__name__}); code text")
         lines, source = fallback_lines(facts, kind, urgent, lang), "fallback"
