@@ -46,6 +46,11 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   the dashboard and agents (`client_state.connections.connected_not_ready`) say plainly.
   Guarded by `tests/test_avatar_capability_checklist.py`.
   See `HANDOFF-engagement-upgrade.md`.
+- `core/package_services.py` — **what a client's package covers NOW** (2026-12-04, docs/PACKAGE-SERVICES.md):
+  purchased + every upgrade since + the owner's edit. `client_journey._chosen_package` returns it, so every gate
+  (organic, branding, the connection checklist) reads one answer. A new self-service tier must be in `TIER_GRANTS`
+  (a test fails otherwise); an upgrade closed by hand enters through the admin card's "services in the package"
+  (`client_services:<id>`). **`billing_exempt` is a billing exemption only — never use it to open a package gate.**
 - `core/feature_catalog.py` — **the** list of what uallak offers a client today, one entry
   per capability. Two readers and no second copy: `interview_agent` renders it (filtered to
   the client's package) so the first-login conversation can actually explain the product,

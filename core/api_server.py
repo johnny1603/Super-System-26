@@ -2037,9 +2037,20 @@ def upgrade_success(client_id: int, subscription_id: str = "", plan_id: str = ""
             update_client_package(client_id, package_name)
             # Logged as subscription_created so the fee derivations (dashboard
             # + admin MRR) pick up the new amount - they read the newest row
+            # ...and the row says WHICH SERVICES it adds: the package every gate reads is the purchase plus its
+            # upgrades (core/package_services). Without this the client pays for a service the system refuses.
+            from core import package_services
+            added = package_services.tier_services(tier_id)
+            if not added:
+                from core.agent_base import agent_alert as _unmapped
+                _unmapped("package_services", [
+                    f"client {client_id} paid for the upgrade \"{tier_id}\" and that tier has no services mapping "
+                    "(core/package_services.TIER_GRANTS) - the package gates do NOT know about it. Add the services "
+                    "on the client's card in admin (services in the package) and add the tier to the mapping."])
             log_activity(client_id, "paypal_service", "subscription_created",
                          {"package_name": package_name, "monthly_management_total": tier["monthly_fee"],
-                          "setup_fee_total": tier["setup_fee_addition"], "upgrade": True},
+                          "setup_fee_total": tier["setup_fee_addition"], "upgrade": True,
+                          "tier_id": tier_id, "services": added},
                          {"subscription_id": subscription_id})
         return RedirectResponse(url="/dashboard/?upgrade=success")
     except Exception:
@@ -8708,6 +8719,31 @@ def admin_new_client(req: AdminNewClientRequest, request: Request):
         except Exception as e:
             print(f"[admin_new_client] invite email failed for client {client['id']}: {e}")
     return {"success": True, "data": {"client": public_client(client), "invite_sent": invited}}
+
+class AdminClientServicesRequest(BaseModel):
+    services: list = []        # keys of client_auth.GRANTABLE_SERVICES - the WHOLE set the account should have
+
+@app.get("/api/admin/clients/{client_id}/services")
+def admin_client_services(client_id: int, request: Request):
+    """What the package gates read for this client, and why: the purchase (or
+    the owner's grant), each upgrade row and how it was read, the owner's edit,
+    the result, and what each gate answers. Reads only."""
+    _require_admin(request)
+    from core import package_services
+    return {"success": True, "data": package_services.view(client_id)}
+
+@app.put("/api/admin/clients/{client_id}/services")
+def admin_client_services_set(client_id: int, req: AdminClientServicesRequest, request: Request):
+    """The owner sets which services the account has - the ONE step by which a
+    service enters a package after the day it was bought (an upgrade closed by
+    hand, a test account's rehearsal). It changes what the gates read; it
+    never bills, never touches a connection and never starts anything."""
+    _require_admin(request)
+    from core import package_services
+    try:
+        return {"success": True, "data": package_services.set_services(client_id, req.services)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail={"code": str(e)})
 
 @app.post("/api/admin/clients/{client_id}/password-reset")
 def admin_client_password_reset(client_id: int, request: Request):

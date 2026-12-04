@@ -96,43 +96,68 @@ INTEGRATION_PLATFORMS = {
 }
 
 
-def _chosen_package(client_id: int) -> dict:
-    """The package the client actually checked out with.
+def _payment_rows(client_id: int) -> list:
+    """The client's payment rows, newest first (a seam: the tests feed it)."""
+    return (_db().table("client_activity").select("action_type,details,created_at")
+            .eq("client_id", client_id).eq("agent_name", "paypal_service")
+            .order("created_at", desc=True).limit(50).execute().data or [])
 
-    Same lookup `website_agent._package_includes_hosting` already uses, and
-    for the same reason: the ORIGINAL `subscription_created` row carries the
-    package_id, upgrade rows never do, and a cancellation ends the search.
-    Reused deliberately rather than reimplemented — two different answers to
-    "which package did they buy" is exactly the bug worth not having."""
-    package_id = None
-    for row in (_db().table("client_activity").select("action_type,details")
-                .eq("client_id", client_id).eq("agent_name", "paypal_service")
-                .order("created_at", desc=True).limit(50).execute().data or []):
+
+def _lead_packages(client_id: int) -> list:
+    from agents.budget_agent import _lead_row
+    lead, _source = _lead_row(client_id)
+    return (lead.get("proposal") or {}).get("packages") or []
+
+
+def _purchased(client_id: int) -> tuple:
+    """(the package of the ORIGINAL checkout, the upgrade rows since it).
+
+    The original `subscription_created` row carries the package_id; a row
+    marked `upgrade` never does, and a cancellation ends the search. Until
+    2026-12-04 the upgrade rows were skipped and forgotten, so a service bought
+    as an upgrade never counted as part of the package. They are returned here
+    and added by `core/package_services.apply` - the one rule for every gate.
+
+    No checkout at all: an admin-created, billing-exempt account carries an
+    explicit services grant instead (core/client_auth). A client with neither
+    resolves to ({}, []) and every gate fails closed."""
+    package_id, upgrades = None, []
+    for row in _payment_rows(client_id):
         if row.get("action_type") == "subscription_cancelled":
             break
         details = row.get("details") or {}
-        if row.get("action_type") == "subscription_created" and not details.get("upgrade"):
-            package_id = details.get("package_id")
-            break
+        if row.get("action_type") != "subscription_created":
+            continue
+        if details.get("upgrade"):
+            upgrades.append(row)
+            continue
+        package_id = details.get("package_id")
+        break
     if not package_id:
-        # No checkout at all: an admin-created, billing-exempt account carries
-        # an explicit services grant instead (core/client_auth). Same package
-        # shape, so every reader below works unchanged - and a client with
-        # neither still resolves to {} and fails closed.
         try:
             from core.client_auth import exempt_package
-            return exempt_package(client_id)
+            return exempt_package(client_id), []
         except Exception as e:
             print(f"[{SERVICE_NAME}] exempt grant lookup failed for client {client_id}: {e}")
-            return {}
+            return {}, []
     try:
-        from agents.budget_agent import _lead_row
-        lead, _source = _lead_row(client_id)
+        packages = _lead_packages(client_id)
     except Exception as e:
         print(f"[{SERVICE_NAME}] package lookup failed for client {client_id}: {e}")
-        return {}
-    packages = (lead.get("proposal") or {}).get("packages") or []
-    return next((p for p in packages if p.get("id") == package_id), {})
+        return {}, []
+    return next((p for p in packages if p.get("id") == package_id), {}), list(reversed(upgrades))
+
+
+def _chosen_package(client_id: int) -> dict:
+    """The package the client has NOW: what they checked out with, plus every
+    upgrade since, plus the owner's edit (core/package_services - THE rule).
+
+    Same lookup `website_agent._package_includes_hosting` already uses, and
+    for the same reason: two different answers to "which package did they
+    buy" is exactly the bug worth not having. {} = unreadable, fail closed."""
+    from core import package_services
+    package, upgrades = _purchased(client_id)
+    return package_services.apply(client_id, package, upgrades)
 
 
 def step_in_services(step_key: str, services: list) -> bool:

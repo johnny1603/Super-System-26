@@ -60,8 +60,11 @@ PASSWORD_LOCKOUT_MINUTES = 15
 # without invalidating existing passwords.
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 14, 8, 1
 
-# The admin "New Client" form offers exactly these - the keys of
-# client_journey.CONNECTION_STEPS, mapped to a service token that step matches.
+# The admin "New Client" form and the "services in the package" edit of an
+# existing account offer exactly these (core/package_services.catalog): the keys
+# of client_journey.CONNECTION_STEPS, plus the services that are a package gate
+# without being a connection (organic, branding), each mapped to the service
+# token its gate matches.
 GRANTABLE_SERVICES = {
     "website": "website",
     "google_ads": "google ads",
@@ -71,6 +74,8 @@ GRANTABLE_SERVICES = {
     "media": "media",
     "avatar": "avatar",
     "gmail_agent": "gmail agent",   # PRICING["gmail_agent"]["service_token"]
+    "organic": "organic seo",       # seo_report.ORGANIC_TOKENS (the report, the audit, the organic plan)
+    "branding": "branding",         # branding.BRAND_TOKENS
 }
 
 # THE Google sign-in scope list (one constant; docs/GOOGLE-SCOPES.md mirrors

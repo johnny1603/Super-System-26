@@ -1531,7 +1531,9 @@ def _build_upgrade_proposal(client_id: int, client: dict, lead: dict,
                  {"packages": [{"name": p.get("name"), "monthly": p.get("monthly_management_total"),
                                 "setup": p.get("setup_fee_total")} for p in packages]})
     agent_alert(AGENT_NAME, [f"client {client_id} got an in-chat UPGRADE proposal "
-                             f"({upgrade_request}) — follow up to close and adjust billing"])
+                             f"({upgrade_request}) — follow up to close and adjust billing. WHEN IT IS CLOSED, tick "
+                             "the service on the client's card in admin (services in the package): until then the "
+                             "system treats it as NOT in the package and refuses to serve it"])
     from core import client_language
     return _format_proposal_reply(proposal, client_language.of(client_id))
 

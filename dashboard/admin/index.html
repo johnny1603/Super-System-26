@@ -1884,6 +1884,13 @@ async function openDrawer(clientId) {
     </div>
 
     <div class="drawer-section">
+      <div class="drawer-label">שירותים בחבילה</div>
+      <div id="servicesArea">
+        <div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div>
+      </div>
+    </div>
+
+    <div class="drawer-section">
       <div class="drawer-label">אסטרטגיית SEO אורגני</div>
       <div id="seoStrategyArea">
         <div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div>
@@ -1918,6 +1925,7 @@ async function openDrawer(clientId) {
     </div>`;
 
   loadBudgetSection(clientId);
+  loadServicesSection(clientId);
   loadSeoStrategySection(clientId);
   loadContentDocsSection(clientId);
   loadAutomationSection(clientId);
@@ -2962,12 +2970,71 @@ function closeDrawer() {
 // ─── new client (billing-exempt) + password reset ───────────────────────────
 // Keys must match core/client_auth.GRANTABLE_SERVICES. The grant is what the
 // connection checklist, interview gate and website self-provision read - an
-// unticked service simply isn't part of this account's walkthrough.
+// unticked service simply isn't part of this account's walkthrough. The same
+// list is the "services in the package" edit of an existing account.
 const GRANTABLE = [
-  ['website', 'אתר / SEO'], ['google_ads', 'Google Ads'], ['meta', 'Meta (פייסבוק + אינסטגרם)'],
+  ['website', 'אתר'], ['google_ads', 'Google Ads'], ['meta', 'Meta (פייסבוק + אינסטגרם)'],
   ['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['media', 'מדיה (Higgsfield)'], ['avatar', 'אווטאר (Higgsfield)'],
   ['gmail_agent', 'סוכן ג׳ימייל (מחקר שוק ושותפים)'],
+  ['organic', 'קידום אורגני (SEO)'], ['branding', 'מיתוג'],
 ];
+const SERVICE_SOURCE = { purchased: 'נרכש', upgrade: 'שדרוג', owner: 'נוסף על ידך', removed_by_owner: 'הוסר על ידך' };
+const UPGRADE_READ = { recorded: 'רשום בשורה', tier: 'לפי מזהה המסלול', name: 'לפי שם החבילה', unmapped: 'לא זוהה — לא מוסיף כלום' };
+
+// What the package gates read for this client, and the one place to change it.
+async function loadServicesSection(clientId) {
+  const area = document.getElementById('servicesArea');
+  if (!area) return;
+  try {
+    renderServices(clientId, (await api(`/api/admin/clients/${Number(clientId)}/services`)).data);
+  } catch (e) {
+    console.error('services load failed', e);
+    area.innerHTML = '<div class="drawer-stat-row" style="border:none;color:var(--gray);">שגיאה בטעינת השירותים</div>';
+  }
+}
+
+function renderServices(clientId, d) {
+  const area = document.getElementById('servicesArea');
+  const label = Object.fromEntries(GRANTABLE);
+  const source = { checkout: 'רכישה בקופה', owner_grant: 'חשבון פנימי — השירותים שסומנו ביצירה', none: 'לא נמצאה רכישה ולא הענקה' }[d.source] || d.source;
+  const boxes = d.options.map(o => `<label class="drawer-stat-row" style="cursor:pointer;">
+      <span class="drawer-stat-label">${esc(label[o.key] || o.key)}${o.source ? ` <span style="color:var(--gray);font-size:11px;">(${esc(SERVICE_SOURCE[o.source] || o.source)})</span>` : ''}</span>
+      <input type="checkbox" class="svc-box" value="${esc(o.key)}" ${o.on ? 'checked' : ''}></label>`).join('');
+  const upgrades = d.upgrades.length
+    ? d.upgrades.map(u => `<div class="drawer-stat-row" style="border:none;font-size:12px;color:${u.read_from === 'unmapped' ? 'var(--yellow)' : 'var(--gray)'};">
+        • ${esc(fmtDate(u.at))} — ${esc(u.package_name || u.tier_id || '—')}: ${esc(u.adds.map(k => label[k] || k).join(', ') || 'כלום')} (${esc(UPGRADE_READ[u.read_from] || u.read_from)})</div>`).join('')
+    : '<div class="drawer-stat-row" style="border:none;font-size:12px;color:var(--gray);">אין שורות שדרוג</div>';
+  const outside = (d.gates.not_in_package || []).map(k => label[k] || k).join(', ') || 'אין';
+  area.innerHTML = `
+    <div class="drawer-stat-row" style="border:none;color:var(--gray);font-size:12px;">מקור החבילה: ${esc(source)}${d.billing_exempt ? ' · חשבון ללא חיוב (פטור מחיוב בלבד, לא מהשערים)' : ''}</div>
+    ${d.readable ? '' : '<div class="drawer-stat-row" style="border:none;color:var(--yellow);font-size:12px;">החבילה לא נקראת — כל השערים סגורים ללקוח הזה</div>'}
+    ${boxes}
+    <div class="drawer-stat-row" style="border:none;color:var(--gray);font-size:12px;margin-top:6px;">שדרוגים ששולמו:</div>
+    ${upgrades}
+    <div class="drawer-stat-row" style="border:none;font-size:12px;">שער אורגני: <b>${d.gates.organic ? 'פתוח' : 'סגור'}</b> · שער מיתוג לפי החבילה: <b>${d.gates.branding_by_package ? 'פתוח' : 'סגור'}</b>${d.gates.branding_internal_bypass ? ' (חשבון פנימי: המיתוג פתוח היום בלי קשר לחבילה)' : ''}</div>
+    <div class="drawer-stat-row" style="border:none;font-size:12px;color:var(--gray);">חיבורים שמחוץ לחבילה: ${esc(outside)}</div>
+    <div id="svc-msg" style="font-size:12px;margin:8px 0;"></div>
+    <button class="drawer-action-btn" id="svc-save" onclick="saveServices(${Number(clientId)})">שמירת השירותים</button>
+    <div class="pricing-note">משנה רק מה שהשערים קוראים. לא מחייב, לא מנתק חיבור ולא מפעיל שום דבר.</div>`;
+}
+
+async function saveServices(clientId) {
+  const msg = document.getElementById('svc-msg');
+  const btn = document.getElementById('svc-save');
+  const services = Array.from(document.querySelectorAll('.svc-box:checked')).map(b => b.value);
+  btn.disabled = true;
+  try {
+    const res = await api(`/api/admin/clients/${Number(clientId)}/services`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ services }) });
+    if (!res.success) throw new Error('refused');
+    renderServices(clientId, res.data);
+    document.getElementById('svc-msg').textContent = 'נשמר ✓';
+  } catch (e) {
+    console.error('services save failed', e);
+    msg.textContent = 'השמירה נכשלה — שום דבר לא השתנה';
+    btn.disabled = false;
+  }
+}
 
 function openNewClientDrawer() {
   const drawer = document.getElementById('drawer');
