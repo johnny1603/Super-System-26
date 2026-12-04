@@ -99,6 +99,32 @@ A failed review blocks release and alerts the owner with the reasons. A review t
 Uri presents the audiences in his ranked order, with the numbers, and asks whether this is who buys from them. One
 question, not a form. What the client confirms is stored in the client file and is available to the other agents.
 
+## The research rules (the owner, 2026-12-05, after the first run for a real client)
+
+1. **Dropped means measured.** A candidate phrase is dropped only when Keyword Planner MEASURED its volume and it is
+   below the threshold. A phrase that was not returned, whose call failed, or that our own daily ceiling stopped is
+   "not measured": it stays a candidate, it is listed with what Keyword Planner did with it, and the next run asks
+   for it again. Not measured is never treated as zero. Every seed and every known phrase is asked for by name.
+2. **Known phrases enter the research.** Every phrase agreed with the client, and every phrase the audit holds as
+   agreed or as found for the site, is a seed and stands in a topic. The core topic of the business can never
+   disappear from the list; a known phrase with no measured volume keeps its topic, marked "not measured".
+3. **What the owner stated outranks what Uri infers.** A fact the owner stated in the client file sets the rank and is
+   shown as "stated by the owner", not as a hypothesis. Inferred audiences are ranked after it.
+4. **The store's orders are not all the sales.** The business picture says which part of the sales it saw (orders on
+   the site, sales the owner reported from outside it) and never ranks audiences as if the site's orders were the
+   whole business. When the visible share is not known, the picture says so.
+5. **Demand per audience is researched, not guessed once.** For each audience the seeds cover the occasions, the
+   recipient, the intent and the need; Keyword Planner's ideas are pulled from them; what fits what the client sells
+   is kept with the reason. An audience that ends with no phrase is reported as "no demand found" with what was
+   tried - never silently emptied.
+6. **A held audit is not truth.** When the stored audit is held, "defend" and "quick wins" are "not determined, the
+   audit is held" - not zero - and every arena read is marked not measured. What that audit measured without a
+   results read (the crawl, the page checks, the phrases' volumes) is still used, and said.
+7. **The 90-day plan is real.** Every action names its topic and its target page. Weeks 1 to 5 hold the technical
+   fixes the audit and the host check found, each marked by what the system can do on this site. An empty section
+   says why. The internal goals are filled, or say what is missing to compute them.
+8. **One host list** for the audit, the comparison and the research.
+
 ## What "position" means
 
 **Position is the place among the organic results.** The first organic result is position 1 even when images, a

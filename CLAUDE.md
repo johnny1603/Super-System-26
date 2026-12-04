@@ -1053,6 +1053,20 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   competitors (`seo_audit.comparable`), the client's other hosts neither. An audience reaches other agents only once
   the client confirmed it (`client_knowledge` `confirmed_audiences`). Owner: `scripts/seo_research.sh ID [run]`.
   Never run live. `tests/test_seo_method.py`.
+  **The research rules of 2026-12-05 (the owner, after the first run for client 27):** a candidate is DROPPED only when a
+  volume was MEASURED below `MIN_VOLUME`; not returned / failed / not sent by our ceiling = `not_measured` (listed with
+  what Keyword Planner did, asked again next run, never zero). Seeds go to the ideas call `IDEAS_SEEDS` (5) at a time -
+  `google_ads_agent.keyword_ideas` CUTS a longer list - and every seed and known phrase is then read by name.
+  `known_phrases` (agreed + the audit's agreed/found) are seeds and ALWAYS stand in a topic (never cut, never "not
+  fitting"). WHAT THE OWNER STATED OUTRANKS WHAT URI INFERS: an audience tied to a `[stated]` line of the brief is
+  `stated_by_owner`, ranked above every hypothesis (`clean_audiences`). The site's orders are not all the sales
+  (`sales_seen`: site orders + sales reported off-site; the visible share is "unknown" unless stated). An audience with
+  no phrase is reported `no_demand_found` with what was tried. A HELD audit gives no position: groups are "not
+  determined", arenas not measured (`audit_facts` keeps only the crawl, page checks and phrase volumes). The plan opens
+  with the technical fixes FOUND (`technical_actions`), every action names its topic and page, an empty section says
+  why. ONE host list: `seo_method.client_hosts` (audit, comparison, research). `run` answers at once
+  (`start_run` -> `_hand_over` -> `/work`), stores stage by stage, refuses a second run in flight; free
+  `/status`; `scripts/seo_research.sh ID run|status|dropped [ask]|cost`.
   **The position matcher looks for EVERY host of the client** (`seo_audit.apply_hosts`; client 27's audit of 2026-12-04
   stored not-found for phrases the site ranks for, and listed its own platform address as another site): a name-sharing
   host counts only when a real visit ties it to the main domain; two hosts in the results = `technical.two_hosts`. A
