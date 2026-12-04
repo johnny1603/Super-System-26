@@ -259,6 +259,174 @@ signed it.
 is measured or names the phrase to read; every action in the 90-day plan is marked by who can do it on this site; an
 abandon condition with a date exists; and the reviewer signed it.
 
+## The four starting points
+
+The stages above assume a site: positions, a crawl, orders, links. A client with no site would get an empty report.
+The method is whole only when it starts from where the client really is. `core/seo_newsite` decides that, from what
+the system knows; the client is never handed a form.
+
+| State | What it is | Decided from | What the method does |
+|---|---|---|---|
+| A | no site | the client said so (Uri's one question), or the package holds the new-site line and nothing is connected | the track below: the market is mapped and the site is planned |
+| B | a site the system can write to | an active WordPress connection | the stages above, unchanged |
+| C | a site the system cannot write to | a real fetch of the address answers, and there is no write connection (another platform, or WordPress not connected) | measured by the stages above; execution is an instruction document per page for whoever maintains the site, stored for the owner. Nothing is marked ours. Such a client can be offered a new site or a landing page: through the account manager only |
+| D | a site that exists but is new | the stored audit (not a held one) decided positions and none is inside the first 30, or its crawl found no page | researched and planned as A, measured as B. The first audit after launch is the baseline |
+| unknown | cannot be determined | no address anywhere and nobody said there is no site; or an address that could not be loaded (that is not "no site") | Uri asks ONE plain question in the chat: whether they have a site and what its address is |
+
+- Absence is not evidence. "Nothing is connected" alone never makes a client "no site".
+- A site with no audit is B or C with "newness: not measured". Not measured is not "new".
+- The state is stored with its evidence and re-checked on every run; a client moves between states.
+- The business type the method names (online store, service provider, local business that serves an area) is read
+  from the client file and says what decided it: a connected store; an area the owner stated; or, with neither, a
+  service provider marked `inferred`.
+- "Whether pages are indexed" is not measured by anything the system reads today (see the Search Console design
+  above). D is decided from positions and the crawl only.
+
+### What changes in each stage for A and D
+
+**The gate (before stage 2).** With no catalog and no orders the only source is the deep characterization. The
+research does not start until the client file holds, IN THE OWNER'S OWN WORDS: what is sold, to whom, the area
+served, the price range, what makes the business different, and the competitors the owner named. One call reads the
+client file (the sales chat, the interview notes, the lines the owner stated in the brand brief) and must quote each
+field verbatim from a passage; a field whose quote does not stand in the passage is dropped. A summary we wrote is not
+the owner's statement. When a field is missing Uri asks no form: he promises, and the account manager runs the
+characterization (`manager_initiative.characterization_owed` records it and tells the owner).
+
+**1. Presence instead of asset.** What exists without a site, read only: the social profiles connected or named; ONE
+live read of the business name (the same poisoned-results protection and plausibility check as every position read);
+the marketplace, social and directory listings in that read; whether a business-profile block shows; whether an
+address is held. Domain ownership is not looked up anywhere.
+
+**2. Business.** From the characterization and the owner's stated lines only. A client with only a social presence:
+it stands in the presence inventory and is evidence for audiences.
+
+**3. Demand.** The same rules. Audiences the owner stated come first; the rest are hypotheses from the
+characterization and from what the comparable competitors sell. For a business that serves an area the seeds are also
+asked with every place the owner named, and the volume is stored per area. Not measured is never zero.
+
+**4. Arena, read for a newcomer.** The leading phrase of each topic is read LIVE (at most 12 a run). Stored: the kinds
+of result, the comparable sites, the top three with page type and link strength, whether a local results block
+appears, a difficulty score 1-5 with its reasons, and ENTRY DIFFICULTY: can a new domain realistically reach the first
+page for this topic within a year, with the reason (who holds it, how strong, how specific the phrase is). Link
+strength that was not measured never makes a topic look winnable: without it the entry score is not allowed under 3.
+The thresholds for strong and weak holders are OUR lines (`STRONG_LINKS`, `WEAK_LINKS`), not a measurement.
+
+**What the competitors built.** The three comparable sites that stand on the most first pages are crawled, 50 pages
+each at most (the cap is also the spending cap; a run may pass another). Read from it: their page types and
+categories, and which of our topics each answers with a dedicated page. A GAP is a topic with measured demand that no
+crawled competitor answers with a page of its own - within what was crawled, and it says so.
+
+**The field picture.** Before the strategy Uri writes how this trade works in Google: how people look for a provider,
+how they decide, the buying cycle, seasonality from the twelve monthly values, what kinds of content actually rank,
+who the real players are and where they are weak, and anything the OWNER said one must be careful with. Every line is
+marked `measured`, `stated_by_owner` or `uri_reading` and carries its evidence; a line with no evidence is not
+written; Uri invents no rule of the trade. How old the competing sites are is not measured, and is not written.
+
+**5. Strategy = a build plan.** One topic, one page. Every page: its type, the one topic it owns, its phrases with
+volumes, a proposed address and title, the structured data it should carry, what is needed from the client. A topic
+with no measured volume gets no page. Waves: the launch set (the specific, winnable topics: entry difficulty 1-2, the
+biggest first), months 2 to 3, later (the big competitive topics, marked long-term). An internal linking skeleton.
+Every item is marked from the capability inventory: needs the client's approval / the system cannot do it. Structured
+data is "cannot": no function writes it.
+
+**Sized to the package.** The strategy is built inside what the client pays for: what gets done in the first three
+months with what is covered, in order; what stays out, said plainly; and what a larger investment would open, as the
+three tracks. Uri describes a track and what it opens. He never states a price. When the package does not cover a
+site, the build plan is marked "requires a site service" and the account manager offers it. Uri never promises a site.
+The budget the client stated at intake sizes nothing a client sees: it is kept for the owner.
+
+**Goals of a new site (enforced in code, `seo_newsite.check_goal`).** The company refunds management fees when agreed
+goals are missed, so a new site may only be given these three-month goals: the launch set is live; its pages are
+indexed; the business appears first for its own name; first appearances in search for the topics of the launch set; a
+measured position inside the first 30 for a topic whose entry difficulty is 1-2. A goal that names a first-page
+position for a topic with entry difficulty 3 or higher (or not measured) is rejected. The internal aim stays internal.
+
+**6. Review.** The reviewer also fails: a position written for a client with no site; a goal the rule above forbids; a
+planned page with no topic or no measured volume; a build item marked ours that the system cannot do; a site promised
+to a client whose package does not cover one; local intent found and not reported; a field-picture line without
+evidence; a strategy item outside the package presented as included; a price stated by Uri.
+
+### The proposal a client with no site receives
+
+Data layer only (`organic_report.proposal_view`); the designed page does not draw it yet. Part A is "the market
+today": total monthly searches over the topics, who holds each topic, the gaps, the business's presence. Part B is the
+proposal, in this order: your field in Google today; who buys and what they search for; who holds the field and where
+the openings are; the site we will build, by waves, through the four stages; the strategy for the first three months
+within your package and what we need from you; what we aim for in three months and what we look at beyond that; the
+three tracks. The four headline numbers: total monthly searches, topics, comparable competitors, winnable openings.
+It holds no position of the client and no forecast (never, until a first audit exists), and it exists for a client
+only after the reviewer signed. A dry run is never a client's.
+
+### The owner's dry run
+
+`bash scripts/seo_research.sh ID run as_new` runs the track for a client AS IF it had no site: its site, its
+positions and its orders are ignored, only the client file is read. The result is stored apart
+(`seo_newsite_dry:<id>`), the client is told nothing, nothing is recorded anywhere else.
+
+## How Uri answers a client with no site
+
+RULES OF THE METHOD. NOT WIRED: Uri's prompts do not read this document until the owner says so.
+
+- A client in state A or D who asks about organic is never offered a "status report" of a site that does not exist,
+  and is never quoted a position.
+- Uri says, in plain words, that the first step is mapping their market and planning the site, and starts the
+  research. When the characterization is missing he starts nothing and asks no form: he promises that the account
+  manager will go through the business with them.
+- State unknown: he asks one plain question - whether they have a site and what its address is.
+- He describes what a track opens and never names a price; price is the account manager's.
+- He never promises a site to a client whose package does not cover one.
+- A missed goal is said plainly with its number. What follows from it is the account manager's to say.
+
+## The three-month cycle
+
+For every client, with or without a site (`core/seo_cycle`). Goals already run three months from the day they are
+agreed (`core/quarter_goals`); the cycle is built around that.
+
+- **At the start:** the baseline (the first audit; for a client with no site the market picture and the build plan),
+  the agreed goals of the period, and the directions watched beyond it - a direction is marked as a direction and is
+  never a goal.
+- **During:** the regular audits.
+- **At the end, automatically:** the research runs again and the review compares the end with the start. It reports
+  what moved in the client's positions and in the site; what changed in the field (new players, players that dropped,
+  demand that rose or fell by a fifth or more, new kinds of result); what was done from the plan and what was not, and
+  why (an item nobody reported on is "not reported", never assumed done); every agreed goal as met or missed with its
+  measured number; and proposed goals for the next period. The goals agreed in `quarter_goals` are evaluated by that
+  module's own rule: one record for a refund claim.
+- The review is a report of its own, "what changed in three months". It is released only after the reviewer signs,
+  and announced by Uri with the take-me button. The reviewer fails a review that leaves out a missed goal or states a
+  missed goal without its number.
+- The client's state (A, B, C, D) is checked again in the review; a client who started with no site moves to the
+  regular track when the site ranks.
+- A missed goal is stated plainly. No softening. A goal nobody could measure is "not measured" - never met.
+  The refund rule is the company's, not Uri's.
+
+Not wired yet: the scheduled job, the release to the client and the announcement. The end-of-period tick exists
+(`GET /api/seo-cycle/run-due`, one client a night: the first night the research is run again, the next the review is
+built). The proposed line for `scripts/schedule_jobs.sh`, for the owner to add:
+`job seo-cycle-review GET "20 4 * * *" "/api/seo-cycle/run-due" active "..."`.
+
+## Design, not built: the Google Business Profile
+
+For a local business the profile matters more than a page (the table below). The system DETECTS and reports: local
+intent (a local results block in the arena reads, or an area in the client file) and whether a business-profile block
+shows in the brand-name read. The plan carries "create or claim the Google Business Profile" marked as something the
+system cannot do. Nothing manages a profile.
+
+What managing it would need, as Google's own page states it (read 2026-12-05; we have not applied and have verified
+nothing beyond the page): https://developers.google.com/my-business/content/prereqs ("Prerequisites").
+
+- A Google Account, a project in the Google Cloud Console, and a request for access to the APIs: the page says the
+  request is submitted through the "GBP API contact form", choosing "Application for Basic API Access", with the
+  project's number.
+- The page lists as conditions for the request: managing "a Google Business Profile that is verified and active for
+  60+ days" (the applicant's own or a client's), and "a website representing the business listed on the GBP".
+- The page says a follow-up email is sent after the request is reviewed, and that approval shows in the project's
+  quota for the APIs. It states no review time.
+- For a client with no site this is a point to weigh: the page asks for a website representing the business.
+
+What it would give: reading and keeping the profile's details current, posts, and the reviews in one place with the
+rest of the client's presence. Whether each of these is open to us is not known until access exists.
+
 ## Adjustments by business type
 
 | | Online store | Service provider | Local business |
@@ -273,4 +441,5 @@ abandon condition with a date exists; and the reviewer signed it.
 
 Said here so nobody reads the method as a description of what runs: content depth of competing pages is not measured;
 result kinds beyond ordinary results are stored only from the next audit on; the question in stage 7 is not yet a card
-in the chat; local-results reading for local businesses is not built.
+in the chat; local results are DETECTED (the newcomer's arena read and the brand-name read) and nothing manages a
+business profile; the whole "no site" track below has not run for a real client; Uri's prompts are not wired to it.

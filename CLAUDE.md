@@ -1115,6 +1115,17 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   for a client only with the client setting `organic_report_forecast` (OFF). Never an invented source address, never a
   [slot] of the design, never a stage name, never a number of articles a week. Owner preview:
   `scripts/organic_report_preview.sh ID page [held]`. `tests/test_organic_report.py`.
+- **The "no site" track of Uri's method (2026-12-05, docs/SEO-METHOD.md §The four starting points)**: `core/seo_newsite`
+  classifies every client A (no site) / B (writable site) / C (site we cannot write to) / D (new site) / unknown, from
+  evidence, never a form. A and D: the characterization gate (the owner's verbatim words, else the account manager owes
+  it), presence inventory, the newcomer's arena with ENTRY DIFFICULTY, competitor crawls (50 pages), the field picture,
+  the build plan in waves, the strategy sized to the package, and goals a new site may have (`check_goal`: a first-page
+  goal for entry difficulty 3+ is rejected). Never a position for a client with no site, never a price from Uri, never a
+  site promised outside the package ("requires a site service"). `core/seo_cycle` = the three-month cycle for every
+  client (the review is stored for the owner; the job, the release and the announcement are NOT wired).
+  `organic_report.proposal_view` = the data of the proposal (no position, no forecast; only after the reviewer signs).
+  Owner's dry run: `scripts/seo_research.sh ID run as_new` (stored apart in `seo_newsite_dry:`). Uri's prompts are NOT
+  wired to any of it. `tests/test_seo_newsite.py`, `tests/test_seo_cycle.py`.
 - **No invented number before purchase (2026-11-28, `core/sales_truth.py`)**: uallak holds NO market
   or industry data, so the sales chat cannot state one. `market_reality` and `kpis` no longer exist on
   a proposal; `sales_truth.enforce` (last step of `qa_agent_content._enforce_invariants`, both ship
