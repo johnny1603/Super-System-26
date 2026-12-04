@@ -480,3 +480,133 @@ def assert_no_slots(node):
     found = slots(node)
     if found:
         raise ValueError(f"unfilled data slot in: {', '.join(found[:5])}")
+
+
+# ─── The variant for a client WITHOUT a site (states A and D, core/seo_newsite) ──────────────────────────────────────
+# THE ORGANIC PROPOSAL. Data layer only: the designed page does not draw it yet (docs/SEO-METHOD.md lists what the
+# page needs). Same honesty rules. It holds NO position of the client and NO forecast, and it exists for a client only
+# when the reviewer signed the track.
+PROPOSAL_SECTIONS = ("field", "audiences", "players", "site", "strategy", "aims", "tracks")
+WINNABLE_ENTRY = 2            # an opening: a topic whose measured entry difficulty is 1-2
+
+
+def _proposal_players(track: dict) -> dict:
+    arenas = {n: a for n, a in (track.get("arena") or {}).items() if (a or {}).get("state") == "measured"}
+    holders = [{"topic": name, "holders": [{"domain": c["domain"], "place": c["position"]} for c in arena.get("comparable") or []],
+                "platforms": sorted({p["kind"] for p in arena.get("platforms") or []}), **_src("search_results", arena.get("at") or "")}
+               for name, arena in arenas.items()]
+    gaps = track.get("gaps") or {}
+    out = {}
+    if holders:
+        out["holders"] = holders
+    if track.get("competitors"):
+        out["competitors"] = [{"domain": c["domain"], "topics": c["appears_in"]} for c in track["competitors"]]
+    if gaps.get("state") == "measured":
+        out["gaps"] = {"rows": [{"topic": g["topic"], "monthly_searches": g["volume"]} for g in gaps.get("gaps") or []],
+                       "read_from": gaps.get("competitors_read") or [], "limit": gaps.get("limit") or "", **_src("site_crawl", gaps.get("at") or "")}
+    return out
+
+
+def _proposal_presence(track: dict) -> dict:
+    seen = track.get("presence") or {}
+    brand, out = seen.get("brand_read") or {}, {}
+    social = sorted(set((seen.get("social") or {}).get("connected") or []))
+    if social or (seen.get("social") or {}).get("named"):
+        out["social"] = {"connected": social, "named": len((seen.get("social") or {}).get("named") or [])}
+    if brand.get("state") == "measured":
+        out["brand_name"] = {"listings": [{"domain": l["domain"], "kind": l["kind"]} for l in brand.get("listings") or [] if l.get("carries_the_name")],
+                             "profile_block_seen": bool((brand.get("profile_block") or {}).get("seen")), **_src("search_results", brand.get("at") or "")}
+    return out
+
+
+def _proposal_site(track: dict) -> dict:
+    """The page map through the four stages: the ground (what every site needs and what we need from the client), the
+    launch set, months 2 to 3, later."""
+    plan = track.get("plan") or {}
+    pages = plan.get("pages") or []
+    if not pages:
+        return {}
+    def rows(wave):
+        return [{"topic": p["topic"], "type": p["type"], "title": p["title"], "monthly_searches": p["volume"],
+                 **({"long_term": True} if p.get("long_term") else {})} for p in pages if p.get("wave") == wave]
+    needs = sorted({n for p in pages if p.get("wave") == "launch" for n in p.get("needs_from_client") or []}
+                   | {n for s in plan.get("structure") or [] for n in s.get("needs_from_client") or []})
+    stages = [{"stage": 1, "pages": [{"page": s["page"]} for s in plan.get("structure") or []], "needs_from_client": needs},
+              {"stage": 2, "wave": "launch", "pages": rows("launch")},
+              {"stage": 3, "wave": "months_2_3", "pages": rows("months_2_3")},
+              {"stage": 4, "wave": "later", "pages": rows("later")}]
+    service = plan.get("site_service") or {}
+    return {"stages": [s for s in stages if s["pages"]], "one_topic_one_page": True,
+            **({} if service.get("covered") else {"requires_site_service": True})}
+
+
+def proposal_view(client_id: int, track: dict = None, client: dict = None, load: bool = True, include_unsigned: bool = False) -> dict:
+    """The proposal a client with no site receives, as data: `page` (the client's sections, in PROPOSAL_SECTIONS order,
+    under part A "the market today" and part B "the proposal") and `owner` (what is hidden and why).
+    `include_unsigned` is the OWNER's view only (the dry run, a track the reviewer held): no client route passes it."""
+    from core import seo_newsite
+    if load and track is None:
+        try:
+            track = seo_newsite.stored(client_id)
+        except Exception:
+            track = {}
+        try:
+            from agents import client_agent
+            client = client_agent.get_client(client_id) or {}
+        except Exception:
+            client = {}
+    track = track or {}
+    state = (track.get("state") or {}).get("state")
+    if state not in seo_newsite.TRACK_STATES or "plan" not in track:
+        return {"available": False, "reason": "no_track"}
+    signed = bool((track.get("review") or {}).get("passed")) and track.get("status") == "ready"
+    if not include_unsigned and (track.get("dry_run") or not signed):
+        return {"available": False, "reason": "dry_run" if track.get("dry_run") else "not_signed"}      # released only after the reviewer signs
+    page, hidden = {}, {}
+    page["header"] = {"client_name": str((client or {}).get("business_name") or track.get("business_name") or ""), "variant": "no_site",
+                      "state": state, **_src("", track.get("built_at") or "")}
+    lines = [{"question": l["question"], "text": l["text"], "basis": l["basis"]} for l in (track.get("field_picture") or {}).get("lines") or []
+             if l.get("evidence")]
+    market = _market(track)
+    players, presence, site = _proposal_players(track), _proposal_presence(track), _proposal_site(track)
+    strategy, goals = track.get("strategy") or {}, track.get("goals") or {}
+    built = (("field", {"lines": lines} if lines else {}, "no line of the field picture has evidence"),
+             ("audiences", {"cards": _audiences(track)} if _audiences(track) else {},
+              "no audience was stated by the owner or confirmed by the client (or none has a measured topic)"),
+             ("market", market, "no topic has a measured volume"),
+             ("players", players, "no results page was read and no competitor crawl finished"),
+             ("presence", presence, "no social profile is known and the brand-name read did not happen"),
+             ("site", site, "no page is planned: no topic has a measured volume"),
+             ("strategy", {"first_three_months": [{k: s[k] for k in ("order", "what") if k in s} for s in strategy.get("first_three_months") or []],
+                           "not_in_the_package": [{"what": o["what"]} for o in strategy.get("out_of_package") or []],
+                           "needs_from_client": sorted({n for s in strategy.get("first_three_months") or [] for n in s.get("needs") or []})}
+              if strategy.get("first_three_months") or strategy.get("out_of_package") else {}, "the package could not be read or nothing is planned"),
+             ("aims", {"goals_3_months": [{"kind": g["kind"], "what": g["what"]} for g in goals.get("goals_3_months") or []],
+                       "beyond": [{"topic": d["topic"], "is_goal": False} for d in goals.get("directions_beyond") or []]}
+              if goals.get("goals_3_months") else {}, "no goal can be proposed yet"),
+             ("tracks", {"rows": [{"key": t["key"], "pages": t["opens"]["pages"], "topics": t["opens"]["topics"]} for t in strategy.get("tracks") or []]}
+              if strategy.get("tracks") and site else {}, "no page map to describe the tracks from"))
+    for key, value, why in built:
+        if value:
+            page[key] = value
+        else:
+            hidden[key] = why
+    page["part_a"] = [k for k in ("market", "players", "presence") if k in page]             # the market today
+    page["part_b"] = [k for k in PROPOSAL_SECTIONS if k in page]                              # the proposal
+    page["stop_rule"] = stop_rule(None)
+    hidden["standing"] = "a client with no site has no position: no position row is ever drawn in this variant"
+    hidden["forecast"] = "never shown in this variant until a first audit exists"
+    entry = seo_newsite.entries(track.get("arena"))
+    measured_topics = [t for t in track.get("topics") or [] if t.get("volume_state") != "not_measured" and t.get("volume")]
+    headline = []
+    if market:
+        headline.append({"key": "monthly_searches", "value": market["total_monthly_searches"]})
+        headline.append({"key": "topics", "value": len(measured_topics)})
+    if any((a or {}).get("state") == "measured" for a in (track.get("arena") or {}).values()):
+        headline.append({"key": "comparable_competitors", "value": len({s for a in track["arena"].values() for s in (a or {}).get("sites") or []})})
+        headline.append({"key": "winnable_openings", "value": sum(1 for v in entry.values() if v <= WINNABLE_ENTRY)})
+    if headline:
+        page["headline"] = headline
+    return {"available": True, "variant": "no_site", "signed": signed, "page": page,
+            "owner": {"hidden": hidden, "review": track.get("review"), "dry_run": bool(track.get("dry_run")),
+                      "site_service": (track.get("plan") or {}).get("site_service")}}
