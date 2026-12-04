@@ -11,6 +11,8 @@ is refused; the internal estimate never reaches the client.
 Stdlib only, no network. Run from the repo root:
     python -I -B tests/test_seo_audit.py -v
     python -I -B tests/test_seo_audit.py --show [path.html]   # prints a sample of what the client reads
+    python -I -B tests/test_seo_audit.py --sample [path.html] # writes docs/seo-audit-sample.html: a business that ranks
+                                                              # for some phrases and not for others, and the chat lines
 """
 import os
 import sys
@@ -809,8 +811,82 @@ def show(path: str = ""):
         case.tearDown()
 
 
+SAMPLE_PATH = os.path.join(ROOT, "docs", "seo-audit-sample.html")
+SAMPLE_NOTE = ("דוגמה בלבד. העסק, האתרים והמספרים כאן בדויים; הנוסח, המבנה והכללים הם של הקוד הנוכחי "
+               "(tests/test_seo_audit.py --sample).")
+
+
+def sample_html() -> str:
+    """The owner's sample: what a client reads, for a business that ALREADY RANKS for some phrases and not for
+    others. Built by running the audit itself on a made-up business (no network, no client): the two chat lines
+    are the ones the run really posted, the report is `page_html` of the run's own view."""
+    case = WhatTheClientReads("test_plain_words_in_five_languages_and_no_vendor")
+    case.setUp()
+    try:
+        crowd = ["bigshoes.co.il", "bridal.co.il", "zap.co.il", "weddings-mag.co.il", "shoes4u.co.il", "kala-style.co.il",
+                 "mall-online.co.il", "dress-and-more.co.il", "ivory-bride.co.il", "step-by-step.co.il", "wed-forum.co.il",
+                 "lily-studio.co.il", "white-day.co.il"]
+        case.serps = {
+            PHRASES[0]: serp(*[(n + 1, "organic", d) for n, d in enumerate(crowd)], (14, "organic", "noa-shoes.co.il")),
+            PHRASES[1]: serp((1, "organic", "noa-shoes.co.il"), (2, "organic", "bridal.co.il"), (3, "organic", "lily-studio.co.il")),
+            PHRASES[2]: serp(*[(n + 1, "organic", d) for n, d in enumerate(crowd[:6])], (7, "organic", "www.noa-shoes.co.il")),
+            PHRASES[3]: serp(*[(n + 1, "organic", d) for n, d in enumerate(crowd[:10])]),
+        }
+        case.refs.update({d: ["mag.co.il"] for d in crowd if d not in case.refs})
+        case.planner = ({PHRASES[0]: {"volume": 5400}, PHRASES[1]: {"volume": 210}, PHRASES[2]: {"volume": 320},
+                         PHRASES[3]: {"volume": 590}}, {"source": "google_keyword_planner", "state": "answered"})
+        case.strategy = {
+            "winnable": [{"phrase": PHRASES[1], "why": "זה הביטוי שהכי קרוב למה שאתם מוכרים, והאתר כבר מוביל בו"},
+                         {"phrase": PHRASES[2], "why": "האתר כבר בעמוד הראשון, וחסר לו דף שעונה בדיוק על החיפוש הזה"},
+                         {"phrase": PHRASES[0], "why": "הביטוי הגדול ביותר, והאתר כבר מופיע בו בעמוד השני"}],
+            "not_worth": [{"phrase": PHRASES[3], "why": "האתר לא מופיע בו בכלל, ואתרים גדולים מחזיקים את העמוד הראשון"}],
+            "steps": [{"what": "דף ייעודי לנעלי כלה נוחות", "why": "אין היום דף שעונה על החיפוש הזה"},
+                      {"what": "להוסיף לדפי המוצר את הסימון שמסביר לגוגל מה יש בהם", "why": "היום אין אותו באף דף שנבדק"},
+                      {"what": "להוסיף את דפי המוצר למפת האתר", "why": "רוב הדפים שנבדקו לא מופיעים בה"}],
+            "internal_months": 4, "abandon": {"condition": "אם אף אחד משלושת הביטויים לא זז מקום אחד.", "by": BY}}
+
+        def page_check(url, client_id=None):
+            return {"url": url, "status_code": 200, "title": "נועה", "description": "", "canonical": url, "h1": ["x"],
+                    "checks": {"no_description": url.endswith("/about"), "no_title": False, "broken_links": False,
+                               "has_micromarkup": False}}
+        dfs.page_check = page_check
+        sa.run(27)
+        report = sa.page_html(sa.client_view(27))
+        lines = [text for _cid, text in case.said]
+    finally:
+        case.tearDown()
+    box = ('<div style="border:2px dashed #FF4C1F;border-radius:10px;padding:14px 16px;margin:0 0 28px;background:#fff8f5">'
+           f'<p style="margin:0 0 10px;font-weight:700">{sa._e(SAMPLE_NOTE)}</p>'
+           '<p style="margin:0 0 6px">מה הלקוח רואה בצ׳אט של אורי:</p>'
+           f'<p style="margin:0 0 4px;color:#666;font-size:13px">ברגע שהבדיקה נשלחת (פעם אחת, בבדיקה ראשונה בלבד):</p>'
+           f'<p style="margin:0 0 10px;background:#f2f2f2;border-radius:10px;padding:8px 12px">{sa._e(lines[0])}</p>'
+           '<p style="margin:0 0 10px;color:#666;font-size:13px">בין שתי השורות הלקוח לא רואה כלום: לא דוח חלקי, לא תיבה ריקה ולא התקדמות.</p>'
+           f'<p style="margin:0 0 4px;color:#666;font-size:13px">כשהדוח מוכן:</p>'
+           f'<p style="margin:0 0 10px;background:#f2f2f2;border-radius:10px;padding:8px 12px">{sa._e(lines[1])}</p>'
+           '<p style="margin:0">מכאן ומטה: הדוח עצמו, כפי שהלקוח קורא אותו.</p></div>')
+    return report.replace("<body>", "<body>" + box, 1)
+
+
+class TheOwnersSample(unittest.TestCase):
+    def test_it_shows_what_the_owner_asked_to_judge(self):
+        html = sample_html()
+        for key, fill in (("told_sent", {}), ("told_ready", {}), ("work_hold", {}), ("i_no_structured_data", {}),
+                          ("i_not_in_sitemap", {})):
+            self.assertIn(sa._e(sa.T[key]["he"].format(**fill)), html, key)
+        self.assertIn(sa._e(sa.T["work_move_up"]["he"].format(a=14)), html)              # already ranking: move it up
+        self.assertIn(sa._e(sa.T["work_move_up"]["he"].format(a=7)), html)
+        self.assertIn(sa._e(SAMPLE_NOTE), html)                                          # never mistaken for a real client's report
+        self.assertEqual(client_speech.find(html.split("</div>", 1)[1], "he"), [])
+
+
 if __name__ == "__main__":
-    if "--show" in sys.argv:
+    if "--sample" in sys.argv:
+        _at = sys.argv.index("--sample") + 1
+        _path = sys.argv[_at] if len(sys.argv) > _at else SAMPLE_PATH
+        with open(_path, "w", encoding="utf-8", newline="\n") as _f:
+            _f.write(sample_html())
+        print("written:", _path)
+    elif "--show" in sys.argv:
         show(sys.argv[sys.argv.index("--show") + 1] if len(sys.argv) > sys.argv.index("--show") + 1 else "")
     else:
         unittest.main()
