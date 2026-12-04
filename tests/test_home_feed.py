@@ -128,7 +128,7 @@ class NewClientView(unittest.TestCase):
         self.assertIn("create_admin_view_token(client_id, request.cookies.get(\"admin_session\"), mode)", start)
         for endpoint in ("def dashboard_data", "def client_chat_history", "def client_interview_state",
                          "def client_connection_checklist", "def client_journey_view", "def client_home_focus",
-                         "async def client_suggestions", "def client_open_actions"):
+                         "def client_suggestions", "def client_open_actions"):
             body = api[api.index(endpoint):]
             body = body[:body.index("\n@app.")]
             self.assertIn("_simulating_new(request)", body, endpoint)

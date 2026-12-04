@@ -7878,7 +7878,7 @@ function appendMsg(msgsEl, text, cls, at) {
   // render RTL, English/French/Russian LTR)
   msg.dir = 'auto';
   // a message that sends the client somewhere carries its destination: out of the text, drawn as a button + link
-  const go = window.uallakTakeMe ? uallakTakeMe.split(text) : { text: text, keys: [] };
+  const go = typeof uallakTakeMe !== 'undefined' ? uallakTakeMe.split(text) : { text: text, keys: [] };
   msg.innerHTML = linkify(go.text);
   if (go.keys.length) uallakTakeMe.decorate(msg, go.keys);
   msgsEl.appendChild(msg);
