@@ -109,10 +109,10 @@ PENDING_PREFIX = "seo_audit_pending:"
 TOLD_PROMISE_HOURS = 24
 PROMISE_TOPIC = "seo_audit_report"
 AUTO_START_SETTING = "seo_audit_auto_start"     # admin setting, default OFF: until on, the first run is the owner's
-# HOW POSITIONS ARE READ is a setting: "live" or "queued". LIVE IS THE DEFAULT (the owner, 2026-12-05): for the same
-# checked address the vendor's standard queue returned eight country subdomains of one platform where the real page
-# and the live read showed the client 4th among the organic results (docs/SEO-METHOD.md). Queued stays available and
-# is released to a client only when the agreement check below agrees.
+# HOW POSITIONS ARE READ is a setting: "live" or "queued". LIVE IS THE DEFAULT (the owner, 2026-12-05). NEITHER WAY IS
+# PROVEN RELIABLE: for one phrase both ways returned eight country subdomains of one platform where the real page
+# showed Israeli sites; for another the live read looked right and the queued audit was wrong (the documented case,
+# docs/SEO-METHOD.md). So every read passes a plausibility check (`suspect_reason`) before it gives a position.
 POSITION_MODE_SETTING, POSITION_MODES = "seo_audit_position_mode", ("live", "queued")
 LIVE_DEPTH_SETTING, LIVE_DEPTHS = "seo_audit_live_depth", (10, 20, 30, 100)
 # THE DEPTH OF A LIVE READ (the owner, 2026-12-05): a client's FIRST audit is the baseline and reads 100 deep; every
@@ -123,10 +123,23 @@ BASELINE_DEPTH, LATER_DEPTH = 100, 30
 # Live reads are background work, STAGE BY STAGE: each look of the scheduler (`seo-audit-collect`, every 5 minutes)
 # starts reads for this long, always at least one, and the finishing stage runs in a LATER look, never the same one.
 LIVE_STAGE_SECONDS = 100
-# THE STANDING AGREEMENT CHECK: in every audit this many phrases, chosen at random, are read BOTH ways (ten deep).
-# When the first organic hosts differ the owner is told with both lists (core/seo_review `reads_disagree`).
-AGREEMENT_PHRASES, AGREEMENT_TOP, AGREEMENT_WAIT_MINUTES = 2, 5, 30
+# A SINGLE READ OF A PHRASE CANNOT BE TRUSTED (the owner, 2026-12-05: the same checked address, at the same time,
+# returned two different pages, whatever the way of reading). So EVERY phrase is read this many times, spread over
+# the run, and its position is decided from the reads that agree (`decide`). This replaced the two-phrase agreement
+# check between the two ways of reading.
+READS_PER_PHRASE = 3
+READ_GAP_MINUTES = 5       # a phrase is not read again sooner than this after its last read
+AGREE_TOP = 5              # reads agree when the same hosts hold this many first organic places
+UNSTABLE = "unstable"      # no two reads agreed: no position is reported
 UNRELIABLE = "measurement_unreliable"
+# A READ THAT DOES NOT LOOK LIKE THE PAGE IT CLAIMS TO BE is "suspect": it gives no position, no first-page table and
+# no "who stands above", it does not count toward the agreement of the reads, and it reaches the owner in the run
+# report with its reason. (It is not read again on the spot: the phrase's other reads, later in the run, are its retry.)
+SUSPECT = "suspect"
+SUSPECT_TOP = 10           # the first organic results looked at
+SUSPECT_MIN_ROWS = 4       # fewer results than this say nothing either way
+SUSPECT_SUBDOMAINS = 3     # this many different subdomains of ONE site holding most of them
+SCRIPTS = {"hebrew": ("\u0590", "\u05ff"), "arabic": ("\u0600", "\u06ff"), "cyrillic": ("\u0400", "\u04ff")}
 MEASURED, NO_DATA, NOT_SENT, REFUSED, NOT_CONNECTED, NOT_RUN, ERROR = (
     "measured", "no_data", "not_sent", "refused", "not_connected", "not_run", "error")
 # on-page checks we report, and only when the crawl really returned the key
@@ -172,7 +185,8 @@ def _store(client_id: int, value: dict):
 def held_reason(value: dict) -> str:
     """Why a stored audit may NOT be shown to the client or quoted by an agent, "" when it may.
     HELD = the owner held it (`hold`), or it was read before positions had a recorded way of reading: every audit
-    until 2026-12-05 stood on the vendor's standard queue, whose results did not match the real page. It stays held
+    until 2026-12-05, read through the vendor's standard queue with no plausibility check, and wrong for an unknown
+    part of its phrases. It stays held
     until a new audit replaces it."""
     if not value:
         return ""
@@ -486,6 +500,43 @@ def build_phrases(client_id: int, lang: str, domain: str = "") -> dict:
 
 # ─── Part 2: where the site stands ───────────────────────────────────────────
 
+def _script(text: str) -> str:
+    """The script a phrase is written in, when it is one whose absence from the titles means something."""
+    counts = {name: sum(1 for ch in str(text or "") if low <= ch <= high) for name, (low, high) in SCRIPTS.items()}
+    best = max(counts, key=counts.get)
+    return best if counts[best] else ""
+
+
+def suspect_reason(rows: list, phrase: str) -> dict:
+    """THE PLAUSIBILITY CHECK, run on every position read (no call, no cost). {} when the read looks like a results
+    page for this phrase; otherwise the reason:
+    - `one_site_many_subdomains`: most of the first organic results are different subdomains of ONE site (the
+      documented case: eight country subdomains of one platform for a Hebrew phrase searched from Israel);
+    - `titles_not_in_query_language`: the phrase is written in Hebrew, Arabic or Cyrillic and most of the first
+      organic titles hold no letter of that script. (A phrase in Latin letters is not checked this way: the script
+      does not tell English from French.)"""
+    from core import seo_method
+    organic = sorted((r for r in rows or [] if isinstance(r, dict) and r.get("type") == "organic" and r.get("position")
+                      and not r.get("unresolved") and _host(r.get("domain") or r.get("url"))), key=lambda r: int(r["position"]))[:SUSPECT_TOP]
+    if len(organic) < SUSPECT_MIN_ROWS:
+        return {}
+    top = [_host(r.get("domain") or r.get("url")) for r in organic]
+    sites = {}
+    for host in top:
+        sites.setdefault(seo_method.registrable(host), []).append(host)
+    for site, hosts in sites.items():
+        if len(hosts) * 2 > len(top) and len(set(hosts)) >= SUSPECT_SUBDOMAINS:
+            return {"reason": "one_site_many_subdomains", "site": site, "hosts": sorted(set(hosts)), "share": f"{len(hosts)} of {len(top)}", "top": top}
+    script = _script(phrase)
+    titles = [str(r.get("title") or "") for r in organic if str(r.get("title") or "").strip()]
+    if script and len(titles) >= SUSPECT_MIN_ROWS:
+        low, high = SCRIPTS[script]
+        matching = sum(1 for title in titles if any(low <= ch <= high for ch in title))
+        if matching * 2 < len(titles):
+            return {"reason": "titles_not_in_query_language", "script": script, "share": f"{matching} of {len(titles)} titles in {script}", "top": top}
+    return {}
+
+
 def locate(items: list, domain: str, hosts: dict = None) -> dict:
     """THE ONE MATCHER: where the client stands in one results page, for the queued audit, the live check and the
     owner's comparison alike (docs/SEO-METHOD.md, "What position means").
@@ -521,6 +572,12 @@ def _position_row(phrase: str, got: list, domain: str, at: str, depth: int = POS
     blind = [r for r in organic if r.get("unresolved") or dfs.GOTO.match(str(r.get("url") or ""))
              or not _host(r.get("domain") or r.get("url"))]
     readable = [r for r in organic if r not in blind]
+    doubt = suspect_reason(readable, phrase)
+    if doubt:
+        # not used for a position: no place, no first-page table, nobody "above" comes from a read like this
+        row.update(state=SUSPECT, detail=doubt["reason"], suspect=doubt,
+                   read={"items": len(got or []), "organic": len(organic), "hidden": len(blind)})
+        return row
     found = locate([r for r in got or [] if r not in blind], domain)
     own = found["organic"][0] if found["organic"] else None
     if found["elsewhere"]:
@@ -582,106 +639,114 @@ def live_tasks(lang: str, phrases: list, depth: int) -> list:
     """LIVE MODE, stage 1: nothing is sent yet. One task a phrase; `read_live` reads them look by look."""
     from core import dataforseo_connector as dfs
     at = _now().isoformat()
-    return [{"phrase": phrase, "sent_at": at, "mode": "live",
+    return [{"phrase": phrase, "sent_at": at, "mode": "live", "reads": [],
              "sent": {**{k: v for k, v in dfs._live_task(phrase, lang, depth).items() if k != "keyword"}, "method": "live"}}
             for phrase in phrases]
 
 
+def _top_set(read: dict) -> frozenset:
+    """The hosts holding the first AGREE_TOP organic places of one read, as a set."""
+    return frozenset(p["domain"] for p in sorted(read.get("page_one") or [], key=lambda p: p["position"])[:AGREE_TOP])
+
+
+def _read_summary(read: dict) -> dict:
+    return {"at": read.get("at"), "state": read.get("state"), "position": read.get("position"), "detail": read.get("detail") or "",
+            "top": [p["domain"] for p in sorted(read.get("page_one") or [], key=lambda p: p["position"])[:AGREE_TOP]]
+                   or ((read.get("suspect") or {}).get("top") or [])[:AGREE_TOP]}
+
+
+def decide(phrase: str, reads: list, depth: int, wanted: int = None) -> dict:
+    """THE POSITION OF ONE PHRASE, DECIDED FROM ITS READS (the owner, 2026-12-05: one read cannot be trusted - the
+    same checked address returned different pages at the same moment).
+    - A read counts only when it gave a page (found or not found). A suspect read, a refused one, one whose addresses
+      were hidden: kept, never counted.
+    - When at least TWO counted reads show the same hosts in the first AGREE_TOP organic places (as a set), the phrase
+      is decided from those reads: found when at least half of them found the client, at the MEDIAN of the places
+      they found it (of two, the worse one); otherwise not found.
+    - When no two agree the phrase is UNSTABLE: no position, the reads are kept, the owner's run report lists it.
+    Every read is stored on the row (`reads`), whole."""
+    wanted = READS_PER_PHRASE if wanted is None else wanted
+    if wanted <= 1 and reads:
+        return dict(reads[0])
+    counted = [r for r in reads if r.get("state") in ("ranking", "not_ranking") and "page_one" in r]
+    groups = {}
+    for read in counted:
+        groups.setdefault(_top_set(read), []).append(read)
+    best = max(groups.values(), key=len) if groups else []
+    summary = [_read_summary(r) for r in reads]
+    if len(best) >= 2:
+        found = sorted(int(r["position"]) for r in best if r["state"] == "ranking")
+        if found and len(found) * 2 >= len(best):
+            median = found[len(found) // 2]                       # of two the worse one, of three the middle one
+            base = min((r for r in best if r["state"] == "ranking"), key=lambda r: abs(int(r["position"]) - median))
+            row = {**base, "position": median}
+        else:
+            row = dict(next(r for r in best if r["state"] == "not_ranking"))
+        row.update(reads=reads, decided={"agreeing": len(best), "of": len(reads), "found_in": len(found), "positions": found,
+                                         "top": sorted(_top_set(best[0])), "reads": summary})
+        return row
+    last = reads[-1] if reads else {}
+    row = {"phrase": phrase, "at": last.get("at") or _now().isoformat(), "source": "search_results", "depth": depth, "reads": reads,
+           "decided": {"agreeing": len(best), "of": len(reads), "reads": summary}}
+    suspects = [r for r in reads if r.get("state") == SUSPECT]
+    failures = [r for r in reads if r.get("state") not in ("ranking", "not_ranking", SUSPECT)]
+    if not counted and suspects:
+        row.update(state=SUSPECT, detail=suspects[0].get("detail"), suspect=suspects[0].get("suspect"))
+    elif not counted and failures:
+        row.update({k: v for k, v in failures[-1].items() if k in ("state", "detail", "hidden", "vendor_last")})
+    else:
+        row.update(state=UNSTABLE, detail="no_two_reads_agree")
+    return row
+
+
+def _take(task: dict, read: dict, depth: int):
+    """One more read of a phrase; when it has them all, its row is decided."""
+    read["sent"] = task.get("sent") or {}
+    task.setdefault("reads", []).append(read)
+    if len(task["reads"]) >= READS_PER_PHRASE:
+        task["row"] = decide(task["phrase"], task["reads"], depth)
+        if READS_PER_PHRASE > 1:
+            task["row"]["sent"] = task.get("sent") or {}
+
+
+def _minutes_since(at: str) -> float:
+    try:
+        return (_now() - datetime.fromisoformat(at)).total_seconds() / 60
+    except (ValueError, TypeError):
+        return float(READ_GAP_MINUTES)
+
+
 def read_live(client_id: int, lang: str, domain: str, tasks: list, depth: int) -> bool:
-    """LIVE MODE, one look: read phrases that have no row yet, for LIVE_STAGE_SECONDS at most and always at least
-    one. Each read passes the same ceilings as every paid call; a read that could not be made closes its phrase with
-    the reason by name and is never sent twice. True when every phrase has its row."""
+    """LIVE MODE, one look. Every phrase is read READS_PER_PHRASE times, SPREAD OVER THE RUN: the phrase with the
+    fewest reads goes first, and a phrase is not read again before READ_GAP_MINUTES have passed since its last read.
+    A look reads for LIVE_STAGE_SECONDS at most, and at least one read when one is due. Each read passes the plausibility
+    check and the same ceilings as every paid call; a read that could not be made is kept as a read that does not
+    count, and is not sent again. True when every phrase has its row."""
     from core import dataforseo_connector as dfs
-    started = time.time()
-    for n, task in enumerate([t for t in tasks if not t.get("row")]):
-        if n and time.time() - started > LIVE_STAGE_SECONDS:
+    started, made = time.time(), 0
+    while True:
+        due = [t for t in tasks if not t.get("row") and (not t.get("reads") or _minutes_since(t["reads"][-1].get("at")) >= READ_GAP_MINUTES)]
+        if not due or (made and time.time() - started > LIVE_STAGE_SECONDS):
             break
+        task = min(due, key=lambda t: len(t.get("reads") or []))
         at = _now().isoformat()
         got, state, detail = _guarded(lambda t=task: dfs.live_positions(t["phrase"], lang, client_id=client_id, depth=depth))
         if state == MEASURED:
-            task["row"] = _position_row(task["phrase"], got.get("rows"), domain, at, depth)
-            task["row"]["sent"] = task.get("sent") or {}
-            task.update(cost=got.get("cost"), collected_at=at)
+            read = _position_row(task["phrase"], got.get("rows"), domain, at, depth)
+            task["cost"] = round(float(task.get("cost") or 0) + float(got.get("cost") or 0), 6)
         else:
-            task["row"] = {"phrase": task["phrase"], "state": state, "detail": detail, "at": at, "source": "search_results", "depth": depth}
+            read = {"phrase": task["phrase"], "state": state, "detail": detail, "at": at, "source": "search_results", "depth": depth}
+        _take(task, read, depth)
+        task["collected_at"] = at
+        made += 1
     return all(t.get("row") for t in tasks)
 
 
-def top_hosts(rows: list, n: int = AGREEMENT_TOP) -> list:
-    """The first `n` organic hosts of one results read, in order."""
-    organic = sorted((r for r in rows or [] if isinstance(r, dict) and r.get("type") == "organic" and r.get("position")
-                      and not r.get("unresolved") and _host(r.get("domain") or r.get("url"))), key=lambda r: int(r["position"]))
-    return [_host(r.get("domain") or r.get("url")) for r in organic[:n]]
-
-
-def _pick(words: list) -> list:
-    """The phrases of the agreement check, chosen at random. The seam the tests replace."""
-    import random
-    return random.sample(list(words), min(AGREEMENT_PHRASES, len(words)))
-
-
-def agreement_start(client_id: int, lang: str, words: list, mode: str) -> list:
-    """The agreement check, sent with the audit: each picked phrase is ALSO read the other way, ten deep. In live
-    mode the other read is posted to the queue now; in queued mode the other read is live and is made in a look."""
-    from core import dataforseo_connector as dfs
-    out = []
-    for phrase in _pick(words):
-        entry = {"phrase": phrase, "other": "queued" if mode == "live" else "live", "at": _now().isoformat()}
-        if mode == "live":
-            got, state, detail = _guarded(lambda p=phrase: dfs.queue_positions(p, lang, client_id=client_id, depth=dfs.SERP_DEPTH))
-            if state == MEASURED and (got or {}).get("id"):
-                entry.update(id=got["id"], cost=got.get("cost"))
-            else:
-                entry.update(state=ERROR if state == MEASURED else state, detail=detail)
-        out.append(entry)
-    return out
-
-
-def agreement_look(client_id: int, lang: str, pending: dict, final: bool) -> bool:
-    """One look at the other reads of the agreement check. A queued one that is not back AGREEMENT_WAIT_MINUTES after
-    sending is closed as not checked: the audit does not wait for it. True when every one is closed."""
-    from core import dataforseo_connector as dfs
-    late = final or _age_minutes(pending) >= AGREEMENT_WAIT_MINUTES
-    for entry in pending.get("agreement") or []:
-        if "hosts" in entry or entry.get("state"):
-            continue
-        if entry.get("other") == "queued":
-            got, state, detail = _guarded(lambda e=entry: dfs.collect_positions(e["id"], client_id=client_id))
-            if state == MEASURED and got.get("ready"):
-                entry.update(hosts=top_hosts(got.get("rows")), read_at=_now().isoformat())
-            elif state != MEASURED or late:
-                entry.update(state=NOT_RUN if state == MEASURED else state, detail=detail or "not back in time")
-        else:
-            got, state, detail = _guarded(lambda e=entry: dfs.live_positions(e["phrase"], lang, client_id=client_id, depth=dfs.SERP_DEPTH))
-            if state == MEASURED:
-                entry.update(hosts=top_hosts(got.get("rows")), cost=got.get("cost"), read_at=_now().isoformat())
-            else:
-                entry.update(state=state, detail=detail)
-    return all("hosts" in e or e.get("state") for e in pending.get("agreement") or [])
-
-
-def build_agreement(pending: dict, positions: list) -> dict:
-    """Both reads of the picked phrases, side by side. They AGREE when the same hosts hold the first organic places
-    (the order inside them may differ between two reads taken minutes apart)."""
-    mode = pending.get("position_mode") or "queued"
-    by_phrase = {r.get("phrase"): r for r in positions or []}
-    at, rows = _now().isoformat(), []
-    for entry in pending.get("agreement") or []:
-        row = by_phrase.get(entry["phrase"]) or {}
-        main = ([p["domain"] for p in sorted(row["page_one"], key=lambda p: p["position"])[:AGREEMENT_TOP]] if "page_one" in row else None)
-        other = entry.get("hosts")
-        state = ("not_checked" if main is None or other is None else "agree" if set(main) == set(other) else "differ")
-        rows.append({"phrase": entry["phrase"], "state": state, mode: main, entry.get("other"): other,
-                     "detail": entry.get("detail") or (row.get("detail") if main is None else "") or ""})
-    return {"mode": mode, "top": AGREEMENT_TOP, "rows": rows, "differ": [r["phrase"] for r in rows if r["state"] == "differ"],
-            "checked": sum(1 for r in rows if r["state"] != "not_checked"), "source": "search_results", "at": at, "at_israel": israel_time(at)}
-
-
-def collect_positions(client_id: int, domain: str, tasks: list, final: bool) -> bool:
-    """STAGE 2, one look. Fills the row of every task whose results are ready.
-    With `final` (the bound has passed) what is still not there is closed:
-    "not checked in this run" while the vendor only says it is waiting, its
-    own words when it says anything else. True when every task has its row."""
+def collect_positions(client_id: int, domain: str, tasks: list, final: bool, lang: str = None) -> bool:
+    """QUEUED MODE, one look. Fills what is ready. A phrase is read READS_PER_PHRASE times here too: when one read
+    comes back the next is posted (so they are spread over the run, never back to back). With `final` (the bound has
+    passed) a phrase is decided from the reads it has; with none it is closed: "not checked in this run" while the
+    vendor only says it is waiting, its own words when it says anything else. True when every task has its row."""
     from core import dataforseo_connector as dfs
     for task in tasks:
         if task.get("row"):
@@ -689,14 +754,27 @@ def collect_positions(client_id: int, domain: str, tasks: list, final: bool) -> 
         at = _now().isoformat()
         got, state, detail = _guarded(lambda t=task: dfs.collect_positions(t["id"], client_id=client_id))
         if state == MEASURED and got.get("ready"):
-            task["row"] = _position_row(task["phrase"], got.get("rows"), domain, at)
-            task["row"]["sent"] = task.get("sent") or {}
+            _take(task, _position_row(task["phrase"], got.get("rows"), domain, at), POSITION_DEPTH)
             task["collected_at"] = at
+            if task.get("row"):
+                continue
+            again, again_state, again_detail = (_guarded(lambda t=task: dfs.queue_positions(t["phrase"], lang, client_id=client_id, depth=POSITION_DEPTH))
+                                                if lang and not final else (None, NOT_RUN, "queue_bound"))
+            if again_state == MEASURED and (again or {}).get("id"):
+                task.update(id=again["id"], cost=round(float(task.get("cost") or 0) + float(again.get("cost") or 0), 6))
+            else:
+                # the next read could not be posted: the phrase is decided from what it has
+                task["reads"].append({"phrase": task["phrase"], "state": ERROR if again_state == MEASURED else again_state,
+                                      "detail": again_detail, "at": at, "source": "search_results", "depth": POSITION_DEPTH})
+                task["row"] = decide(task["phrase"], task["reads"], POSITION_DEPTH)
             continue
         waiting = state == MEASURED and (got.get("waiting") or got.get("code") is None)
         task["last"] = {"state": NOT_RUN if state == MEASURED else state, "at": at, "waiting": bool(waiting),
                         "said": (f'{got.get("code")}: {got.get("said")}' if state == MEASURED else detail)}
         if final:
+            if task.get("reads"):
+                task["row"] = decide(task["phrase"], task["reads"], POSITION_DEPTH)
+                continue
             closed = {"phrase": task["phrase"], "at": at, "source": "search_results", "depth": POSITION_DEPTH}
             if state == MEASURED and not waiting:
                 closed.update(state=REFUSED, detail=str(got.get("said") or ""))        # the vendor's own words about the task
@@ -1350,11 +1428,10 @@ def start(client_id: int, lang: str = None) -> dict:
         depth = _live_depth(client_id) if mode == "live" else POSITION_DEPTH
         # live: nothing is sent here; the reads are made look by look in the background (`read_live`)
         tasks = live_tasks(lang, words, depth) if mode == "live" else queue_positions(client_id, lang, words)
-        agreement = agreement_start(client_id, lang, words, mode)
         crawl = queue_crawl(client_id, domain)              # the whole site, crawled while the position reads are out
     pending = {"client_id": client_id, "domain": domain, "language": lang, "started_at": started.isoformat(),
                "phrases": phrases, "tasks": tasks, "crawl": crawl, "position_mode": mode, "read_depth": depth,
-               "agreement": agreement,
+               "reads_per_phrase": READS_PER_PHRASE,
                "seconds_start": round(time.time() - clock_start, 1), "finish_attempts": 0}
     first = not has_audit(client_id)
     if first:
@@ -1387,14 +1464,13 @@ def collect(client_id: int, finish: bool = True) -> dict:
     final = _age_minutes(pending) >= COLLECT_BOUND_MINUTES
     read_now = 0
     if pending.get("position_mode") == "live":
-        had = sum(1 for t in pending["tasks"] if t.get("row"))
+        had = sum(len(t.get("reads") or []) for t in pending["tasks"])
         done = read_live(client_id, pending["language"], pending["domain"], pending["tasks"],
                          int(pending.get("read_depth") or 10))
-        read_now = sum(1 for t in pending["tasks"] if t.get("row")) - had
+        read_now = sum(len(t.get("reads") or []) for t in pending["tasks"]) - had
     else:
-        done = collect_positions(client_id, pending["domain"], pending["tasks"], final)
+        done = collect_positions(client_id, pending["domain"], pending["tasks"], final, pending.get("language"))
     done = crawl_look(client_id, pending, final) and done
-    done = agreement_look(client_id, pending["language"], pending, final) and done
     pending["looked_at"] = _now().isoformat()
     # a look that made live reads does not also run the finishing stage: that is the next look's work
     if not done or not finish or read_now:
@@ -1451,12 +1527,23 @@ def _finish(client_id: int, pending: dict) -> dict:
     audit = {"client_id": client_id, "domain": domain, "language": lang, "started_at": pending["started_at"],
              "phrases": pending["phrases"], "positions": [task["row"] for task in pending["tasks"]],
              "position_mode": pending.get("position_mode") or "queued", "read_depth": pending.get("read_depth") or POSITION_DEPTH}
-    # the agreement check stands on the reads as they came back, before the client's own hosts leave the lists
-    audit["agreement"] = build_agreement(pending, audit["positions"])
-    for row in audit["agreement"]["rows"]:
-        if row["state"] == "differ":
-            _alert(f"client {client_id}: the SEO audit's two reads of \"{row['phrase']}\" do not agree on the first "
-                   f"{AGREEMENT_TOP} organic hosts. live: {', '.join(row.get('live') or [])} | queued: {', '.join(row.get('queued') or [])}")
+    audit["reads_per_phrase"] = pending.get("reads_per_phrase") or 1
+    # OWNER ONLY, THE RUN REPORT: every single read that did not look like the page it claims to be...
+    audit["suspect_reads"] = [{"phrase": row["phrase"], "reason": r.get("detail"), "share": (r.get("suspect") or {}).get("share"),
+                               "top": (r.get("suspect") or {}).get("top"), "at": r.get("at"), "phrase_state": row.get("state")}
+                              for row in audit["positions"] for r in (row.get("reads") or [row]) if r.get("state") == SUSPECT]
+    # ...and every phrase whose reads did not agree: no position was reported for it, its reads are kept
+    audit["unstable_phrases"] = [{"phrase": row["phrase"], "reads": (row.get("decided") or {}).get("reads") or []}
+                                 for row in audit["positions"] if row.get("state") == UNSTABLE]
+    if audit["unstable_phrases"]:
+        _alert(f"client {client_id}: {len(audit['unstable_phrases'])} phrase(s) of the SEO audit are UNSTABLE (no two reads agreed) and "
+               "have no position: " + " ; ".join(
+                   f"\"{u['phrase']}\" - " + " | ".join(f"{r.get('state')}{' ' + str(r['position']) if r.get('position') else ''}: "
+                                                            f"{', '.join(r.get('top') or [])}" for r in u["reads"])
+                   for u in audit["unstable_phrases"]))
+    if audit["suspect_reads"]:
+        _alert(f"client {client_id}: {len(audit['suspect_reads'])} position read(s) of the SEO audit are SUSPECT and did not count: "
+               + " ; ".join(f"\"{s['phrase']}\" - {s['reason']} ({s['share']}): {', '.join((s['top'] or [])[:5])}" for s in audit["suspect_reads"]))
     with cost_action("seo_audit", f"seo-audit-{client_id}"):
         audit["site_crawl"] = build_site_crawl(client_id, domain, pending.get("crawl"))
         try:
@@ -1618,7 +1705,9 @@ def run_facts(audit: dict) -> dict:
     to. Never part of a client view."""
     return {"state": "complete", "seconds": audit.get("seconds"), "finish_time_budget_seconds": TIME_BUDGET_SECONDS,
             "read_depth": audit.get("read_depth") or POSITION_DEPTH, "position_mode": audit.get("position_mode") or "queued",
-            "agreement": audit.get("agreement") or {}, "queue": audit.get("queue") or {},
+            "reads_per_phrase": audit.get("reads_per_phrase") or 1, "suspect_reads": audit.get("suspect_reads") or [],
+            "unstable_phrases": audit.get("unstable_phrases") or [],
+            "queue": audit.get("queue") or {},
             "phrases": _count(audit.get("positions"), ("ranking", "not_ranking")),
             "pages": _count((audit.get("technical") or {}).get("pages"), (MEASURED,))}
 
@@ -1630,6 +1719,7 @@ def pending_facts(pending: dict) -> dict:
     return {"state": "waiting", "sent_at": pending.get("started_at"), "minutes_in_flight": round(_age_minutes(pending), 1),
             "bound_minutes": COLLECT_BOUND_MINUTES, "read_depth": pending.get("read_depth") or POSITION_DEPTH,
             "position_mode": pending.get("position_mode") or "queued",
+            "reads": {"made": sum(len(t.get("reads") or []) for t in tasks), "wanted": len(tasks) * int(pending.get("reads_per_phrase") or 1)},
             "phrases": {"total": len(tasks), "collected": sum(1 for t in tasks if t.get("collected_at")),
                         "waiting": len(waiting), "not_queued": sum(1 for t in tasks if t.get("row") and not t.get("id"))},
             "queue_cost_usd": round(sum(float(t.get("cost") or 0) for t in tasks), 6),

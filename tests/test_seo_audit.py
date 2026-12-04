@@ -45,7 +45,7 @@ def _src(*parts) -> str:
 
 
 def serp(*rows):
-    return [{"position": n, "type": kind, "domain": domain, "url": f"https://{domain}/p", "title": f"{domain} title"}
+    return [{"position": n, "type": kind, "domain": domain, "url": f"https://{domain}/p", "title": f"{domain} כותרת"}
             for n, kind, domain in rows]
 
 
@@ -90,7 +90,8 @@ class Base(unittest.TestCase):
                    (sa, "_own_hosts", lambda cid, domain, pages: {"main": domain, "own": [domain], "rows": []}),
                    (sa, "_store_held", lambda cid, audit: self.store.__setitem__(f"held:{cid}", audit)),
                    # these tests are the QUEUED way of reading; the live way and the agreement check: class LiveMode below
-                   (sa, "_position_mode", lambda: "queued"), (sa, "_pick", lambda words: []),
+                   # ...read ONCE a phrase: the plumbing. Three reads and the decision from them: class ThreeReads below
+                   (sa, "_position_mode", lambda: "queued"), (sa, "READS_PER_PHRASE", 1), (sa, "READ_GAP_MINUTES", 0),
                    (seo_report, "coverage", lambda cid: {"readable": True, "covered": True}),
                    (dfs, "enabled", lambda: True), (dfs, "queue_positions", self.queue), (dfs, "collect_positions", self.collected),
                    (dfs, "page_check", self.page_check), (dfs, "summary", self.summary),
@@ -1131,23 +1132,38 @@ class TheOwnersSample(unittest.TestCase):
         self.assertEqual(client_speech.find(html.split("</div>", 1)[1], "he"), [])
 
 
-class LiveMode(Base):
-    """Positions read LIVE, stage by stage in the background; the agreement check; an unreliable audit is held."""
+class LiveBase(Base):
+    """The live way of reading, with the vendor's answers in the test's hands. No tests of its own."""
 
     def setUp(self):
         super().setUp()
-        patches = [(sa, "_position_mode", lambda: "live"), (sa, "_live_depth", lambda cid: 10), (sa, "_pick", lambda words: list(words)[:2]),
-                   (dfs, "live_positions", self.live)]
+        self.sequence = {}                            # phrase -> the answers of its reads, one after the other
+        patches = [(sa, "_position_mode", lambda: "live"), (sa, "_live_depth", lambda cid: 10), (dfs, "live_positions", self.live)]
         self.saved[0:0] = [(module, name, getattr(module, name)) for module, name, _ in patches]     # restored last
         for module, name, value in patches:
             setattr(module, name, value)
 
     def live(self, phrase, lang="he", client_id=None, depth=10):
         self.calls.append(("live", phrase, client_id, depth))
-        answer = self.serps[phrase]
+        answer = self.sequence[phrase].pop(0) if self.sequence.get(phrase) else self.serps[phrase]
         if isinstance(answer, Exception):
             raise answer
         return {"cost": 0.002, "rows": answer}
+
+    def lives(self, phrase=None):
+        return [c for c in self.calls if c[0] == "live" and (phrase is None or c[1] == phrase)]
+
+    def finished(self, looks=12):
+        """Look until the audit is finished (each look is one run of the scheduler's job)."""
+        for _ in range(looks):
+            got = sa.collect(27)
+            if got["state"] == "complete":
+                return got["audit"]
+        self.fail("the audit did not finish")
+
+
+class LiveMode(LiveBase):
+    """Positions read LIVE, stage by stage in the background; an unreliable audit is held."""
 
     def test_live_is_the_default_and_the_mode_is_a_setting(self):
         from core import admin_service
@@ -1177,20 +1193,20 @@ class LiveMode(Base):
 
     def test_nothing_is_read_at_sending_and_the_finish_is_a_later_look(self):
         pending = sa.start(27)
-        self.assertEqual([c for c in self.calls if c[0] == "live"], [])                    # the request that sends reads nothing
+        self.assertEqual(self.lives(), [])                                                 # the request that sends reads nothing
         self.assertEqual((pending["position_mode"], pending["read_depth"]), ("live", 10))
         self.assertTrue(all(not t.get("row") and t["sent"]["resolve_goto_urls"] is True and t["sent"]["method"] == "live" for t in pending["tasks"]))
         first = sa.collect(27)
         self.assertEqual(first["state"], "waiting")                                       # the reads were made; finishing is the next look
-        self.assertEqual(len([c for c in self.calls if c[0] == "live"]), 4)
-        self.assertEqual({c[2] for c in self.calls if c[0] == "live"}, {27})                # under the client's own ceilings
+        self.assertEqual(len(self.lives()), 4)
+        self.assertEqual({c[2] for c in self.lives()}, {27})                               # under the client's own ceilings
         second = sa.collect(27)
         self.assertEqual(second["state"], "complete")
         audit = second["audit"]
         self.assertEqual((audit["position_mode"], audit["read_depth"]), ("live", 10))
         rows = {r["phrase"]: r for r in audit["positions"]}
         self.assertEqual((rows[PHRASES[1]]["state"], rows[PHRASES[1]]["position"], rows[PHRASES[1]]["depth"]), ("ranking", 1, 10))
-        self.assertEqual(len([c for c in self.calls if c[0] == "live"]), 4)                 # no phrase is read twice
+        self.assertEqual(len(self.lives()), 4)
 
     def test_one_look_reads_for_a_bounded_time_and_always_at_least_one(self):
         saved, sa.LIVE_STAGE_SECONDS = sa.LIVE_STAGE_SECONDS, -1
@@ -1198,7 +1214,7 @@ class LiveMode(Base):
             sa.start(27)
             for expected in (1, 2, 3, 4):
                 self.assertEqual(sa.collect(27)["state"], "waiting")
-                self.assertEqual(len([c for c in self.calls if c[0] == "live"]), expected)
+                self.assertEqual(len(self.lives()), expected)
             self.assertEqual(sa.collect(27)["state"], "complete")
         finally:
             sa.LIVE_STAGE_SECONDS = saved
@@ -1206,70 +1222,19 @@ class LiveMode(Base):
     def test_a_read_our_ceiling_stopped_closes_its_phrase_and_is_not_sent_again(self):
         self.serps[PHRASES[2]] = budget.NotSent("daily_cap", "x")
         sa.start(27)
-        sa.collect(27)
-        audit = sa.collect(27)["audit"]
-        row = {r["phrase"]: r for r in audit["positions"]}[PHRASES[2]]
+        row = {r["phrase"]: r for r in self.finished()["positions"]}[PHRASES[2]]
         self.assertEqual((row["state"], row["detail"]), ("not_sent", "daily_cap"))
-        self.assertEqual(len([c for c in self.calls if c[0] == "live" and c[1] == PHRASES[2]]), 1)
+        self.assertEqual(len(self.lives(PHRASES[2])), 1)
 
     def test_the_client_inside_another_element_is_a_note_beside_the_position(self):
         self.serps[PHRASES[3]] = [{"type": "ai_overview", "position": 1, "absolute": 1, "domain": None, "url": None,
                                    "inside": [{"type": "ai_overview_reference", "in": "references", "domain": "noa-shoes.co.il", "url": "https://noa-shoes.co.il/x"}]},
                                   {"type": "organic", "position": 1, "absolute": 2, "domain": "bigshoes.co.il", "url": "https://bigshoes.co.il/p", "title": "t"}]
         sa.start(27)
-        sa.collect(27)
-        row = {r["phrase"]: r for r in sa.collect(27)["audit"]["positions"]}[PHRASES[3]]
+        row = {r["phrase"]: r for r in self.finished()["positions"]}[PHRASES[3]]
         self.assertEqual(row["state"], "not_ranking")                                      # inside an element is never a position
         self.assertEqual([(e["type"], e["as"]) for e in row["in_other_elements"]], [("ai_overview", "references")])
         self.assertEqual(row["serp"]["types"], {"ai_overview": 1, "organic": 1})
-
-    def test_two_phrases_are_read_both_ways_and_agree(self):
-        sa.start(27)
-        self.assertEqual([c[1] for c in self.calls if c[0] == "serp"], PHRASES[:2])        # the other way: the queue, ten deep
-        self.assertEqual({c[4] for c in self.calls if c[0] == "serp"}, {10})
-        sa.collect(27)
-        agreement = sa.collect(27)["audit"]["agreement"]
-        self.assertEqual((agreement["mode"], agreement["checked"], agreement["differ"]), ("live", 2, []))
-        self.assertEqual(agreement["rows"][0]["live"], agreement["rows"][0]["queued"])
-        self.assertEqual(self.alerts, [])
-
-    def test_reads_that_differ_are_told_to_the_owner_with_both_lists(self):
-        real = self.collected
-
-        def other(task_id, client_id=None):
-            got = real(task_id, client_id)
-            if task_id == "task-" + PHRASES[0]:
-                got = {"ready": True, "rows": serp(*[(n, "organic", f"{c}.pinterest.com") for n, c in enumerate(("jp", "kr", "fr", "dk", "tr"), 1)])}
-            return got
-        dfs.collect_positions = other
-        sa.start(27)
-        sa.collect(27)
-        audit = sa.collect(27)["audit"]
-        self.assertEqual(audit["agreement"]["differ"], [PHRASES[0]])
-        row = audit["agreement"]["rows"][0]
-        self.assertEqual((row["live"][0], row["queued"][0]), ("bigshoes.co.il", "jp.pinterest.com"))
-        self.assertEqual(len(self.alerts), 1)
-        self.assertIn("bigshoes.co.il", self.alerts[0])
-        self.assertIn("jp.pinterest.com", self.alerts[0])
-        from core import seo_review
-        self.assertEqual(seo_review.reads_disagree(audit), [])                            # live mode: told, not held
-        reasons = seo_review.reads_disagree(dict(audit, position_mode="queued"))           # queued mode: the review fails
-        self.assertEqual(len(reasons), 1)
-        self.assertIn("jp.pinterest.com", reasons[0])
-        self.assertIn("reads_disagree", {r["check"] for r in seo_review.checks(None, dict(audit, position_mode="queued"))})
-
-    def test_a_queued_read_that_is_not_back_does_not_hold_the_audit_open(self):
-        self.not_ready[PHRASES[0]] = (40602, "Task In Queue.")
-        sa.start(27)
-        sa.collect(27)
-        self.assertEqual(sa.collect(27)["state"], "waiting")
-        now = sa._now()
-        saved, sa._now = sa._now, lambda: now + timedelta(minutes=sa.AGREEMENT_WAIT_MINUTES + 1)
-        try:
-            audit = sa.collect(27)["audit"]
-        finally:
-            sa._now = saved
-        self.assertEqual([r["state"] for r in audit["agreement"]["rows"]], ["not_checked", "agree"])
 
     def test_an_audit_read_before_the_way_was_recorded_is_held_from_the_client_and_from_uri(self):
         legacy = {"client_id": 27, "domain": "noa-shoes.co.il", "language": "he", "built_at": "2026-12-04T15:32:00+00:00",
@@ -1284,16 +1249,14 @@ class LiveMode(Base):
                       _src("core", "api_server.py").split("def client_seo_audit_view(", 1)[1].split("\n@app.", 1)[0])
         # a new audit replaces it: shown again, and the held positions are no baseline for "movement"
         sa.start(27)
-        sa.collect(27)
-        sa.collect(27)
+        self.finished()
         self.assertEqual(sa.held_reason(self.store[27]), "")
         self.assertTrue(sa.client_view(27)["has_audit"])
         self.assertEqual(len(self.store[27]["history"]), 1)
 
     def test_the_owner_can_hold_and_release_an_audit(self):
         sa.start(27)
-        sa.collect(27)
-        sa.collect(27)
+        self.finished()
         self.assertTrue(sa.client_view(27)["has_audit"])
         self.assertEqual(sa.hold(27, note="rechecking")["reason"], "measurement_unreliable")
         self.assertFalse(sa.client_view(27)["has_audit"])
@@ -1303,12 +1266,188 @@ class LiveMode(Base):
         self.assertIn('@app.post("/api/admin/seo-audit/hold/{client_id}", dependencies=_admin_only)', _src("core", "api_server.py"))
         self.assertIn("load_admin_key", _src("scripts", "seo_audit_hold.sh"))
 
-    def test_the_method_records_the_documented_case(self):
+
+PINS = [(n, "organic", f"{c}.pinterest.com") for n, c in enumerate(("jp", "kr", "fr", "dk", "tr", "ru", "www", "il"), 1)]
+CLIENT = "noa-shoes.co.il"
+
+
+def page(*domains):
+    return serp(*[(n, "organic", d) for n, d in enumerate(domains, 1)])
+
+
+class SuspectReads(LiveBase):
+    """The plausibility check on every single read: a read that does not look like the page gives no position."""
+
+    def test_the_documented_case_country_subdomains_of_one_platform(self):
+        doubt = sa.suspect_reason(serp(*PINS), "ציור על נעליים")
+        self.assertEqual((doubt["reason"], doubt["site"], doubt["share"]), ("one_site_many_subdomains", "pinterest.com", "8 of 8"))
+        real = page("shoetz.online", "instagram.com", "tap-air.co.il", "shin-se-kai.co.il", "pinterest.com")
+        self.assertEqual(sa.suspect_reason(real, "ציור על נעליים"), {})                     # the real page passes
+        self.assertEqual(sa.suspect_reason(page(*["bigshoes.co.il"] * 6), "נעלי כלה"), {})  # one site, one host: not this fault
+
+    def test_titles_that_are_not_in_the_language_of_the_phrase(self):
+        rows = [{"position": n, "type": "organic", "domain": f"site{n}.com", "url": f"https://site{n}.com/", "title": "Custom painted sneakers"}
+                for n in range(1, 7)]
+        self.assertEqual(sa.suspect_reason(rows, "ציור על נעליים")["reason"], "titles_not_in_query_language")
+        self.assertEqual(sa.suspect_reason(rows, "custom sneakers"), {})                    # Latin letters do not tell one language from another
+        rows[0]["title"] = rows[1]["title"] = rows[2]["title"] = "ציור על נעליים"
+        self.assertEqual(sa.suspect_reason(rows, "ציור על נעליים"), {})                     # half in Hebrew is a page a Hebrew search can show
+        self.assertEqual(sa.suspect_reason(rows[:3], "ציור על נעליים"), {})                 # too few results say nothing
+
+    def test_a_suspect_read_gives_no_position_no_table_and_reaches_the_owner(self):
+        self.serps[PHRASES[0]] = serp(*PINS)
+        sa.start(27)
+        audit = self.finished()
+        row = {r["phrase"]: r for r in audit["positions"]}[PHRASES[0]]
+        self.assertEqual((row["state"], row["detail"]), ("suspect", "one_site_many_subdomains"))
+        self.assertNotIn("position", row)
+        self.assertNotIn("page_one", row)                                                  # no first-page table, nobody "above"
+        self.assertFalse([a for a in audit["page_one"]["platforms"] if a["domain"] == "pinterest.com"])
+        self.assertEqual([(s["phrase"], s["reason"]) for s in audit["suspect_reads"]], [(PHRASES[0], "one_site_many_subdomains")])
+        self.assertEqual(sa.run_facts(audit)["suspect_reads"], audit["suspect_reads"])     # the owner's run report
+        self.assertTrue(any("SUSPECT" in a and "jp.pinterest.com" in a for a in self.alerts))
+        cells = {r["cells"][0]: r["cells"][3] for r in sa.client_view(27)["sections"][0]["rows"]}
+        self.assertEqual(cells[PHRASES[0]], sa.t("st_error", "he"))                         # the client is told no position, never a wrong one
+
+
+class ThreeReads(LiveBase):
+    """One read cannot be trusted: every phrase is read three times, spread over the run, and decided from them."""
+
+    A = ("bigshoes.co.il", "bridal.co.il", "mag.co.il", "wed.co.il", "forum.co.il")          # one variant of the page
+    B = ("easy.co.il", "reddit.com", "nike.com", "blog-a.co.il", "x.co.il")                   # another variant, no client
+
+    def setUp(self):
+        super().setUp()
+        self.saved[0:0] = [(sa, "READS_PER_PHRASE", sa.READS_PER_PHRASE)]
+        sa.READS_PER_PHRASE = 3
+
+    def with_client(self, at):
+        hosts = list(self.A)
+        return page(*hosts[:at - 1], *([CLIENT] if at <= 5 else []), *hosts[at - 1:], *([CLIENT] if at > 5 else []))
+
+    def row(self, audit, phrase=None):
+        return {r["phrase"]: r for r in audit["positions"]}[phrase or PHRASES[0]]
+
+    def test_each_phrase_is_read_three_times_spread_over_the_run_never_back_to_back(self):
+        sa.start(27)
+        audit = self.finished()
+        order = [c[1] for c in self.lives()]
+        self.assertEqual(len(order), 12)
+        for n in range(0, 12, 4):
+            self.assertEqual(sorted(order[n:n + 4]), sorted(PHRASES))                        # a round over every phrase, then the next round
+        self.assertTrue(all(a != b for a, b in zip(order, order[1:])))
+        self.assertEqual({len(r["reads"]) for r in audit["positions"]}, {3})                 # all three are stored
+        self.assertEqual(audit["reads_per_phrase"], 3)
+
+    def test_a_phrase_is_not_read_again_before_the_gap_has_passed(self):
+        saved_gap, sa.READ_GAP_MINUTES = sa.READ_GAP_MINUTES, 5
+        now = sa._now()
+        saved_now = sa._now
+        try:
+            sa._now = lambda: now
+            sa.start(27)
+            sa.collect(27)
+            self.assertEqual(len(self.lives()), 4)                                          # one read each
+            self.assertEqual(sa.collect(27)["state"], "waiting")
+            self.assertEqual(len(self.lives()), 4)                                          # too soon: nothing is read
+            sa._now = lambda: now + timedelta(minutes=6)
+            sa.collect(27)
+            self.assertEqual(len(self.lives()), 8)
+        finally:
+            sa._now, sa.READ_GAP_MINUTES = saved_now, saved_gap
+
+    def test_two_reads_that_agree_decide_and_the_position_is_their_median(self):
+        # the documented shape: two reads show one page (the client 2nd and 4th), the third shows another page without it
+        self.sequence[PHRASES[0]] = [self.with_client(2), page(*self.B), self.with_client(4)]
+        sa.start(27)
+        row = self.row(self.finished())
+        self.assertEqual((row["state"], row["position"]), ("ranking", 4))                    # of two, the worse one
+        self.assertEqual((row["decided"]["agreeing"], row["decided"]["of"], row["decided"]["positions"]), (2, 3, [2, 4]))
+        self.assertEqual([r["state"] for r in row["reads"]], ["ranking", "not_ranking", "ranking"])
+        self.assertNotIn("easy.co.il", [p["domain"] for p in row["page_one"]])              # the table is the agreeing page's
+
+    def test_three_reads_that_agree_give_the_middle_position(self):
+        self.sequence[PHRASES[0]] = [self.with_client(1), self.with_client(3), self.with_client(2)]
+        sa.start(27)
+        row = self.row(self.finished())
+        self.assertEqual((row["position"], row["decided"]["agreeing"], row["decided"]["positions"]), (2, 3, [1, 2, 3]))
+
+    def test_reads_that_agree_the_client_is_not_there(self):
+        self.sequence[PHRASES[0]] = [page(*self.B), self.with_client(2), page(*self.B)]
+        sa.start(27)
+        row = self.row(self.finished())
+        self.assertEqual((row["state"], row["decided"]["agreeing"]), ("not_ranking", 2))
+        self.assertNotIn("position", row)
+
+    def test_no_two_reads_agree_the_phrase_is_unstable_and_has_no_position(self):
+        self.sequence[PHRASES[0]] = [self.with_client(2), page(*self.B), page("a.co.il", "b.co.il", "c.co.il", "d.co.il", "e.co.il")]
+        sa.start(27)
+        audit = self.finished()
+        row = self.row(audit)
+        self.assertEqual((row["state"], row["detail"]), ("unstable", "no_two_reads_agree"))
+        self.assertNotIn("position", row)
+        self.assertNotIn("page_one", row)
+        self.assertEqual(len(row["reads"]), 3)                                             # the three reads are kept
+        self.assertEqual([u["phrase"] for u in audit["unstable_phrases"]], [PHRASES[0]])
+        self.assertEqual(len(audit["unstable_phrases"][0]["reads"]), 3)
+        self.assertEqual(sa.run_facts(audit)["unstable_phrases"], audit["unstable_phrases"])   # the owner's run report
+        self.assertTrue(any("UNSTABLE" in a and "easy.co.il" in a for a in self.alerts))
+        cells = {r["cells"][0]: r["cells"][3] for r in sa.client_view(27)["sections"][0]["rows"]}
+        self.assertEqual(cells[PHRASES[0]], sa.t("st_error", "he"))                         # no position is reported
+
+    def test_a_suspect_read_does_not_count_toward_agreement(self):
+        self.sequence[PHRASES[0]] = [serp(*PINS), self.with_client(3), self.with_client(3)]
+        sa.start(27)
+        audit = self.finished()
+        row = self.row(audit)
+        self.assertEqual((row["state"], row["position"], row["decided"]["agreeing"]), ("ranking", 3, 2))
+        self.assertEqual([(s["phrase"], s["phrase_state"]) for s in audit["suspect_reads"]], [(PHRASES[0], "ranking")])
+        # two suspect reads that "agree" with each other decide nothing
+        self.flight.clear()
+        self.store.clear()
+        self.sequence[PHRASES[0]] = [serp(*PINS), serp(*PINS), self.with_client(3)]
+        sa.start(27)
+        self.assertEqual(self.row(self.finished())["state"], "unstable")
+        # all three suspect: the phrase says so
+        self.flight.clear()
+        self.store.clear()
+        self.sequence[PHRASES[0]] = [serp(*PINS), serp(*PINS), serp(*PINS)]
+        sa.start(27)
+        self.assertEqual(self.row(self.finished())["state"], "suspect")
+
+    def test_the_queued_way_reads_three_times_too_one_after_the_other_comes_back(self):
+        sa._position_mode = lambda: "queued"
+        sa.start(27)
+        posted = lambda: len([c for c in self.calls if c[0] == "serp" and c[1] == PHRASES[0]])
+        self.assertEqual(posted(), 1)
+        self.assertEqual(sa.collect(27)["state"], "waiting")
+        self.assertEqual(posted(), 2)                                                       # the next is posted when one is back
+        self.assertEqual(sa.collect(27)["state"], "waiting")
+        self.assertEqual(posted(), 3)
+        audit = sa.collect(27)["audit"]
+        self.assertEqual(posted(), 3)
+        self.assertEqual({len(r["reads"]) for r in audit["positions"]}, {3})
+        self.assertEqual(self.row(audit, PHRASES[1])["position"], 1)
+
+    def test_this_replaced_the_agreement_check_between_the_two_ways(self):
+        audit, review = _src("core", "seo_audit.py"), _src("core", "seo_review.py")
+        for gone in ("agreement_start", "agreement_look", "build_agreement", "AGREEMENT_PHRASES"):
+            self.assertNotIn(gone, audit)
+        self.assertNotIn("reads_disagree", review)
+        self.assertEqual(sa.READS_PER_PHRASE, 3)
+        self.assertEqual(_src("core", "seo_audit.py").count("READS_PER_PHRASE = 3"), 1)
+
+    def test_the_method_records_the_case_and_claims_nothing_proven(self):
         method = _src("docs", "SEO-METHOD.md")
         self.assertIn("**Position is the place among the organic results.**", method)
-        self.assertIn("2026-12-05", method)
+        self.assertIn("A single read of a phrase cannot be trusted", method)
+        self.assertIn("נעל בעיצוב אישי", method)
         self.assertIn("ציור על נעליים", method)
-        self.assertIn("standard queue", method)
+        self.assertIn("נעלי אנימה", method)
+        self.assertIn("easy.co.il", method)
+        self.assertNotIn("and the live read did.", method)
+        self.assertNotIn("is proven reliable", method.replace("No way of reading is proven reliable", ""))
+        self.assertIn("Design, not built: Search Console as an independent second source", method)
 
 
 if __name__ == "__main__":

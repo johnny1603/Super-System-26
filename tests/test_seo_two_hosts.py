@@ -20,7 +20,7 @@ def _src(*parts) -> str:
 
 
 def results(*domains):
-    return [{"position": i + 1, "type": "organic", "domain": d, "url": f"https://{d}/p{i + 1}", "title": d} for i, d in enumerate(domains)]
+    return [{"position": i + 1, "type": "organic", "domain": d, "url": f"https://{d}/p{i + 1}", "title": f"{d} דף"} for i, d in enumerate(domains)]
 
 
 def visit(pages):
