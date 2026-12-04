@@ -11,9 +11,12 @@ skips these keys so they never leak into the global settings screen.
 Defaults are by TIER, decided at read time from clients.billing_exempt:
 - paying clients keep every brake that existed before (weekly article cap,
   package check, repeat-topic block, scheduled "auto articles");
-- billing-exempt clients are Johnny's own accounts: no weekly cap, no package
-  check, a repeat topic is a note rather than a refusal, and nothing is ever
-  written on a schedule — only on a request in chat.
+- billing-exempt clients are Johnny's own accounts: no weekly cap, a repeat
+  topic is a note rather than a refusal, and nothing is ever written on a
+  schedule — only on a request in chat. THE PACKAGE CHECK IS ON FOR THEM TOO
+  (the owner, 2026-12-05): an internal account is a billing exemption, never a
+  gate exemption. Articles are the core of the organic product; an account
+  that skips the check never rehearses it.
 
 Readers never raise: a failed read falls back to the tier defaults, and a
 failed TIER read falls back to the paying (stricter) defaults — fail closed.
@@ -33,7 +36,7 @@ FIELDS = {
         "type": "int_or_none", "paying": 2, "exempt": None, "min": 0, "max": 50,
         "label_he": "מכסת מאמרים שבועית (ריק = ללא הגבלה)"},
     "article_package_check": {
-        "type": "bool", "paying": True, "exempt": False,
+        "type": "bool", "paying": True, "exempt": True,
         "label_he": "בדיקת חבילה לפני טיוטה מהצ׳אט"},
     "article_block_repeat_topic": {
         "type": "bool", "paying": True, "exempt": False,
