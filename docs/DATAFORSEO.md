@@ -38,9 +38,10 @@ So the audit reads positions through **the vendor's queue** (`queue_positions` â
 - the results are collected later with a free look (`/serp/google/organic/task_get/regular/<id>`); documented
   turnaround about 5 minutes on average, target 45 minutes; results are kept 30 days.
 
-**2026-12-05: the queue is no longer how an audit reads positions.** For the same checked address the standard
-queue returned results that did not match the real page, and the live read did (the documented case is in
-docs/SEO-METHOD.md). An audit now reads LIVE by default (`seo_audit_position_mode`), ten results deep, look by look
+**2026-12-05: no way of reading is proven reliable, and one read of a phrase cannot be trusted.** The same checked
+address at the same time returned different pages, whatever the way of reading (the documented case is in
+docs/SEO-METHOD.md). Every phrase is now read three times, spread over the run, each read passes a plausibility
+check, and the position is decided from the reads that agree. An audit now reads LIVE by default (`seo_audit_position_mode`), ten results deep, look by look
 in the background. The wrapped links are handled by the request parameter `resolve_goto_urls` - verified in the
 vendor's documentation before use: a boolean of the live endpoints, default false, no charge, "adds up to 40 seconds
 to the turnaround time, with a maximum turnaround time of 260 seconds" (so a live read has its own 150 s disconnect).

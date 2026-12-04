@@ -1066,13 +1066,20 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   its main domain = `technical.two_hosts.outranks_main`, first action of the plan. `core/serp_compare` = the owner's
   small paid comparison (live 10 / queued 10 / queued 100, every element; `scripts/serp_compare.sh`), NOT YET RUN LIVE.
   `tests/test_serp_compare.py`.
-  **AN AUDIT READS POSITIONS LIVE (2026-12-05; the vendor's standard queue returned results that did not match the
-  real page - the documented case is in docs/SEO-METHOD.md).** Setting `seo_audit_position_mode` live|queued (default
+  **NO WAY OF READING POSITIONS IS PROVEN RELIABLE AND ONE READ CANNOT BE TRUSTED (2026-12-05, docs/SEO-METHOD.md:
+  the same checked address at the same time returned different pages, whatever the way) - never write that one is.**
+  EVERY phrase is read `READS_PER_PHRASE` (3) times, spread over the run (`READ_GAP_MINUTES`), all stored on the row
+  (`reads`); `seo_audit.decide`: two reads with the same first-five organic hosts (as a set) = the median of the
+  places they found the client; none agree = `unstable`, no position, `audit.unstable_phrases` + owner alert. Every
+  single read passes `seo_audit.suspect_reason` (most first organic results = subdomains of one site, or titles not
+  in the phrase's script): a SUSPECT read never counts toward agreement (`audit.suspect_reads`). The old two-phrase
+  agreement check between the ways is gone. Search Console as a second source is
+  DESIGNED in docs/SEO-METHOD.md, not built.
+  **AN AUDIT READS POSITIONS LIVE by default (2026-12-05).** Setting `seo_audit_position_mode` live|queued (default
   live), `seo_audit_live_depth` auto|10|20|30|100 (auto = first audit of a client 100 deep, later ones 30). Live = nothing read at sending; `read_live` reads look by look in
   `seo-audit-collect` (LIVE_STAGE_SECONDS, at least one a look) and the finishing stage is a LATER look. A live read
   sends `resolve_goto_urls` (verified in the vendor's docs; free) and a still-wrapped link is named by its displayed
-  address. Agreement check: 2 random phrases read both ways (`audit.agreement`); differ = owner alert with both lists,
-  and a failed review when the audit stands on the queue (`seo_review.reads_disagree`). An audit with no
+  address. An audit with no
   `position_mode` (all before this date) or one the owner held (`seo_audit.hold`, `scripts/seo_audit_hold.sh`) is HELD:
   `held_reason` - no client view, no `prompt_block`, no content-plan positions, no research arena. Never run live.
 - **A client page never waits for a third party (2026-12-05, docs/PAGE-SPEED.md)**: `core/stored_read.read` returns the

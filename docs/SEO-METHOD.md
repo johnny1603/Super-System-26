@@ -90,8 +90,7 @@ reads it against this document and asks: would a senior SEO sign this? It fails 
 5. duplicate variants;
 6. a recommendation the system cannot execute on this site;
 7. a figure without a source and an Israel-time timestamp;
-8. a phrase that entered the audit because the site already appears for it, and came back as not in the results;
-9. in an audit read through the queue: a phrase read both ways whose first five organic hosts differ.
+8. a phrase that entered the audit because the site already appears for it, and came back as not in the results.
 
 A failed review blocks release and alerts the owner with the reasons. A review that could not run is a failed review.
 
@@ -112,26 +111,46 @@ beside the position (`in_other_elements`). It is never a position and never turn
 One function decides where the client stands in a results page - `seo_audit.locate` - for the queued audit, the live
 check and the owner's comparison alike, and it looks for every host of the client.
 
-**The documented case, 2026-12-05.** For the phrase "ציור על נעליים" the owner opened in his own browser the exact
-address the vendor reported as checked (google.co.il, Hebrew, Israel, the same location parameter). The real page's
-organic order was: shoetz.online, instagram.com, tap-air.co.il, shin-se-kai.co.il, pinterest.com (one result), with
-an AI overview, an images strip and sponsored products on the page. The LIVE read had that structure and put the
-client 4th among the organic results. The vendor's STANDARD QUEUE, for the same checked address and the same request
-(google.co.il, he, location 2376, desktop), returned eight country subdomains of pinterest. So: on that day the
-vendor's standard queue returned results that did not match the real page, and the live read did.
+**The documented case, 2026-12-05. No way of reading is proven reliable. A single read of a phrase cannot be trusted.**
+
+The owner's comparison read three phrases three ways at the same time (live, the standard queue, the high-priority
+queue; started 2026-12-04 21:39 Israel time), each time for the same checked address the vendor reported
+(google.co.il, Hebrew, Israel). He compared them with the real page, opened at that address in a clean private
+browser session, not signed in.
+
+- "נעל בעיצוב אישי": the same checked address at the same time returned TWO DIFFERENT PAGES. The standard queue
+  returned instagram.com/shoetz_, shoetz.online, shin-se-kai.co.il at 3, tap-air.co.il at 4 - what a real user sees.
+  The live read and the high-priority queue returned easy.co.il three times, reddit, nike, without the client.
+- "ציור על נעליים": all three returned country subdomains of pinterest. The real page shows Israeli sites
+  (shoetz.online, tap-air.co.il, shin-se-kai.co.il) and one pinterest result. All three were wrong.
+- "נעלי אנימה": all three roughly agree: the client in the first three, its same-name host at 6 to 7. (The queued
+  audit of 2026-12-04 had stored 54 for it.)
+
+So the problem is not live against queued. The vendor sometimes returns the real Israeli page and sometimes another
+variant of it, whatever the way of reading. Reads that agree with each other can still both be wrong (the second
+phrase).
 
 What follows from it:
+- EVERY PHRASE IS READ THREE TIMES, spread over the run and never back to back (`seo_audit.READS_PER_PHRASE`,
+  `READ_GAP_MINUTES`). All three reads are stored.
+- THE POSITION IS DECIDED FROM THE THREE (`seo_audit.decide`). When at least two reads show the same hosts in the first
+  five organic places (as a set), the client's position is the median of the places those agreeing reads found it
+  (of two, the worse one); when they agree and most of them did not find the client, it is "not found". When no two
+  reads agree the phrase is UNSTABLE: no position is reported, the three reads are kept, and it appears in the owner's
+  run report.
+- THE PLAUSIBILITY CHECK (`seo_audit.suspect_reason`), on every single read, at no cost: a read is SUSPECT when most
+  of its first organic results are different subdomains of one site, or when the phrase is written in Hebrew, Arabic
+  or Cyrillic and most of the first organic titles hold no letter of that script. A suspect read gives no position
+  and does NOT count toward agreement; it reaches the owner in the run report with its reason and its first hosts.
+  The check catches the fault that was seen. It does not make a read that passes it true.
+- This replaced the check that read two phrases both ways: agreement between two ways of reading proves nothing.
 - An audit reads positions LIVE by default. The way is a setting (`seo_audit_position_mode`: live or queued). The depth of a
   live read (`seo_audit_live_depth`): a client's first audit is the baseline and reads 100 deep, every later audit
-  30 deep, unless the owner sets 10, 20, 30 or 100 for all. Queued does not become the default again until a queued
-  way is shown to match the real page.
+  30 deep, unless the owner sets 10, 20, 30 or 100 for all. Live stays the default; it is not proven better than the queue.
 - Live reads are background work, stage by stage, under the same ceilings as every paid call. Each asks the vendor to
   resolve Google's wrapped links (`resolve_goto_urls`, verified in the vendor's documentation: a live parameter,
   default false, no charge, up to 40 seconds more); a link that stays wrapped is named by its displayed address, and
   the row says so.
-- THE AGREEMENT CHECK: in every audit two phrases chosen at random are read both ways, ten deep. When the same hosts
-  do not hold the first five organic places, the owner is told with both lists. An audit whose positions stand on the
-  queued read fails the review for it; in live mode it is told and does not hold the audit.
 - An audit read before the way of reading was recorded (every audit until 2026-12-05) is HELD, "measurement
   unreliable": no client is shown it and no agent quotes a position from it, until a new audit replaces it. Its
   positions are no baseline for movement.
@@ -149,6 +168,44 @@ How the results are read (the vendor's documentation and pricing page, read 2026
 
 A host of the client that stands above its main domain is the top technical issue: the first action of the 90-day
 plan, marked "the system cannot do it" on a site where the system cannot create redirects.
+
+## Design, not built: Search Console as an independent second source
+
+Nothing below exists in the code. It is the design for the day a client connects Search Console.
+
+What it gives that the results reads cannot: a position measured by the search engine itself, from real searches, for
+the client's own pages. It is the only source that does not pass through the vendor.
+
+What is read, per phrase of the audit: the average position, the impressions and the clicks of that exact query, for
+searches from Israel, over the 28 days that end three days before the audit (the last days of the data are not yet
+final). One read per host of the client that has a property: a host with no property (a platform address, say) is
+"not measured" there, never zero.
+
+Why the two numbers are not the same thing, and are never shown as one:
+- ours is the place among the organic results at one moment, from one place, on a desktop, not signed in;
+- theirs is an average over every search that showed the site: all devices, all places in the country, every day of
+  the window, and it counts the place of the site's topmost result among everything on the page, not among the organic
+  results only. A phrase with few impressions gives an average that means little.
+
+So it is used as a CHECK on our read, never as a replacement for it, and both are stored with their source and time.
+
+When a phrase is flagged (both figures shown to the owner, the phrase not used for "defend" / "quick win" until it is
+read again):
+- only phrases with at least 30 impressions in the window are compared at all; below that the phrase says "too few
+  searches to compare";
+- our read says the first ten and the average position is worse than 20, or the other way round;
+- our read says "not in the results read" (N deep) and the average position is N or better;
+- both are inside the first twenty and differ by more than 5 places; deeper than that, by more than 10;
+- our read says the first ten and there were no impressions at all for a phrase with a measured search volume.
+These thresholds are a first proposal: the first month of real data for one client decides whether they hold.
+
+A read the plausibility check marked suspect is compared too: an average position for that phrase is then the only
+figure shown, labelled as Search Console's, with its window.
+
+What it changes in the audit: the reviewer gets one more check ("the two sources disagree" lists the phrase and both
+figures); the three reads of every phrase stay, but they stop being the only cross-check: they
+are three answers of ONE source. What it does not change: volumes stay Keyword Planner's; who else is on the page stays the
+results read's, since Search Console knows only the client's own site.
 
 ## What "done" means
 
