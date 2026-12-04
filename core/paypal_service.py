@@ -1,6 +1,8 @@
 import base64
 import json
 import os
+import threading
+import time
 from datetime import datetime
 
 import httpx
@@ -12,7 +14,23 @@ PUBLIC_APP_URL = os.environ.get("PUBLIC_APP_URL", "https://app.uallak.com")
 TIMEOUT = 15
 
 
+# The access token is kept in memory until shortly before it expires: every call used to buy a new one first
+# (two round trips where one is enough). Never logged, never stored at rest; a 401 is not retried here.
+_token = {"value": "", "until": 0.0}
+_token_lock = threading.Lock()
+
+
 def _access_token() -> str:
+    with _token_lock:
+        if _token["value"] and time.time() < _token["until"]:
+            return _token["value"]
+    value, seconds = _new_access_token()
+    with _token_lock:
+        _token.update(value=value, until=time.time() + max(0, min(int(seconds or 0), 8 * 3600) - 120))
+    return value
+
+
+def _new_access_token() -> tuple:
     client_id = get_key("PAYPAL_CLIENT_ID")
     client_secret = get_key("PAYPAL_CLIENT_SECRET")
     credentials = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
@@ -27,7 +45,8 @@ def _access_token() -> str:
         timeout=TIMEOUT,
     )
     response.raise_for_status()
-    return response.json()["access_token"]
+    body = response.json()
+    return body["access_token"], body.get("expires_in")
 
 
 def _headers() -> dict:

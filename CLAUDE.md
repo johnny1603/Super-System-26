@@ -1040,6 +1040,14 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `log_communication` for `dashboard_chat*` - a real name gets its button, a known wrong name (`ALIASES`) is replaced by
   the registry's, an invented place is removed, the owner hears once per case. Never write a place name into a server
   line or a prompt: add the place to the registry and carry its mark. `tests/test_destinations.py`.
+- **A client page never waits for a third party (2026-12-05, docs/PAGE-SPEED.md)**: `core/stored_read.read` returns the
+  last value with the time it was read and refreshes ONCE behind the page (memory only; no value yet = `not_measured`,
+  never a guess; a failed refresh keeps the old value under its OLD time). The page draws that time in Israel time
+  beside the value (`storedLine`) - a stored value is never shown as live. Used by the subscription status + charges
+  and the whole Performance page; flows that ACT on a subscription still read live. A new page-load route that needs
+  a vendor goes through it, and is a plain `def` when it blocks. `core/request_timing` times every `/api/` request
+  (owner table: `scripts/page_speed_report.sh`; event-loop lateness beside it). Measurement only - deploy flags stay
+  the owner's. `tests/test_stored_read.py`, `tests/test_request_timing.py`.
 - **No invented number before purchase (2026-11-28, `core/sales_truth.py`)**: uallak holds NO market
   or industry data, so the sales chat cannot state one. `market_reality` and `kpis` no longer exist on
   a proposal; `sales_truth.enforce` (last step of `qa_agent_content._enforce_invariants`, both ship

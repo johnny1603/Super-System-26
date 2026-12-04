@@ -1211,8 +1211,35 @@ def client_change_password(req: ChangePasswordRequest, request: Request, respons
     _set_session_cookie(response, client["id"], result["session_version"])
     return {"success": True}
 
+# What PayPal says about a subscription, for a client PAGE: the last value we read with the time it was read, at once;
+# the next read happens behind it (core/stored_read). A page never waits for PayPal. Flows that ACT on a subscription
+# (upgrade, cancel, closure) keep reading it live.
+PAYPAL_VIEW_SECONDS = 900
+
+def _stored_subscription(subscription_id: str) -> dict:
+    from core import stored_read
+    return stored_read.read(f"paypal_sub:{subscription_id}", lambda: get_subscription_status(subscription_id),
+                            PAYPAL_VIEW_SECONDS, wait_first=False)
+
+def _stored_transactions(subscription_id: str, start: str) -> dict:
+    from core import stored_read
+    return stored_read.read(
+        f"paypal_tx:{subscription_id}",
+        lambda: list_subscription_transactions(subscription_id, start, datetime.now(timezone.utc).isoformat()),
+        PAYPAL_VIEW_SECONDS, wait_first=False)
+
+def _stored_meta(*reads) -> dict:
+    """What a page shows beside stored values: the OLDEST read time among them, whether a read is running behind
+    the page, and `measured` False when any of them has no value yet (shown as not measured, never as empty)."""
+    reads = [r for r in reads if r]
+    times = [r["at"] for r in reads if r.get("at")]
+    oldest = min(times) if times else ""
+    return {"at": oldest, "at_israel": next((r["at_israel"] for r in reads if r.get("at") == oldest), "") if oldest else "",
+            "refreshing": any(r.get("refreshing") for r in reads),
+            "measured": bool(reads) and all(r.get("state") != "not_measured" for r in reads)}
+
 @app.get("/api/dashboard")
-async def dashboard_data(request: Request):
+def dashboard_data(request: Request):   # plain `def`: blocking reads must not hold the event loop
     client_id = _require_session(request)
     client = get_client(client_id)
     if not client:
@@ -1234,13 +1261,11 @@ async def dashboard_data(request: Request):
             subscription_id = (entry.get("result") or {}).get("subscription_id")
             break  # activity is newest-first, so the first match is the most recent checkout
 
-    next_billing_date = None
+    next_billing_date, billing_stored = None, None
     if subscription_id:
-        try:
-            sub_status = get_subscription_status(subscription_id)
-            next_billing_date = sub_status.get("next_billing_time")
-        except Exception as e:
-            print(f"[dashboard] could not fetch live subscription status: {e}")
+        read = _stored_subscription(subscription_id)        # never waits for PayPal
+        next_billing_date = (read.get("value") or {}).get("next_billing_time")
+        billing_stored = _stored_meta(read)
 
     month_start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
     activity_month_count = sum(1 for e in activity if (e.get("created_at") or "") >= month_start)
@@ -1300,6 +1325,8 @@ async def dashboard_data(request: Request):
         "destinations": _destinations_table(),
         "monthly_fee": monthly_fee,
         "next_billing_date": next_billing_date,
+        # when that date was read from the payment provider (a stored value is never shown as live)
+        "billing_stored": billing_stored,
         # Internal no-billing account: the billing UI says so instead of
         # showing an empty fee that looks like missing data
         "billing_exempt": bool(client.get("billing_exempt")),
@@ -1450,9 +1477,15 @@ def client_performance(request: Request):
     # The "ביצועים" page: one status per channel (core/performance — the same
     # resolver future alerts reuse), paid windows, organic keywords. Plain
     # `def`: several platform reads; each is cached by its own reader.
+    # The page never waits for a platform: the last page we built, with the time it was built, and the next build
+    # runs behind it (core/stored_read). No page yet on this instance = `data: None` + `refreshing`, the page asks again.
     client_id = _require_session(request)
-    from core import performance
-    return {"success": True, "data": performance.performance_page(client_id)}
+    from core import performance, stored_read
+    read = stored_read.read(f"performance:{client_id}", lambda: performance.performance_page(client_id),
+                            PERFORMANCE_VIEW_SECONDS, wait_first=False)
+    return {"success": True, "data": read.get("value"), "stored": _stored_meta(read)}
+
+PERFORMANCE_VIEW_SECONDS = 120
 
 @app.get("/api/client/connection-help")
 def client_connection_help(request: Request, lang: str = "he"):
@@ -1789,7 +1822,7 @@ def client_chat_pace(request: Request, lang: str = "he"):
     return {"success": True, "data": task_eta.chat_pace(lang)}
 
 @app.get("/api/client-chat/history")
-async def client_chat_history(request: Request, scope: str = "current", persona: str = "general"):
+def client_chat_history(request: Request, scope: str = "current", persona: str = "general"):
     # scope=current -> the active thread only (bounded by clients.chat_started_at,
     # set by the 'שיחה חדשה' action); scope=all -> full history for browsing.
     # persona selects WHICH conversation: the general concierge or one specialist,
@@ -2113,19 +2146,18 @@ def client_billing(request: Request):
     client = get_client(client_id)
     sub = _client_subscription_info(client_id)
 
-    transactions, next_billing = [], None
+    transactions, next_billing, stored = None, None, None
     if sub["subscription_id"]:
-        try:
-            next_billing = get_subscription_status(sub["subscription_id"]).get("next_billing_time")
-        except Exception as e:
-            print(f"[billing] subscription status failed for client {client_id}: {e}")
-        try:
-            start = sub["checkout_at"] or (datetime.now(timezone.utc) - timedelta(days=365)).isoformat()
-            transactions = list_subscription_transactions(
-                sub["subscription_id"], start, datetime.now(timezone.utc).isoformat()
-            )
-        except Exception as e:
-            print(f"[billing] transactions fetch failed for client {client_id}: {e}")
+        # The same stored read the home page uses (one read serves both), and the charges beside it
+        status = _stored_subscription(sub["subscription_id"])
+        start = sub["checkout_at"] or (datetime.now(timezone.utc) - timedelta(days=365)).isoformat()
+        charges = _stored_transactions(sub["subscription_id"], start)
+        next_billing = (status.get("value") or {}).get("next_billing_time")
+        # None = the charges were not read (said so on the page); [] = read, and there are none
+        transactions = charges.get("value") if charges.get("state") != "not_measured" else None
+        stored = _stored_meta(status, charges)
+    else:
+        transactions = []
 
     return {"success": True, "data": {
         "package": client.get("package", ""),
@@ -2138,6 +2170,7 @@ def client_billing(request: Request):
         "setup_fee_charged": bool(sub["setup_fee"]) and client.get("status") == "active",
         "next_billing": next_billing,
         "transactions": transactions,
+        "stored": stored,
     }}
 
 # ─── First-login interview + login moments + journey (2026-08-02) ────────────
@@ -8226,7 +8259,7 @@ def admin_outreach_export(req: OutreachExportRequest, request: Request):
 # ─── Proactive engagement (suggestions, sales alerts, urgent notifications) ──
 
 @app.get("/api/client/suggestions")
-async def client_suggestions(request: Request):
+def client_suggestions(request: Request):
     client_id = _require_session(request)
     from agents.engagement_agent import get_suggestions
     from core import agent_actions, vendor_names

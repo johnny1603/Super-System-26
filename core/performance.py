@@ -423,16 +423,20 @@ def channel_statuses(client_id: int, _organic: dict = None, _leads: dict = None,
         # Every site has visitors to show — offered with the website, like tracking
         plan[TRAFFIC_CHANNEL] = plan["website_tracking"] or plan["organic_seo"]
     cards = {}
+    # A live connection always counts as in plan; with an unreadable
+    # package nothing is ASSUMED owed (not_in_plan stays neutral)
+    in_plan = {channel: connected_any[channel] or (plan["resolved"] and plan[channel]) or channel == "leads"
+               for channel in channels}
+    # The channels are independent reads (each platform its own): all at once, not one after another
+    from core import parallel
+    read = parallel.gather({channel: resolvers[channel] for channel in channels if in_plan[channel]})
     for channel in channels:
-        # A live connection always counts as in plan; with an unreadable
-        # package nothing is ASSUMED owed (not_in_plan stays neutral)
-        in_plan = connected_any[channel] or (plan["resolved"] and plan[channel]) or channel == "leads"
-        if not in_plan:
+        if not in_plan[channel]:
             cards[channel] = _card("not_in_plan")
             continue
-        try:
-            card = resolvers[channel]()
-        except Exception as e:
+        ok, card = read[channel]
+        if not ok:
+            e = card
             _warn(f"{channel} status failed for client {client_id}: {type(e).__name__}: {str(e)[:300]}",
                   client_id=client_id, channel=channel)
             card = _card("needs_attention", reason="sync_failed", last_checked=_now())

@@ -190,6 +190,7 @@ body {
 }
 .section-title { font-size: 17px; font-weight: 700; }
 .section-sub { font-size: 13px; color: var(--gray); margin-top: 2px; }
+.stored-asof { font-size: 12px; color: var(--gray); margin: 4px 0 8px; }
 
 /* ---------- CONNECTIONS GRID ---------- */
 .conn-grid {
@@ -2178,6 +2179,7 @@ a.media-item:hover { border-color: var(--accent); }
     <div class="stat-card">
       <div class="stat-label" data-i18n="stat_next_billing">חיוב הבא</div>
       <div class="stat-value" id="statNextBilling" style="font-size:19px;">—</div>
+      <div class="stored-asof" id="statNextBillingAsOf"></div>
     </div>
     <div class="stat-card">
       <div class="stat-label" data-i18n="stat_actions">פעולות החודש</div>
@@ -2690,6 +2692,7 @@ a.media-item:hover { border-color: var(--accent); }
       <div class="section-sub" data-i18n="perf_sub">מה שנמדד בפועל בכל ערוץ — בלי הערכות</div>
     </div>
   </div>
+  <div class="stored-asof" id="perfAsOf"></div>
   <div class="conn-grid perf-grid" id="perfChannels"><div class="empty-row" data-i18n="perf_loading">טוען…</div></div>
 
   <!-- The client's OWN conversion types (core/conversion_types): forms,
@@ -4469,6 +4472,10 @@ const DASH_I18N = {
   perf_title: { he:'ביצועים', en:'Performance', fr:'Performance', ar:'الأداء', ru:'Результаты' },
   perf_sub: { he:'מה שנמדד בפועל בכל ערוץ — בלי הערכות', en:'What is actually measured in each channel — no estimates', fr:'Ce qui est réellement mesuré sur chaque canal — sans estimations', ar:'ما يُقاس فعلًا في كل قناة — بلا تقديرات', ru:'То, что реально измерено в каждом канале, — без оценок' },
   perf_loading: { he:'טוען…', en:'Loading…', fr:'Chargement…', ar:'جارٍ التحميل…', ru:'Загрузка…' },
+  stored_as_of: { he:'נכון ל-{t} (שעון ישראל)', en:'As of {t} (Israel time)', fr:'Au {t} (heure d\'Israël)', ar:'حتى {t} (بتوقيت إسرائيل)', ru:'По состоянию на {t} (время Израиля)' },
+  stored_refreshing: { he:'מתעדכן ברקע…', en:'Updating in the background…', fr:'Mise à jour en arrière-plan…', ar:'يُحدَّث في الخلفية…', ru:'Обновляется в фоне…' },
+  stored_first_read: { he:'הנתונים נקראים עכשיו בפעם הראשונה…', en:'Reading the data for the first time…', fr:'Première lecture des données en cours…', ar:'تُقرأ البيانات الآن لأول مرة…', ru:'Данные читаются впервые…' },
+  stored_not_measured: { he:'לא נמדד', en:'Not measured', fr:'Non mesuré', ar:'لم يُقَس', ru:'Не измерено' },
   conv_title: { he:'מה נחשב אצלך תוצאה', en:'What counts as a result for you', fr:'Ce qui compte comme résultat', ar:'ما الذي يُحتسب نتيجة لديك', ru:'Что считается результатом' },
   conv_sub: { he:'לפי הדרך שבה הלקוחות שלך פונים אליך — אפשר לשנות בצ׳אט עם אורי', en:'Based on how your customers reach you — change it in the chat with Uri', fr:'Selon la façon dont vos clients vous contactent — modifiable dans le chat avec Uri', ar:'حسب الطريقة التي يتواصل بها عملاؤك — يمكن تغييره في الدردشة مع أوري', ru:'По тому, как к вам обращаются клиенты — можно изменить в чате с Ури' },
   conv_type_form_submit: { he:'פניות מטפסים', en:'Form enquiries', fr:'Demandes par formulaire', ar:'طلبات عبر النماذج', ru:'Заявки из форм' },
@@ -4771,6 +4778,25 @@ function fmtDate(iso) {
   try { return new Date(iso).toLocaleDateString(uallakI18n.locale(), { day: 'numeric', month: 'long' }); }
   catch (e) { return '—'; }
 }
+// A value we STORED is never shown as live: the time it was read, always in Israel time, beside it.
+function fmtIsrael(iso) {
+  if (!iso) return '';
+  try { return new Date(iso).toLocaleString(uallakI18n.locale(), { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' }); }
+  catch (e) { return ''; }
+}
+function storedLine(meta) {
+  if (!meta) return '';
+  const t = uallakI18n.t, when = fmtIsrael(meta.at);
+  if (!when) return meta.refreshing ? t('stored_first_read') : t('stored_not_measured');
+  return t('stored_as_of', { t: when }) + (meta.refreshing ? ' · ' + t('stored_refreshing') : '');
+}
+// A read is running behind the page: ask again a few times (never a loop without an end)
+const STORED_RETRY = {};
+function storedRetry(name, meta, again) {
+  if (!meta || !meta.refreshing) { STORED_RETRY[name] = 0; return; }
+  STORED_RETRY[name] = (STORED_RETRY[name] || 0) + 1;
+  if (STORED_RETRY[name] <= 6) setTimeout(again, 4000);
+}
 function fmtDateTime(iso) {
   if (!iso) return '';
   try { return new Date(iso).toLocaleString(uallakI18n.locale(), { dateStyle: 'short', timeStyle: 'short' }); }
@@ -4958,6 +4984,7 @@ async function loadDashboard() {
     document.getElementById('statPackage').textContent = pkg || '—';
     document.getElementById('statFee').textContent = d.monthly_fee ? ils(d.monthly_fee) : '—';
     document.getElementById('statNextBilling').textContent = d.next_billing_date ? fmtDate(d.next_billing_date) : '—';
+    document.getElementById('statNextBillingAsOf').textContent = storedLine(d.billing_stored);
     document.getElementById('statActions').textContent = d.activity_month_count != null ? d.activity_month_count : '—';
 
     // Growth-plan timeline derived from join date (month 1-6)
@@ -5128,7 +5155,13 @@ async function loadBilling() {
       </div>
       ${d.setup_fee ? `<div class="billing-row"><span class="billing-label">${t('billing_setup')}</span><span>${ils(d.setup_fee)} ${d.setup_fee_charged ? `<span style="color:var(--green);">${t('billing_paid')}</span>` : `<span style="color:var(--gray);">${t('billing_pending_pay')}</span>`}</span></div>` : ''}
       ${d.next_billing ? `<div class="billing-row"><span class="billing-label">${t('billing_next')}</span><span>${fmtDateTime(d.next_billing)}</span></div>` : ''}
-      ${txRows || `<div class="billing-row"><span class="billing-label">${t('billing_history')}</span><span style="color:var(--gray);">${t('billing_none_yet')}</span></div>`}`;
+      ${txRows || `<div class="billing-row"><span class="billing-label">${t('billing_history')}</span><span style="color:var(--gray);">${d.transactions ? t('billing_none_yet') : t('stored_not_measured')}</span></div>`}
+      ${d.stored ? `<div class="stored-asof">${esc(storedLine(d.stored))}</div>` : ''}`;
+    if (d.next_billing) {
+      document.getElementById('statNextBilling').textContent = fmtDate(d.next_billing);
+      document.getElementById('statNextBillingAsOf').textContent = storedLine(d.stored);
+    }
+    storedRetry('billing', d.stored, loadBilling);
     ['billingSection', 'personalBillingSection'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.innerHTML = billingHtml;
@@ -12948,13 +12981,16 @@ if (uallakI18n.onChange) uallakI18n.onChange(() => { if (viewLoaded.ownership) l
 let PERF_DATA = null;
 const PERF_CHANNEL_ORDER = ['google_ads', 'meta', 'tiktok', 'organic_seo', 'youtube',
                             'website_tracking', 'leads'];
+let PERF_STORED = null;   // when the page's figures were read (core/stored_read) - always drawn above them
 async function loadPerformance() {
-  loadSeoReport();   // the organic report box: its own small read, never blocks the numbers
+  if (!STORED_RETRY.performance) loadSeoReport();   // the organic report box: its own small read, never blocks the numbers (not on a re-ask)
   try {
     const res = await fetch('/api/client/performance', { credentials: 'same-origin' });
     if (res.status === 401) { window.location.href = '/login/'; return; }
     const body = await res.json();
     PERF_DATA = body.success ? body.data : null;
+    PERF_STORED = body.success ? (body.stored || null) : null;
+    storedRetry('performance', PERF_STORED, loadPerformance);
   } catch (e) {
     console.error('performance load failed', e);
     PERF_DATA = null;
@@ -13142,8 +13178,9 @@ function renderPerformance() {
   const chEl = document.getElementById('perfChannels');
   const paidEl = document.getElementById('perfPaid');
   const orgEl = document.getElementById('perfOrganic');
+  document.getElementById('perfAsOf').textContent = PERF_DATA ? storedLine(PERF_STORED) : '';
   if (!PERF_DATA) {
-    chEl.innerHTML = `<div class="empty-row">${esc(t('perf_error'))}</div>`;
+    chEl.innerHTML = `<div class="empty-row">${esc(t(PERF_STORED && PERF_STORED.refreshing ? 'stored_first_read' : 'perf_error'))}</div>`;
     paidEl.innerHTML = ''; orgEl.innerHTML = '';
     return;
   }
