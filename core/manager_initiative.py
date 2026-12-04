@@ -258,6 +258,53 @@ def promise_made(client_id: int, topic: str, from_persona: str, told: str, due_s
     return {"recorded": True, "id": item["id"]}
 
 
+def characterization_owed(client_id: int, from_persona: str, missing: list, now: datetime = None) -> dict:
+    """The organic research of a client with no site cannot start: the client file lacks the characterization
+    (core/seo_newsite, the gate). Recorded here as something the ACCOUNT MANAGER owes - never a form from the
+    specialist - and the owner is told once. One open item at a time.
+    NOT OPENED AUTOMATICALLY YET: the tick ignores this kind (state "owed"), because the manager's own opening of a
+    characterization is not wired - the owner sees the alert and the manager runs it."""
+    now = now or _now()
+    missing = [str(m)[:40] for m in missing or []][:8]
+    with _lock:
+        value = _read(client_id)
+        items = list(value.get("items") or [])
+        for item in items:
+            if item.get("kind") == "characterization" and item.get("state") == "owed":
+                item["missing"] = missing
+                _write(client_id, value)
+                return {"recorded": False, "why": "already_owed", "id": item.get("id")}
+        item = {"id": uuid.uuid4().hex[:12], "kind": "characterization", "topic": "characterization", "from": from_persona or "",
+                "ask": "the deep characterization is missing: " + ", ".join(missing), "missing": missing, "state": "owed",
+                "promised_at": now.isoformat()}
+        value["items"] = (items + [item])[-KEEP:]
+        _write(client_id, value)
+    try:
+        from core import chat_fallback
+        chat_fallback.alert_once(
+            SERVICE_NAME, client_id, "characterization_owed",
+            f"[CHARACTERIZATION OWED] client {client_id} has no site (or a new one) and the organic research cannot start: "
+            f"the client file does not hold {', '.join(missing)}. The account manager runs the characterization with the "
+            f"client; nothing was said to the client by this record.", DEDUP_DAYS)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] characterization alert failed ({type(e).__name__})")
+    return {"recorded": True, "id": item["id"]}
+
+
+def characterization_done(client_id: int, now: datetime = None) -> bool:
+    """The gate passed: the open characterization item is closed. True when one was."""
+    now, closed = now or _now(), False
+    with _lock:
+        value = _read(client_id)
+        for item in value.get("items") or []:
+            if item.get("kind") == "characterization" and item.get("state") == "owed":
+                item.update(state="done", done_at=now.isoformat())
+                closed = True
+        if closed:
+            _write(client_id, value)
+    return closed
+
+
 def promise_kept(client_id: int, topic: str, now: datetime = None) -> bool:
     """The thing reached the client: every open delivery promise on this topic
     is closed. True when one was. A promise already reported broken stays

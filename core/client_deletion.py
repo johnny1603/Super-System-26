@@ -972,7 +972,7 @@ def _settings_keys(ids: list) -> list:
                                      f"seo_report:{int(i)}",
                                      # the SEO audit and its history (core/seo_audit)
                                      f"seo_audit:{int(i)}",
-                                     f"seo_audit_pending:{int(i)}", f"seo_audit_held:{int(i)}", f"seo_research:{int(i)}", f"serp_compare:{int(i)}",
+                                     f"seo_audit_pending:{int(i)}", f"seo_audit_held:{int(i)}", f"seo_research:{int(i)}", f"seo_newsite:{int(i)}", f"seo_newsite_dry:{int(i)}", f"seo_cycle:{int(i)}", f"serp_compare:{int(i)}",
                                      # the owner's edit of the package services (core/package_services)
                                      f"client_services:{int(i)}",
                                      # the weekly content plan (core/content_team)

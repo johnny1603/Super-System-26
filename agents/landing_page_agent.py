@@ -259,6 +259,19 @@ def propose_publish(client_id: int, page_id: int, intro: str = "", persona: str 
     return result
 
 
+def _goal_with_seo_plan(client_id: int, goal: str, title: str) -> str:
+    """URI'S PAGE MAP IS THE BUILDER'S INPUT (core/seo_newsite.build_input): when the reviewer-signed build plan of this
+    client holds a page for this title, the copy is written for the topic that page owns. No plan, no signed plan or
+    no such page = the goal as it was. The page's stored goal stays the client's own words."""
+    try:
+        from core import seo_newsite
+        brief = seo_newsite.page_brief(client_id, title)
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the SEO page map was not read ({type(e).__name__})")
+        brief = ""
+    return f"{goal}\n{brief}".strip() if brief else goal
+
+
 def create_page(client_id: int, title: str, goal: str = "",
                 generate: bool = True, persona: str = PERSONA, announce: bool = True,
                 images: list = None, defer=None) -> dict:
@@ -305,7 +318,7 @@ def create_page(client_id: int, title: str, goal: str = "",
     # sums client_costs by action_ref "lp:<id>" (core/landing_admin).
     with cost_action("landing_page_generate", ref=f"lp:{page['id']}"):
         if generate:
-            copy_result = generate_copy(client_id, goal, title)
+            copy_result = generate_copy(client_id, _goal_with_seo_plan(client_id, goal, title), title)
     fields = {"contact": _default_contact(client_id)}
     if copy_result.get("success"):
         fields["content"] = {**copy_result["content"], "images": refs}
