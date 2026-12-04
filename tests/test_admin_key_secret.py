@@ -52,9 +52,12 @@ class MoveAdminKey(unittest.TestCase):
         self.assertIn('if [ "$K" = "secret" ]; then', SCRIPT)
 
     def test_scheduler_script_reads_either_form(self):
-        sched = _read("scripts", "schedule_jobs.sh")
-        self.assertIn('elif "valueFrom" in entry:', sched)
-        self.assertIn("gcloud secrets versions access", sched)
+        # since 2026-12-04 the scheduler reads the key through the one reader every script uses
+        sched, reader = _read("scripts", "schedule_jobs.sh"), _read("scripts", "lib", "admin_key.sh")
+        self.assertIn('/lib/admin_key.sh"', sched)
+        self.assertIn("load_admin_key", sched)
+        self.assertIn('elif "valueFrom" in entry:', reader)
+        self.assertIn("gcloud secrets versions access", reader)
 
     def test_nothing_in_the_repo_rewrites_the_service_env_on_deploy(self):
         for root, _dirs, files in os.walk(os.path.join(ROOT, ".github")):

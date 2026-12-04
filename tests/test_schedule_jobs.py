@@ -176,7 +176,8 @@ class Source(unittest.TestCase):
         self.assertIn('action="create"; header_flag="--headers"', SRC)
 
     def test_key_from_secret_manager_never_echoed(self):
-        self.assertIn("gcloud secrets versions access", SRC)
+        self.assertIn("load_admin_key", SRC)                      # the one reader (scripts/lib/admin_key.sh)
+        self.assertIn("gcloud secrets versions access", _src("scripts", "lib", "admin_key.sh"))
         self.assertNotIn("SECRETS_ENCRYPTION_KEY", SRC)
         self.assertIn("unset AK", SRC)
         for line in SRC.splitlines():

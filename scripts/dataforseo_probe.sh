@@ -54,20 +54,8 @@ SERVICE="super-system"
 REGION="me-west1"
 BASE="https://app.uallak.com/api/admin/dataforseo"
 
-AK=$(gcloud run services describe "$SERVICE" --region "$REGION" \
-  --project="$PROJECT" --format=json 2>/dev/null | python3 -c '
-import json, sys
-try:
-    spec = json.load(sys.stdin)["spec"]["template"]["spec"]
-    env = spec["containers"][0].get("env", [])
-except Exception:
-    env = []
-print(next((e.get("value", "") for e in env if e.get("name") == "ADMIN_KEY"), ""))
-')
-if [ -z "$AK" ]; then
-  read -rsp "ADMIN_KEY not in Cloud Run env. Paste it (hidden), then Enter: " AK
-  echo
-fi
+. "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"
+load_admin_key
 if [ -z "$AK" ]; then
   echo "No ADMIN_KEY - nothing sent."
   exit 1

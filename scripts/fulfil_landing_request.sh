@@ -23,20 +23,8 @@ URL="$BASE/api/team-requests/$REQUEST_ID/fulfil-landing"
 PROJECT="super-system-500410"
 SERVICE="super-system"
 REGION="me-west1"
-AK=$(gcloud run services describe "$SERVICE" --region "$REGION" \
-  --project="$PROJECT" --format=json 2>/dev/null | python3 -c '
-import json, sys
-try:
-    spec = json.load(sys.stdin)["spec"]["template"]["spec"]
-    env = spec["containers"][0].get("env", [])
-except Exception:
-    env = []
-print(next((e.get("value", "") for e in env if e.get("name") == "ADMIN_KEY"), ""))
-')
-if [ -z "$AK" ]; then
-  read -rsp "ADMIN_KEY not in Cloud Run env. Paste it (hidden), then Enter: " AK
-  echo
-fi
+. "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"
+load_admin_key
 [ -n "$AK" ] || { echo "No ADMIN_KEY - nothing sent."; exit 1; }
 
 body() {

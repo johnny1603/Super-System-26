@@ -1325,6 +1325,9 @@ TikTok campaign management) do not exist yet — today the system sells; it does
 - Client-facing text in the CLIENT's language (he/en/fr/ar/ru, `core/client_language`, docs/LANGUAGES.md): server lines
   live in 5-language tables, every chat model call gets `reply_language`; `tests/test_language_separation.py` fails on
   Hebrew outside a table in a client-facing module (`core/i18n_gaps`, owner report `/admin/i18n/`). Code, logs, prompts in English.
+- **A script reads the admin key ONLY through `scripts/lib/admin_key.sh`** (`load_admin_key`: ADMIN_KEY on the
+  service is a Secret Manager reference; a plain value is the fallback; its messages say what was found). Never
+  look the key up in a script — `tests/test_admin_key_scripts.py` fails on it.
 - Secrets only via env vars, registered in `agents/keys_agent.py` `KEYS` so startup warns
   when one is missing. Never hardcode credentials (a Gmail app password leaked into git
   history once and had to be rotated).

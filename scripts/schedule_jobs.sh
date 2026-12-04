@@ -129,41 +129,11 @@ if [ "$AUDIT" -eq 1 ]; then
 fi
 
 # ─── the admin key, from Secret Manager ──────────────────────────────────────
+. "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"      # the one reader every script uses
 read_admin_key() {
-  local ref kind name version
-  ref=$(gcloud run services describe "$SERVICE" --region "$REGION" --project="$PROJECT" \
-          --format=json 2>/dev/null | python3 -c '
-import json, sys
-try:
-    env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0].get("env", [])
-except Exception:
-    env = []
-entry = next((e for e in env if e.get("name") == "ADMIN_KEY"), None)
-if not entry:
-    print("none")
-elif "valueFrom" in entry:
-    r = entry["valueFrom"].get("secretKeyRef", {})
-    print("secret", r.get("name", ""), r.get("key", "latest") or "latest")
-else:
-    print("plain")
-' 2>/dev/null)
-  read -r kind name version <<< "$ref"
-  case "$kind" in
-    secret)
-      AK=$(gcloud secrets versions access "$version" --secret="$name" --project="$PROJECT" 2>/dev/null)
-      [ -n "$AK" ] && echo "Admin key: read from Secret Manager (secret $name, version $version)." ;;
-    plain)
-      # Not in Secret Manager yet: the value lives in the service env itself
-      AK=$(gcloud run services describe "$SERVICE" --region "$REGION" --project="$PROJECT" \
-             --format=json 2>/dev/null | python3 -c '
-import json, sys
-env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0].get("env", [])
-print(next((e.get("value", "") for e in env if e.get("name") == "ADMIN_KEY"), ""))
-' 2>/dev/null)
-      [ -n "$AK" ] && echo "Admin key: ADMIN_KEY is a plain env var on $SERVICE (not in Secret Manager); using it." ;;
-  esac
+  load_admin_key
   if [ -z "$AK" ]; then
-    echo "Could not read ADMIN_KEY for $SERVICE (Secret Manager or service env) - nothing created."
+    echo "No ADMIN_KEY - nothing created."
     exit 1
   fi
 }
