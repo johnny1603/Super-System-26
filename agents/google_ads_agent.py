@@ -544,7 +544,7 @@ def keyword_prices(client_id: int, phrases: list) -> dict:
                      for p, m in metrics.items()}}
 
 
-def keyword_volumes(client_id: int, phrases: list) -> dict:
+def keyword_volumes(client_id: int, phrases: list, with_bids: bool = False) -> dict:
     """A SERVICE this agent exposes: Keyword Planner's monthly searches
     (Israel, Hebrew) for EXACTLY these phrases. Whoever asks owns what is done
     with them. Volumes only: no bid is read, so the account's currency does
@@ -556,7 +556,14 @@ def keyword_volumes(client_id: int, phrases: list) -> dict:
     {"volume", "competition"}}, "no_data": [the phrases Google gave no count
     for — never estimated here], "error": Google's exact words on a refusal,
     "call": the call's facts}. An empty `rows` with state `refused` is a
-    failed call, not "no searches". Never returns a token."""
+    failed call, not "no searches". Never returns a token.
+
+    Each row also carries `monthly` — the months Google returned, oldest
+    first — from the SAME call. `with_bids` (the SEO audit): each row gets
+    `low_bid` / `high_bid` and the answer `currency`, only when the account
+    reports in shekels (a bid is never converted); otherwise `bids_reason`
+    says why there is none. That reads the account's currency: one more
+    operation unless it is remembered."""
     from core import google_ads_quota
     phrases = [p for p in dict.fromkeys(" ".join(str(p).split()) for p in phrases or []) if p]
     out = {"asked": len(phrases), "rows": {}, "no_data": []}
@@ -573,10 +580,24 @@ def keyword_volumes(client_id: int, phrases: list) -> dict:
         _planner_answered(False, e, "keyword volumes")
         return {**out, **_planner_failure(e)}
     _planner_answered(True, None, "keyword volumes")
-    rows = {p: {"volume": m.get("monthly_searches"), "competition": m.get("competition") or None}
+    call = gads.last_planner_call()
+    rows = {p: {"volume": m.get("monthly_searches"), "competition": m.get("competition") or None, "monthly": m.get("monthly") or []}
             for p, m in metrics.items() if m.get("monthly_searches") is not None}
+    extra = {}
+    if with_bids:
+        try:
+            currency = _currency(row, customer_id)
+        except Exception as e:
+            currency, extra["bids_reason"] = "", f"currency_unread:{type(e).__name__}"
+        if currency == PLANNER_CURRENCY:
+            money = lambda micros: round(micros / 1_000_000, 2) if isinstance(micros, int) and micros > 0 else None   # noqa: E731
+            extra["currency"] = currency
+            for p, value in rows.items():
+                value.update(low_bid=money(metrics[p].get("low_bid_micros")), high_bid=money(metrics[p].get("high_bid_micros")))
+        elif "bids_reason" not in extra:
+            extra["bids_reason"] = f"account_currency:{currency or 'unknown'}"
     return {**out, "state": "answered", "rows": rows, "no_data": [p for p in phrases if p not in rows],
-            "call": gads.last_planner_call()}
+            "call": call, **extra}
 
 
 KEYWORD_IDEAS_SEEDS = 5

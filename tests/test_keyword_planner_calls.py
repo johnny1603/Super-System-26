@@ -284,9 +284,37 @@ class TheVolumesService(Base):
                                                   {"text": "נעלי כלה בעיצוב אישי", "keywordMetrics": {}}]})
         out, _ = self.call(ga.keyword_volumes, 27, ["נעלי כלה", "נעלי כלה בעיצוב אישי"])
         self.assertEqual((out["state"], out["asked"]), ("answered", 2))
-        self.assertEqual(out["rows"], {"נעלי כלה": {"volume": 1300, "competition": "HIGH"}})
+        self.assertEqual(out["rows"], {"נעלי כלה": {"volume": 1300, "competition": "HIGH", "monthly": []}})
         self.assertEqual(out["no_data"], ["נעלי כלה בעיצוב אישי"])              # no data, never an estimate
-        self.assertEqual(set(out["rows"]["נעלי כלה"]), {"volume", "competition"})  # volumes: no plan, no price, no package
+        self.assertEqual(set(out["rows"]["נעלי כלה"]), {"volume", "competition", "monthly"})  # volumes: no plan, no price, no package
+
+    def test_the_months_google_returned_come_back_oldest_first(self):
+        # the field names are Google's documented ones (read 2026-12-04); a month with no readable count is left out
+        metrics = {"avgMonthlySearches": "1300", "lowTopOfPageBidMicros": "1200000", "highTopOfPageBidMicros": "4500000",
+                   "monthlySearchVolumes": [{"year": "2026", "month": "NOVEMBER", "monthlySearches": "1600"},
+                                            {"year": "2025", "month": "DECEMBER", "monthlySearches": "900"},
+                                            {"year": "2026", "month": "OCTOBER"}, {"year": "2026", "month": "SMARCH", "monthlySearches": "5"}]}
+        self.answer = _Response(200, {"results": [{"text": "נעלי כלה", "keywordMetrics": metrics}]})
+        out, _ = self.call(ga.keyword_volumes, 27, ["נעלי כלה"])
+        self.assertEqual(out["rows"]["נעלי כלה"]["monthly"], [{"year": 2025, "month": 12, "searches": 900},
+                                                              {"year": 2026, "month": 11, "searches": 1600}])
+        self.assertNotIn("low_bid", out["rows"]["נעלי כלה"])                     # a bid is given only when asked for
+
+    def test_bids_are_given_only_in_the_accounts_own_shekels(self):
+        metrics = {"avgMonthlySearches": "1300", "lowTopOfPageBidMicros": "1200000", "highTopOfPageBidMicros": "4500000"}
+        self.answer = _Response(200, {"results": [{"text": "נעלי כלה", "keywordMetrics": metrics}]})
+        saved = ga._currency
+        try:
+            ga._currency = lambda row, customer_id: "ILS"
+            out, _ = self.call(ga.keyword_volumes, 27, ["נעלי כלה"], True)
+            self.assertEqual((out["currency"], out["rows"]["נעלי כלה"]["low_bid"], out["rows"]["נעלי כלה"]["high_bid"]), ("ILS", 1.2, 4.5))
+            ga._currency = lambda row, customer_id: "USD"
+            out, _ = self.call(ga.keyword_volumes, 27, ["נעלי כלה"], True)
+            self.assertEqual(out["bids_reason"], "account_currency:USD")          # never converted
+            self.assertNotIn("low_bid", out["rows"]["נעלי כלה"])
+            self.assertEqual(out["rows"]["נעלי כלה"]["volume"], 1300)             # the volume still stands
+        finally:
+            ga._currency = saved
 
     def test_a_refusal_is_in_the_answer(self):
         self.answer = _Response(403, REFUSAL)

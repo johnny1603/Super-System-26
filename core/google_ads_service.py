@@ -419,6 +419,23 @@ def generate_keyword_ideas(refresh_token: str, customer_id: str, keywords: list,
 KEYWORD_METRICS_MAX = 200
 
 
+MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
+
+
+def monthly_volumes(raw) -> list:
+    """Google's monthlySearchVolumes → [{"year", "month", "searches"}], oldest
+    first. A month with no readable year, month or count is left out."""
+    out = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        month = str(item.get("month") or "").upper()
+        year, searches = str(item.get("year") or ""), str(item.get("monthlySearches") if item.get("monthlySearches") is not None else "")
+        if month in MONTHS and year.isdigit() and searches.isdigit():
+            out.append({"year": int(year), "month": MONTHS.index(month) + 1, "searches": int(searches)})
+    return sorted(out, key=lambda r: (r["year"], r["month"]))
+
+
 def keyword_metrics(refresh_token: str, customer_id: str, keywords: list,
                     language: str = HEBREW, geo: str = ISRAEL) -> dict:
     """Keyword Planner's figures for EXACTLY these phrases
@@ -428,7 +445,9 @@ def keyword_metrics(refresh_token: str, customer_id: str, keywords: list,
     for is absent; a figure Google did not give is None. Google folds close
     variants into one row (`closeVariants`): each of OUR phrases is matched to
     the row that names it. ONE operation. Read-only. A refusal is raised with
-    Google's own message."""
+    Google's own message. Each row also carries `monthly`: the months Google
+    returned (it returns the last twelve), oldest first, as [{"year", "month"
+    (1-12), "searches"}] — a month Google gave no count for is left out."""
     asked = []
     for k in keywords or []:
         k = " ".join(str(k).split())[:80]
@@ -444,7 +463,8 @@ def keyword_metrics(refresh_token: str, customer_id: str, keywords: list,
         m = item.get("keywordMetrics") or {}
         number = lambda key: int(m[key]) if str(m.get(key) or "").lstrip("-").isdigit() else None   # noqa: E731
         row = {"monthly_searches": number("avgMonthlySearches"), "competition": m.get("competition") or "",
-               "low_bid_micros": number("lowTopOfPageBidMicros"), "high_bid_micros": number("highTopOfPageBidMicros")}
+               "low_bid_micros": number("lowTopOfPageBidMicros"), "high_bid_micros": number("highTopOfPageBidMicros"),
+               "monthly": monthly_volumes(m.get("monthlySearchVolumes"))}
         names = {" ".join(str(n).split()).lower() for n in [item.get("text", "")] + list(item.get("closeVariants") or [])}
         for phrase in asked:
             if phrase.lower() in names and phrase not in out:

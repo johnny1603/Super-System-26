@@ -346,7 +346,7 @@ def _volumes_alert(lines: list):
     agent_alert(SERVICE_NAME, lines)
 
 
-def _planner_volumes(client_id: int, keywords: list) -> tuple:
+def _planner_volumes(client_id: int, keywords: list, with_bids: bool = False) -> tuple:
     """({phrase: {"volume", "competition"}}, the record of what the call did).
     The record: {"source", "state", "asked", "measured", "no_data": [phrases
     Google gave no count for — they stay an estimate, marked as one],
@@ -355,7 +355,8 @@ def _planner_volumes(client_id: int, keywords: list) -> tuple:
     record = {"source": "google_keyword_planner", "at": _now().isoformat(), "asked": len(keywords), "measured": 0, "no_data": []}
     try:
         from agents import google_ads_agent
-        got = google_ads_agent.keyword_volumes(client_id, keywords)
+        got = (google_ads_agent.keyword_volumes(client_id, keywords, with_bids=True) if with_bids
+               else google_ads_agent.keyword_volumes(client_id, keywords))
     except Exception as e:
         got = {"state": "error", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     if not isinstance(got, dict):
@@ -364,6 +365,9 @@ def _planner_volumes(client_id: int, keywords: list) -> tuple:
     record.update(state=str(got.get("state") or "error"), measured=len(rows), no_data=list(got.get("no_data") or [])[:MAX_CANDIDATES])
     if got.get("error"):
         record["error"] = str(got["error"])[:400]
+    for key in ("currency", "bids_reason"):
+        if got.get(key):
+            record[key] = str(got[key])[:80]
     if record["state"] in VOLUME_STATES_FAILED:
         print(f"[{SERVICE_NAME}] client {client_id}: planner volumes NOT read ({record['state']}): {record.get('error', '')}")
         try:
