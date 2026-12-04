@@ -7795,6 +7795,57 @@ def admin_seo_research_dropped(client_id: int, ask: bool = False):
     from core import seo_method
     return {"success": True, "data": seo_method.dropped_report(client_id, ask)}
 
+@app.get("/api/admin/seo-newsite/{client_id}", dependencies=_admin_only)
+def admin_seo_newsite(client_id: int, as_new: bool = False):
+    # READ ONLY (scripts/seo_research.sh ID as_new): the stored "no site" track of the method (core/seo_newsite) - the
+    # state and its evidence, the presence inventory, the field picture, the page map, the goals, the reviewer's word.
+    # as_new = the owner's dry run, stored apart from the real track.
+    from core import seo_newsite
+    return {"success": True, "data": seo_newsite.owner_view(client_id, as_new)}
+
+@app.post("/api/admin/seo-newsite/{client_id}/run", dependencies=_admin_only)
+def admin_seo_newsite_run(client_id: int, as_new: bool = False, crawl_pages: int = 0):
+    # One run of the track for one client. It classifies the client first (A/B/C/D/unknown); only A and D go through
+    # the track. as_new: the owner's DRY RUN - the client is treated as having no site, the result is stored apart,
+    # nothing is recorded anywhere else and nothing is said to the client. Paid reads go through the paid connector's
+    # own switch and ceilings: while it is off they are stored as not measured. Answers at once with the run's id.
+    from core import seo_newsite
+    opened = seo_newsite.run(client_id, _home_lang(client_id, ""), as_new, crawl_pages or None)
+    return {"success": opened["started"], "data": opened}
+
+@app.post("/api/admin/seo-newsite/{client_id}/work", dependencies=_admin_only)
+def admin_seo_newsite_work(client_id: int, run: str = "", as_new: bool = False):
+    # The run itself, called by the service (seo_newsite._hand_over). Plain `def`: minutes of blocking work.
+    from core import seo_newsite
+    return {"success": True, "data": seo_newsite.work(client_id, run, as_new)}
+
+@app.get("/api/admin/seo-newsite/{client_id}/status", dependencies=_admin_only)
+def admin_seo_newsite_status(client_id: int, as_new: bool = False):
+    # FREE, the stored row only: where the run stands.
+    from core import seo_newsite
+    return {"success": True, "data": seo_newsite.run_status(client_id, as_new)}
+
+@app.get("/api/admin/seo-cycle/{client_id}", dependencies=_admin_only)
+def admin_seo_cycle(client_id: int):
+    # READ ONLY: the client's three-month periods (core/seo_cycle) - each baseline, its goals, its review.
+    from core import seo_cycle
+    return {"success": True, "data": seo_cycle.owner_view(client_id)}
+
+@app.post("/api/admin/seo-cycle/{client_id}/review", dependencies=_admin_only)
+def admin_seo_cycle_review(client_id: int):
+    # Build the review of the client's open period NOW from what is stored (no paid read, one reviewer call). Stored
+    # for the owner; nothing is released or announced to the client by this.
+    from core import seo_cycle
+    got = seo_cycle.review_now(client_id)
+    return {"success": bool(got.get("built")), "data": got}
+
+@app.get("/api/seo-cycle/run-due", dependencies=_admin_only)
+def seo_cycle_run_due():
+    # THE END-OF-PERIOD TICK (core/seo_cycle.run_due). NOT scheduled yet: the job is the owner's decision
+    # (docs/SEO-METHOD.md, "The three-month cycle" proposes its line for scripts/schedule_jobs.sh).
+    from core import seo_cycle
+    return {"success": True, "data": seo_cycle.run_due()}
+
 @app.get("/api/admin/article-cost", dependencies=_admin_only)
 def admin_article_cost():
     # READ ONLY (scripts/article_cost.sh): what one site article really cost to produce, from the metered rows of
