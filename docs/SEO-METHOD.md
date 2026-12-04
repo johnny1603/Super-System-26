@@ -1,0 +1,122 @@
+﻿# How Uri works: the SEO method
+
+This document is the single source of how the organic specialist (Uri) works, for any kind of business. The prompts
+and the code (`core/seo_method.py`, `core/seo_audit.py`, `core/seo_review.py`) follow it. When they disagree, this
+document wins and the code is fixed. The reviewer reads this file before it signs anything.
+
+## Rules that stand in every stage
+
+- Every figure carries its source and the time it was read, in Israel time. Not measured stays "not measured": never
+  a zero, never an estimate in its place.
+- Nothing is written for one client. Audiences, topics and phrases come from that client's own data.
+- White hat only. A link is never bought or exchanged. A ranking or a date is never promised.
+- Platforms (social, video, reference sites, marketplaces) are listed as what they are. They are never competitors.
+- Every host of the client (main domain, platform or staging address, redirecting host) is the client. Never a competitor.
+- Nothing is published or changed on a client's site by this work. Every change needs the client's approval.
+- An audience is a hypothesis until the client confirms it. A hypothesis never reaches another agent.
+- Proposed numeric goals and their internal buffer are for the owner only. No client view reads them.
+
+## The stages, in order
+
+A stage starts only when the one before it produced what is listed. A stage that could not produce it says so by name;
+the work continues only where the missing part is not needed.
+
+### 1. Know the asset
+
+Produces:
+- **Hosts**: every host that is the client's, each visited once: where it redirects, what canonical it declares.
+- **Page inventory**: every indexable page from the full crawl, with its role (home, category, product, article, info)
+  and the ONE topic it is responsible for. A topic read from the address rather than the title is marked so.
+- **Cannibalisation**: two or more pages responsible for the same topic, listed as an issue.
+- **What can be changed on this site**: the platform, and for each kind of change (titles, meta descriptions, headings,
+  page content, new pages, schema markup, redirects, canonical tags, internal links, sitemap, image attributes) whether
+  the system can make it today. One table in the code (`seo_method.CAPABILITIES`); an unknown platform = nothing.
+
+### 2. Know the business
+
+Reads: the catalogue and categories, product pages, the real orders as aggregates (what sold, when, order sizes, peak
+days; never a customer's details), the client file, the brand brief, the connected channels.
+
+Produces:
+- A short business picture.
+- Ranked audience hypotheses: who buys and why (for themselves or as a gift, occasions, communities and fandoms, repeat
+  or bulk buyers, other patterns in the data). Each carries ONE line of evidence from the data. No evidence = not listed.
+
+### 3. Know the demand
+
+Per audience: the search intents and seed phrases beyond the product's name. Then Google Keyword Planner (Hebrew,
+Israel) through the client's own account: ideas, monthly volume, the twelve monthly values, the paid click range.
+
+Produces:
+- Close variants that share a volume merged into one row.
+- Phrases grouped into topics, each with one intent: buy, compare, learn, or find a specific brand.
+- Candidates with no measured volume dropped, and listed as dropped.
+
+### 4. Know the arena
+
+For the leading phrase of each topic, the stored results page is read as a professional reads it:
+- which kinds of result Google shows and which kind dominates;
+- who the comparable sites are (platforms apart, subdomains of one site merged);
+- for the top three comparable results: page type, approximate content depth, title pattern, link strength;
+- a difficulty rating from 1 to 5 with its reasons in words. Only measured parts enter the score; what was not measured
+  is said in the reasons.
+
+Conclusion per topic: what type of page can win, and whether the client has one. A topic whose leading phrase the audit
+did not read is "not measured" and names the phrase the next audit must read.
+
+### 5. Strategy
+
+- **Map**: one topic, one responsible page. The page that already ranks, else the existing page on that topic, else a
+  new page of the type the arena points to.
+- **Three groups**: defend (ranking 1 to 3), quick wins (4 to 20), new territory (everything else).
+- **Priority**: value against effort: volume, buying intent, fit to what the client sells, divided by difficulty.
+  Profitability enters only when known; when it is not, the priority says so.
+- **First 90 days**, in order, each action marked: the system does it / needs the client's approval / the system
+  cannot do it on this site (from stage 1).
+- **Proposed 3-month goals**: internal, for the owner.
+
+### 6. Review
+
+Before an audit, a strategy or a report is marked ready for a client, a second agent that took no part in producing it
+reads it against this document and asks: would a senior SEO sign this? It fails the work for at least:
+
+1. a measurement that contradicts an earlier one;
+2. the client's own host listed as a competitor;
+3. a platform presented as a competitor;
+4. a phrase with no measured volume;
+5. duplicate variants;
+6. a recommendation the system cannot execute on this site;
+7. a figure without a source and an Israel-time timestamp.
+
+A failed review blocks release and alerts the owner with the reasons. A review that could not run is a failed review.
+
+### 7. One question to the client
+
+Uri presents the audiences in his ranked order, with the numbers, and asks whether this is who buys from them. One
+question, not a form. What the client confirms is stored in the client file and is available to the other agents.
+
+## What "done" means
+
+**An audit is done when** every part either holds a measured figure with source and time or says by name why it does
+not; the client's hosts are known and none stands among the competitors; platforms are listed apart; and the reviewer
+signed it.
+
+**A strategy is done when** every topic has measured volume, one intent and one responsible page; every topic's arena
+is measured or names the phrase to read; every action in the 90-day plan is marked by who can do it on this site; an
+abandon condition with a date exists; and the reviewer signed it.
+
+## Adjustments by business type
+
+| | Online store | Service provider | Local business |
+|---|---|---|---|
+| Asset | products and categories are the money pages; cannibalisation between a category and a product is the common fault | service pages and case pages | one location page per real location, never per town served |
+| Business | orders are the evidence: what sold, when, basket size | enquiries and the client file are the evidence; no order data | the same, plus where customers come from |
+| Demand | buy intent first; occasions and recipients widen it | problem and comparison searches first | searches with a place name, only places the client really serves |
+| Arena | marketplaces often hold the page: aim at category pages and narrower topics | articles and service pages | local results dominate: the business profile matters more than a page |
+| Strategy | category pages before articles | one page per service before a blog | profile and reviews first; they are outside the site and outside what the system changes |
+
+## What is not built yet
+
+Said here so nobody reads the method as a description of what runs: content depth of competing pages is not measured;
+result kinds beyond ordinary results are stored only from the next audit on; the question in stage 7 is not yet a card
+in the chat; local-results reading for local businesses is not built.

@@ -7677,6 +7677,21 @@ def admin_request_timing_reset():
     request_timing.reset()
     return {"success": True}
 
+@app.get("/api/admin/seo-research/{client_id}", dependencies=_admin_only)
+def admin_seo_research(client_id: int):
+    # READ ONLY (scripts/seo_research.sh ID): the stored research for the owner's approval - the business picture, the
+    # audience hypotheses with their evidence, the topics, the phrase list in three groups, the reviewer's word.
+    from core import seo_method
+    return {"success": True, "data": seo_method.owner_view(client_id)}
+
+@app.post("/api/admin/seo-research/{client_id}/run", dependencies=_admin_only)
+def admin_seo_research_run(client_id: int):
+    # The method run for one client (docs/SEO-METHOD.md): the stored audit + Keyword Planner + the thinking calls.
+    # NO paid search read, nothing told to the client, nothing changed on a site. Plain `def`: minutes of blocking work.
+    from core import seo_method
+    seo_method.research(client_id, _home_lang(client_id, ""))
+    return {"success": True, "data": seo_method.owner_view(client_id)}
+
 @app.get("/api/admin/article-cost", dependencies=_admin_only)
 def admin_article_cost():
     # READ ONLY (scripts/article_cost.sh): what one site article really cost to produce, from the metered rows of

@@ -257,6 +257,11 @@ def _connected_accounts(client_id: int) -> dict:
 
 # ─── The one read ─────────────────────────────────────────────────────────────
 
+def _audiences(client_id: int) -> list:
+    from core import seo_method
+    return seo_method.confirmed_audiences(client_id)
+
+
 def _trade(client_id: int) -> dict:
     from core import domain_key
     return domain_key.block(client_id)
@@ -296,6 +301,8 @@ def profile(client_id: int, persona_id: str = "general") -> dict:
         # how this TRADE works in this PLACE (core/domain_file via the client's approved key): shared knowledge,
         # every line marked; the internal-only lines (price) never come this way
         "trade_knowledge": _attempt(lambda: _trade(client_id), {}),
+        # who buys from this business, as the CLIENT confirmed it (core/seo_method): never a hypothesis of ours
+        "confirmed_audiences": _attempt(lambda: _audiences(client_id), []),
     }
     knowledge = {k: v for k, v in knowledge.items() if v}
     _cache[key] = (time.time(), knowledge)

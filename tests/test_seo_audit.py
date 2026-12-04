@@ -85,6 +85,10 @@ class Base(unittest.TestCase):
                                                   {"name": "ברידל", "domain": "bridal.co.il"}]),
                    (sa, "_zone", lambda cid: "Asia/Jerusalem"), (sa, "_alert", self.alerts.append),
                    (sa, "_fetch", self.fetch),
+                   # the reviewer and the hosts read have their own tests (tests/test_seo_method.py, test_seo_review.py)
+                   (sa, "_review", lambda cid, audit: {"passed": True, "reasons": []}),
+                   (sa, "_own_hosts", lambda cid, domain, pages: {"main": domain, "own": [domain], "rows": []}),
+                   (sa, "_store_held", lambda cid, audit: self.store.__setitem__(f"held:{cid}", audit)),
                    (seo_report, "coverage", lambda cid: {"readable": True, "covered": True}),
                    (dfs, "enabled", lambda: True), (dfs, "queue_positions", self.queue), (dfs, "collect_positions", self.collected),
                    (dfs, "page_check", self.page_check), (dfs, "summary", self.summary),
@@ -528,7 +532,9 @@ class PageOneAndLinks(Base):
         self.assertNotIn("noa-shoes.co.il", [a["domain"] for a in one["actual"]])
         self.assertNotIn("ads.co.il", [a["domain"] for a in one["actual"]])                 # a paid result is not an occupant
         self.assertEqual([b["domain"] for b in one["believed_not_on_page_one"]], ["lily-studio.co.il"])
-        self.assertEqual([a["domain"] for a in one["actual_not_named"]], ["bigshoes.co.il", "zap.co.il"])
+        # a marketplace on the first page is listed, never a competitor (docs/SEO-METHOD.md)
+        self.assertEqual([a["domain"] for a in one["actual_not_named"]], ["bigshoes.co.il"])
+        self.assertEqual(one["platforms"], ["zap.co.il"])
         lines = next(s for s in sa.client_view(27)["sections"] if s["key"] == "page_one")["lines"]
         self.assertIn("סטודיו לילי", lines[0])
         self.assertIn("bigshoes.co.il", lines[1])

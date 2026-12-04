@@ -1040,6 +1040,19 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `log_communication` for `dashboard_chat*` - a real name gets its button, a known wrong name (`ALIASES`) is replaced by
   the registry's, an invented place is removed, the owner hears once per case. Never write a place name into a server
   line or a prompt: add the place to the registry and carry its mark. `tests/test_destinations.py`.
+- **How Uri works (2026-12-05, `docs/SEO-METHOD.md` IS the method — when the code disagrees, the document wins)**:
+  `core/seo_method` = the understanding layers, in order: asset (every host of the client, page inventory with role + one
+  topic, cannibalisation, `CAPABILITIES` = what the system can change on the site, by platform) → business (picture +
+  ranked audience HYPOTHESES, each with one line of evidence; order data as aggregates only, never a person) → demand
+  (seeds per audience → Keyword Planner; close variants sharing a volume merged; topics with one intent; unmeasured
+  dropped and listed) → arena (read from the STORED audit, never a new paid read) → strategy (one topic one page;
+  defend / quick wins / new territory; 90-day plan marked system / needs approval / cannot). Store `seo_research:<id>`;
+  `strategy.internal` (goals + buffer) is the owner's only — no client view reads it. `core/seo_review` is the SECOND
+  agent: seven checks in code + one signature call; not signed = not released (an audit goes to `seo_audit_held:<id>`,
+  no client is told) + owner alert; a review that could not run did not pass. Platforms and marketplaces are never
+  competitors (`seo_audit.comparable`), the client's other hosts neither. An audience reaches other agents only once
+  the client confirmed it (`client_knowledge` `confirmed_audiences`). Owner: `scripts/seo_research.sh ID [run]`.
+  Never run live. `tests/test_seo_method.py`.
 - **A client page never waits for a third party (2026-12-05, docs/PAGE-SPEED.md)**: `core/stored_read.read` returns the
   last value with the time it was read and refreshes ONCE behind the page (memory only; no value yet = `not_measured`,
   never a guess; a failed refresh keeps the old value under its OLD time). The page draws that time in Israel time

@@ -221,7 +221,9 @@ def stamp_israel(node):
 
 
 def comparable(domain: str) -> bool:
-    return not any(same_site(domain, platform) for platform in PLATFORMS)
+    """A site of its own. Platforms, marketplaces, video and reference sites are listed, never compared (docs/SEO-METHOD.md)."""
+    from core import seo_method
+    return not any(same_site(domain, platform) for platform in PLATFORMS) and seo_method.result_kind(domain) == "site"
 
 
 def fig(state: str, value=None, source: str = "", at: str = "", **extra) -> dict:
@@ -433,6 +435,14 @@ def _position_row(phrase: str, got: list, domain: str, at: str) -> dict:
     row["page_one"] = [{"position": int(r["position"]), "domain": _host(r.get("domain") or r.get("url")),
                         "title": str(r.get("title") or "")[:120]} for r in readable if int(r["position"]) <= 10]
     row["page_one_hidden"] = sum(1 for r in blind if int(r["position"]) <= 10)
+    # What KIND of results the page shows (every type the read returned, counted) and the address of each first-page
+    # result: the arena reading (core/seo_method) needs both. Stored beside the page, never replacing it.
+    kinds = {}
+    for r in got or []:
+        if r.get("type"):
+            kinds[str(r["type"])] = kinds.get(str(r["type"]), 0) + 1
+    row["serp"] = {"types": kinds, "urls": {str(int(r["position"])): str(r.get("url") or "")[:300] for r in readable
+                                           if int(r["position"]) <= 10 and r.get("url")}}
     # WHO STANDS ABOVE THE SITE for this phrase: every readable domain placed better than it — all of the results we
     # read when the site was not found in them. Not said at all when an address was hidden (the site may be behind it).
     if row["state"] in ("ranking", "not_ranking"):
@@ -497,22 +507,30 @@ def collect_positions(client_id: int, domain: str, tasks: list, final: bool) -> 
 
 # ─── Part 3: who is on page one ──────────────────────────────────────────────
 
-def build_page_one(client_id: int, domain: str, positions: list) -> dict:
+def _is_own(candidate: str, hosts: dict) -> bool:
+    from core import seo_method
+    return bool(hosts) and seo_method.is_own(candidate, hosts)
+
+
+def build_page_one(client_id: int, domain: str, positions: list, hosts: dict = None) -> dict:
     checked = [r for r in positions if "page_one" in r]          # every phrase whose results page was really read
     tally = {}
     for row in checked:
         for hit in row.get("page_one") or []:
-            if hit["domain"] and not same_site(hit["domain"], domain):
+            # the client's OTHER hosts (a platform or staging address of the same site) are never a competitor
+            if hit["domain"] and not same_site(hit["domain"], domain) and not _is_own(hit["domain"], hosts):
                 entry = tally.setdefault(hit["domain"], {"domain": hit["domain"], "phrases": set(), "best": hit["position"]})
                 entry["phrases"].add(row["phrase"])
                 entry["best"] = min(entry["best"], hit["position"])
     actual = sorted(({"domain": e["domain"], "phrases": len(e["phrases"]), "of": len(checked), "best": e["best"]}
-                     for e in tally.values()), key=lambda e: (-e["phrases"], e["best"], e["domain"]))[:8]
+                     for e in tally.values() if comparable(e["domain"])), key=lambda e: (-e["phrases"], e["best"], e["domain"]))[:8]
     believed = _believed(client_id)
     on_page_one = set(tally)
     named = [b for b in believed if b["domain"]]
     return {"state": MEASURED if checked else NO_DATA, "at": _now().isoformat(), "source": "search_results",
             "phrases_checked": len(checked), "actual": actual, "believed": believed,
+            # platforms and marketplaces on the first page: listed here, never among the competitors
+            "platforms": sorted(d for d in tally if not comparable(d)),
             "hidden": sum(r.get("page_one_hidden") or 0 for r in checked),      # first-page rows with no readable address
             "believed_not_on_page_one": [b for b in named if not any(same_site(d, b["domain"]) for d in on_page_one)],
             "actual_not_named": [a for a in actual if not any(same_site(a["domain"], b["domain"]) for b in named)]}
@@ -1091,6 +1109,31 @@ def collect(client_id: int, finish: bool = True) -> dict:
     return {"state": "complete", "audit": audit, "run": run_facts(audit)}
 
 
+HELD_PREFIX = "seo_audit_held:"
+
+
+def _store_held(client_id: int, audit: dict):
+    """An audit the reviewer did not sign: kept for the owner, read by NO client view (those read `stored`)."""
+    _db().table("app_settings").upsert({"key": f"{HELD_PREFIX}{int(client_id)}", "value": audit,
+                                        "updated_at": _now().isoformat()}, on_conflict="key").execute()
+
+
+def _review(client_id: int, audit: dict) -> dict:
+    """The second agent's review (core/seo_review). The seam the tests replace."""
+    from core import seo_review
+    return seo_review.review("audit", client_id, audit=audit)
+
+
+def _own_hosts(client_id: int, domain: str, pages: list) -> dict:
+    """Every host that is the client's (core/seo_method.read_hosts). The seam the tests replace."""
+    from core import seo_method
+    try:
+        known = seo_method._known_hosts(client_id)
+    except Exception:
+        known = []
+    return seo_method.read_hosts(domain, known, [p.get("url") for p in pages or []])
+
+
 def _finish(client_id: int, pending: dict) -> dict:
     """Everything after the positions, in one request, then the audit is stored whole."""
     from core.cost_tracker import cost_action
@@ -1099,9 +1142,14 @@ def _finish(client_id: int, pending: dict) -> dict:
     audit = {"client_id": client_id, "domain": domain, "language": lang, "started_at": pending["started_at"],
              "phrases": pending["phrases"], "positions": [task["row"] for task in pending["tasks"]]}
     with cost_action("seo_audit", f"seo-audit-{client_id}"):
-        audit["page_one"] = build_page_one(client_id, domain, audit["positions"])
-        audit["above"] = build_above(domain, audit["positions"])
         audit["site_crawl"] = build_site_crawl(client_id, domain, pending.get("crawl"))
+        try:
+            audit["hosts"] = _own_hosts(client_id, domain, audit["site_crawl"]["pages"])
+        except Exception as e:
+            audit["hosts"] = {"main": domain, "own": [domain], "rows": [], "state": ERROR, "detail": type(e).__name__}
+        audit["page_one"] = build_page_one(client_id, domain, audit["positions"], audit["hosts"])
+        audit["above"] = build_above(domain, audit["positions"])
+        audit["above"]["rows"] = [r for r in audit["above"]["rows"] if not _is_own(r["domain"], audit["hosts"])]
         audit["technical"] = build_technical(client_id, domain, audit["positions"], deadline, audit["site_crawl"]["pages"])
         audit["backlinks"] = build_backlinks(client_id, domain, audit["page_one"], audit["above"])
         # Real impressions and clicks are Search Console's. Until it is connected this says so and estimates nothing.
@@ -1117,6 +1165,13 @@ def _finish(client_id: int, pending: dict) -> dict:
     audit["queue"] = {"waited_minutes": round(_age_minutes(pending), 1), "bound_minutes": COLLECT_BOUND_MINUTES,
                       "closed_by_bound": sum(1 for r in audit["positions"] if r.get("detail") == "queue_bound"),
                       **_returns(pending)}
+    # BEFORE a client may see it: the second agent reads it against the method (docs/SEO-METHOD.md). Not signed =
+    # not released: kept for the owner, who was told why; the client's view keeps showing what it showed.
+    audit["review"] = _review(client_id, audit)
+    if not audit["review"].get("passed"):
+        _store_held(client_id, audit)
+        _store_pending(client_id, None)
+        return audit
     try:
         before = stored(client_id)
     except Exception:
