@@ -1429,6 +1429,50 @@ class ThreeReads(LiveBase):
         self.assertEqual({len(r["reads"]) for r in audit["positions"]}, {3})
         self.assertEqual(self.row(audit, PHRASES[1])["position"], 1)
 
+    def test_the_deciding_reads_are_ten_deep_and_only_a_phrase_outside_them_gets_one_deeper_read(self):
+        for deep_depth in (100, 30):                                                        # a baseline, a later audit
+            self.calls.clear()
+            self.flight.clear()
+            self.store.clear()
+            sa._live_depth = lambda cid, d=deep_depth: d
+            out = [(1, "organic", "bigshoes.co.il")]
+            self.sequence[PHRASES[3]] = [serp(*out)] * 3 + [serp(*out, (37 if deep_depth == 100 else 14, "organic", CLIENT))]
+            pending = sa.start(27)
+            self.assertEqual({t["sent"]["depth"] for t in pending["tasks"]}, {10})
+            audit = self.finished()
+            self.assertEqual([c[3] for c in self.lives(PHRASES[1])], [10, 10, 10])          # in the first ten: no deeper read
+            self.assertEqual([c[3] for c in self.lives(PHRASES[3])], [10, 10, 10, deep_depth])   # outside: ONE deeper read, after the three
+            row = self.row(audit, PHRASES[3])
+            place = 37 if deep_depth == 100 else 14
+            self.assertEqual((row["state"], row["approximate"]["position"], row["approximate"]["single_read"], row["approximate"]["depth"]),
+                             ("approximate", place, True, deep_depth))
+            self.assertNotIn("position", row)                                              # never a decided position
+            self.assertEqual(row["decided"]["agreeing"], 3)
+            self.assertEqual(len(row["reads"]), 3)
+            self.assertEqual(sa.run_facts(audit)["approximate_phrases"][0]["position"], place)
+            cells = {r["cells"][0]: r["cells"][3] for r in sa.client_view(27)["sections"][0]["rows"]}
+            self.assertEqual(cells[PHRASES[3]], sa.t("approx_row", "he", n=place))
+            self.assertIn("קריאה אחת", cells[PHRASES[3]])
+            # the deeper read did not find it either: not found, that deep, by the one read kept beside it
+            other = self.row(audit, PHRASES[2])
+            self.assertEqual((other["state"], other["depth"], other["deep_read"]["single_read"]), ("not_ranking", deep_depth, True))
+
+    def test_a_deeper_read_never_overturns_the_decision_and_an_unstable_phrase_gets_none(self):
+        sa._live_depth = lambda cid: 100
+        out = [(1, "organic", "bigshoes.co.il")]
+        self.sequence[PHRASES[3]] = [serp(*out)] * 3 + [serp((2, "organic", CLIENT), *out)]   # one read says 2nd against three
+        self.sequence[PHRASES[2]] = [serp(*out)] * 3 + [serp(*PINS)]                          # the deeper read is suspect
+        self.sequence[PHRASES[0]] = [self.with_client(2), page(*self.B), page("a.co.il", "b.co.il", "c.co.il", "d.co.il", "e.co.il")]
+        sa.start(27)
+        audit = self.finished()
+        row = self.row(audit, PHRASES[3])
+        self.assertEqual((row["state"], row["depth"], row["deep_read"]["contradicts_decision"]), ("not_ranking", 10, True))
+        self.assertNotIn("approximate", row)
+        self.assertEqual((self.row(audit, PHRASES[2])["state"], self.row(audit, PHRASES[2])["depth"], self.row(audit, PHRASES[2])["deep_read"]["state"]),
+                         ("not_ranking", 10, "suspect"))
+        self.assertEqual(self.row(audit)["state"], "unstable")
+        self.assertEqual([c[3] for c in self.lives(PHRASES[0])], [10, 10, 10])
+
     def test_this_replaced_the_agreement_check_between_the_two_ways(self):
         audit, review = _src("core", "seo_audit.py"), _src("core", "seo_review.py")
         for gone in ("agreement_start", "agreement_look", "build_agreement", "AGREEMENT_PHRASES"):

@@ -1076,7 +1076,9 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   agreement check between the ways is gone. Search Console as a second source is
   DESIGNED in docs/SEO-METHOD.md, not built.
   **AN AUDIT READS POSITIONS LIVE by default (2026-12-05).** Setting `seo_audit_position_mode` live|queued (default
-  live), `seo_audit_live_depth` auto|10|20|30|100 (auto = first audit of a client 100 deep, later ones 30). Live = nothing read at sending; `read_live` reads look by look in
+  live), `seo_audit_live_depth` auto|10|20|30|100 (the depth of the ONE deeper read; auto = first audit 100, later 30). THE SHAPE:
+  the three deciding reads are `AGREE_DEPTH` (10) deep; only a phrase decided "not in the first ten" gets one deeper
+  read, and a place it finds is `state: approximate` (single read, no `position`) - never a decided position. Live = nothing read at sending; `read_live` reads look by look in
   `seo-audit-collect` (LIVE_STAGE_SECONDS, at least one a look) and the finishing stage is a LATER look. A live read
   sends `resolve_goto_urls` (verified in the vendor's docs; free) and a still-wrapped link is named by its displayed
   address. An audit with no

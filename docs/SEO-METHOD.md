@@ -133,6 +133,12 @@ phrase).
 What follows from it:
 - EVERY PHRASE IS READ THREE TIMES, spread over the run and never back to back (`seo_audit.READS_PER_PHRASE`,
   `READ_GAP_MINUTES`). All three reads are stored.
+- THE SHAPE OF AN AUDIT (the owner, 2026-12-05). The three deciding reads are ten results deep. Only a phrase they
+  decide the client is NOT in the first ten for gets ONE deeper read: 100 deep in a client's first audit (the
+  baseline), 30 deep in every later audit. A place found by that one read is stored and shown as "approximate, single
+  read" (`state: approximate`, no `position`) and is never a decided position; it gives no movement. A deeper read
+  that contradicts the three (it shows the client inside the first ten) changes nothing and is kept beside the row.
+  An unstable phrase gets no deeper read.
 - THE POSITION IS DECIDED FROM THE THREE (`seo_audit.decide`). When at least two reads show the same hosts in the first
   five organic places (as a set), the client's position is the median of the places those agreeing reads found it
   (of two, the worse one); when they agree and most of them did not find the client, it is "not found". When no two
@@ -145,8 +151,8 @@ What follows from it:
   The check catches the fault that was seen. It does not make a read that passes it true.
 - This replaced the check that read two phrases both ways: agreement between two ways of reading proves nothing.
 - An audit reads positions LIVE by default. The way is a setting (`seo_audit_position_mode`: live or queued). The depth of a
-  live read (`seo_audit_live_depth`): a client's first audit is the baseline and reads 100 deep, every later audit
-  30 deep, unless the owner sets 10, 20, 30 or 100 for all. Live stays the default; it is not proven better than the queue.
+  live read (`seo_audit_live_depth`): the depth of that one deeper read - 100 in a client's first audit, 30 in every later
+  one, unless the owner sets 10, 20, 30 or 100 for all (10 = no deeper read). Live stays the default; it is not proven better than the queue.
 - Live reads are background work, stage by stage, under the same ceilings as every paid call. Each asks the vendor to
   resolve Google's wrapped links (`resolve_goto_urls`, verified in the vendor's documentation: a live parameter,
   default false, no charge, up to 40 seconds more); a link that stays wrapped is named by its displayed address, and

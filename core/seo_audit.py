@@ -131,6 +131,11 @@ READS_PER_PHRASE = 3
 READ_GAP_MINUTES = 5       # a phrase is not read again sooner than this after its last read
 AGREE_TOP = 5              # reads agree when the same hosts hold this many first organic places
 UNSTABLE = "unstable"      # no two reads agreed: no position is reported
+# THE SHAPE OF A LIVE AUDIT (the owner, 2026-12-05): the three reads that DECIDE are AGREE_DEPTH deep. Only a phrase
+# they decide the client is NOT in, gets ONE deeper read (the audit's depth: 100 for a baseline, 30 later). What that
+# one read finds is APPROXIMATE - a single read - stored and shown as such, never as a decided position.
+AGREE_DEPTH = 10
+APPROXIMATE = "approximate"
 UNRELIABLE = "measurement_unreliable"
 # A READ THAT DOES NOT LOOK LIKE THE PAGE IT CLAIMS TO BE is "suspect": it gives no position, no first-page table and
 # no "who stands above", it does not count toward the agreement of the reads, and it reaches the owner in the run
@@ -709,6 +714,26 @@ def _take(task: dict, read: dict, depth: int):
             task["row"]["sent"] = task.get("sent") or {}
 
 
+def _with_deep(decided: dict, deep: dict, depth: int) -> dict:
+    """The row of a phrase the three reads decided the client is not in the first AGREE_DEPTH for, after its ONE deeper
+    read. A place that read found is `approximate` (state APPROXIMATE, no `position`): one read is not a decision.
+    A deeper read that contradicts the decision (it shows the client inside the first AGREE_DEPTH), is suspect or
+    could not be made changes nothing: the decided row stands and the read is kept beside it."""
+    row = dict(decided)
+    place = int(deep["position"]) if deep.get("state") == "ranking" and deep.get("position") else None
+    row["deep_read"] = {"at": deep.get("at"), "depth": depth, "state": deep.get("state"), "detail": deep.get("detail") or "",
+                        "position": place, "single_read": True, "read": deep}
+    if place and place > AGREE_DEPTH:
+        row.update(state=APPROXIMATE, depth=depth,
+                   approximate={"position": place, "depth": depth, "at": deep.get("at"), "single_read": True,
+                                "url": deep.get("url"), "host": deep.get("host")})
+    elif place:
+        row["deep_read"]["contradicts_decision"] = True
+    elif deep.get("state") == "not_ranking":
+        row.update(depth=depth)                      # not found that deep either - by one read, kept in `deep_read`
+    return row
+
+
 def _minutes_since(at: str) -> float:
     try:
         return (_now() - datetime.fromisoformat(at)).total_seconds() / 60
@@ -721,15 +746,28 @@ def read_live(client_id: int, lang: str, domain: str, tasks: list, depth: int) -
     fewest reads goes first, and a phrase is not read again before READ_GAP_MINUTES have passed since its last read.
     A look reads for LIVE_STAGE_SECONDS at most, and at least one read when one is due. Each read passes the plausibility
     check and the same ceilings as every paid call; a read that could not be made is kept as a read that does not
-    count, and is not sent again. True when every phrase has its row."""
+    count, and is not sent again. The deciding reads are AGREE_DEPTH deep; `depth` is the ONE deeper read of a phrase
+    they decided the client is not in (`_with_deep`). True when every phrase has its row."""
     from core import dataforseo_connector as dfs
     started, made = time.time(), 0
+    deep_depth, depth = int(depth or AGREE_DEPTH), AGREE_DEPTH
     while True:
         due = [t for t in tasks if not t.get("row") and (not t.get("reads") or _minutes_since(t["reads"][-1].get("at")) >= READ_GAP_MINUTES)]
         if not due or (made and time.time() - started > LIVE_STAGE_SECONDS):
             break
         task = min(due, key=lambda t: len(t.get("reads") or []))
         at = _now().isoformat()
+        if task.get("decided"):
+            got, state, detail = _guarded(lambda t=task: dfs.live_positions(t["phrase"], lang, client_id=client_id, depth=deep_depth))
+            if state == MEASURED:
+                deep = _position_row(task["phrase"], got.get("rows"), domain, at, deep_depth)
+                task["cost"] = round(float(task.get("cost") or 0) + float(got.get("cost") or 0), 6)
+            else:
+                deep = {"phrase": task["phrase"], "state": state, "detail": detail, "at": at, "source": "search_results", "depth": deep_depth}
+            task["row"] = _with_deep(task.pop("decided"), deep, deep_depth)
+            task["collected_at"] = at
+            made += 1
+            continue
         got, state, detail = _guarded(lambda t=task: dfs.live_positions(t["phrase"], lang, client_id=client_id, depth=depth))
         if state == MEASURED:
             read = _position_row(task["phrase"], got.get("rows"), domain, at, depth)
@@ -737,6 +775,8 @@ def read_live(client_id: int, lang: str, domain: str, tasks: list, depth: int) -
         else:
             read = {"phrase": task["phrase"], "state": state, "detail": detail, "at": at, "source": "search_results", "depth": depth}
         _take(task, read, depth)
+        if deep_depth > AGREE_DEPTH and (task.get("row") or {}).get("state") == "not_ranking":
+            task["decided"] = task.pop("row")          # decided: not in the first ten. One deeper read is due.
         task["collected_at"] = at
         made += 1
     return all(t.get("row") for t in tasks)
@@ -1427,7 +1467,7 @@ def start(client_id: int, lang: str = None) -> dict:
         mode = _position_mode()
         depth = _live_depth(client_id) if mode == "live" else POSITION_DEPTH
         # live: nothing is sent here; the reads are made look by look in the background (`read_live`)
-        tasks = live_tasks(lang, words, depth) if mode == "live" else queue_positions(client_id, lang, words)
+        tasks = live_tasks(lang, words, AGREE_DEPTH) if mode == "live" else queue_positions(client_id, lang, words)
         crawl = queue_crawl(client_id, domain)              # the whole site, crawled while the position reads are out
     pending = {"client_id": client_id, "domain": domain, "language": lang, "started_at": started.isoformat(),
                "phrases": phrases, "tasks": tasks, "crawl": crawl, "position_mode": mode, "read_depth": depth,
@@ -1707,6 +1747,8 @@ def run_facts(audit: dict) -> dict:
             "read_depth": audit.get("read_depth") or POSITION_DEPTH, "position_mode": audit.get("position_mode") or "queued",
             "reads_per_phrase": audit.get("reads_per_phrase") or 1, "suspect_reads": audit.get("suspect_reads") or [],
             "unstable_phrases": audit.get("unstable_phrases") or [],
+            "approximate_phrases": [{"phrase": r["phrase"], **{k: v for k, v in (r.get("approximate") or {}).items() if k in ("position", "depth", "at")}}
+                                    for r in audit.get("positions") or [] if r.get("state") == APPROXIMATE],
             "queue": audit.get("queue") or {},
             "phrases": _count(audit.get("positions"), ("ranking", "not_ranking")),
             "pages": _count((audit.get("technical") or {}).get("pages"), (MEASURED,))}
@@ -1863,6 +1905,9 @@ T = {
     "st_not_connected": _five("עוד לא מחובר", "not connected yet", "pas encore connecté", "غير متصل بعد", "ещё не подключено"),
     "st_not_run": _five("לא נבדק בריצה הזו", "not checked in this run", "non vérifié lors de cette exécution", "لم يُفحص في هذا التشغيل",
                         "не проверено в этом запуске"),
+    "approx_row": _five("בערך מקום {n} (קריאה אחת, לא מיקום מוכרע)", "about place {n} (approximate, single read)",
+                        "environ {n}e place (approximatif, une seule lecture)", "تقريبًا المركز {n} (قراءة واحدة، غير مؤكد)",
+                        "примерно {n}-е место (приблизительно, одно чтение)"),
     "st_error": _five("הבדיקה לא הצליחה", "the check did not succeed", "la vérification n'a pas abouti", "لم ينجح الفحص", "проверка не удалась"),
     "src_keyword_planner": _five("נתוני החיפוש של גוגל, דרך החשבון שלכם", "Google's own search data, through your account",
                                  "les données de recherche de Google, via votre compte", "بيانات بحث جوجل عبر حسابكم",
@@ -2107,7 +2152,9 @@ def client_view(client_id: int, lang: str = None, value: dict = None) -> dict:
     for row in (audit.get("phrases") or {}).get("rows") or []:
         pos = positions.get(row["phrase"]) or {"state": NOT_RUN}
         volume = row["volume"]
-        where = (str(pos["position"]) if pos["state"] == "ranking" else t("not_ranking", lang, n=pos.get("depth") or POSITION_DEPTH)
+        where = (str(pos["position"]) if pos["state"] == "ranking"
+                 else t("approx_row", lang, n=(pos.get("approximate") or {}).get("position")) if pos["state"] == APPROXIMATE
+                 else t("not_ranking", lang, n=pos.get("depth") or POSITION_DEPTH)
                  if pos["state"] == "not_ranking" else t("hidden_row", lang, n=pos.get("hidden") or 0)
                  if pos.get("detail") == "addresses_hidden" else _state_words(pos, lang))
         rows.append({"cells": [row["phrase"], t(f"origin_{row['origin']}", lang),

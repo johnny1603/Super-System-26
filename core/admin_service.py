@@ -67,9 +67,10 @@ DEFAULT_SETTINGS = {
     # OFF = the owner starts it (scripts/seo_audit_run.sh). Re-runs of an existing audit are scheduled either way.
     "seo_audit_auto_start": False,
     # HOW AN AUDIT READS POSITIONS (core/seo_audit, docs/SEO-METHOD.md): "live" or "queued". Live is the default since
-    # 2026-12-05. Neither way is proven reliable (the documented case: docs/SEO-METHOD.md). The depth of a
-    # live read: "auto" = a client's first audit (the baseline) 100 deep, every later one 30 deep; or 10, 20, 30 or
-    # 100 to hold one depth for every audit (each ten results is billed as one results page).
+    # 2026-12-05. Neither way is proven reliable (the documented case: docs/SEO-METHOD.md). The three reads that
+    # decide a position are always ten deep. This depth is the ONE deeper read of a phrase the client is not in the
+    # first ten for: "auto" = 100 in a client's first audit (the baseline), 30 in every later one; or 10, 20, 30 or 100
+    # for every audit (10 = no deeper read; each ten results is billed as one results page).
     "seo_audit_position_mode": "live",
     "seo_audit_live_depth": "auto",
     # dashboard/assets/agent-life.js POSES (docs/AGENT-LIFE.md §Pose frames): אורי's
