@@ -375,6 +375,41 @@ def costs_by_client_month(months: int = 6) -> dict:
             "usd_to_ils": USD_TO_ILS, "rows": out, "rows_read": len(rows)}
 
 
+def action_costs(action: str, limit: int = 5000) -> dict:
+    """What ONE labelled action really cost, run by run, across every client:
+    the metered rows written inside `cost_action(action)` grouped by their
+    action_ref. {"runs": n, "median_usd", "mean_usd", "min_usd", "max_usd",
+    the same in ILS, "latest": [...]}; runs 0 = nothing metered yet (then
+    there is no number, and none is made up). Reads only."""
+    rows = (_db().table("client_costs").select("id, client_id, category, amount, details, created_at")
+            .eq("details->>action", action).order("created_at", desc=True).limit(limit).execute().data or [])
+    groups, order = {}, []
+    for row in rows:
+        details = row.get("details") or {}
+        if details.get("action") != action:
+            continue
+        ref = details.get("action_ref") or f"row{row.get('id')}"
+        if ref not in groups:
+            groups[ref] = {"at": row.get("created_at"), "client_id": row.get("client_id"), "usd": 0.0, "calls": 0, "categories": set()}
+            order.append(ref)
+        g = groups[ref]
+        g["usd"] += _row_usd(row)
+        g["calls"] += 1
+        g["categories"].add(row.get("category") or "other")
+    runs = [{**groups[ref], "categories": sorted(groups[ref]["categories"]), "usd": round(groups[ref]["usd"], 4),
+             "ils": round(groups[ref]["usd"] * USD_TO_ILS, 2)} for ref in order]
+    out = {"action": action, "runs": len(runs), "rows_read": len(rows), "usd_to_ils": USD_TO_ILS, "latest": runs[:20],
+           "source": "client_costs: every model call metered from its own token counts, every web search from its fee"}
+    if runs:
+        values = sorted(r["usd"] for r in runs)
+        middle = len(values) // 2
+        median = values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
+        figures = {"median": median, "mean": sum(values) / len(values), "min": values[0], "max": values[-1]}
+        out.update({f"{k}_usd": round(v, 4) for k, v in figures.items()})
+        out.update({f"{k}_ils": round(v * USD_TO_ILS, 2) for k, v in figures.items()})
+    return out
+
+
 def client_cost_view(client_id: int, latest_limit: int = 25) -> dict:
     """Month-to-date and all-time cost for ONE client, by category and by
     action, in USD with an estimated ILS, plus the latest actions (grouped by
