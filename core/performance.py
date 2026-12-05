@@ -372,7 +372,8 @@ def _leads_card(leads: dict) -> dict:
 
 
 def _organic_card(platforms: set, organic: dict) -> dict:
-    if "wordpress" not in platforms:
+    # A connected tracking source counts even when the site is not one we log into
+    if "wordpress" not in platforms and not organic.get("tracking_connected"):
         return _card("not_connected")
     if organic.get("tracking_connected") and any(r.get("current_position") is not None
                                                  for r in organic.get("rows", [])):
@@ -484,6 +485,9 @@ def performance_page(client_id: int) -> dict:
         page["traffic"] = {k: t.get(k) for k in ("today", "yesterday", "same_day_last_week",
                                                   "yesterday_change", "windows", "sources",
                                                   "first_data_date", "pulled_at")}
+        # Organic Search sessions and key events belong to the ORGANIC section of the page
+        if t.get("organic_search"):
+            page["organic"] = {**organic, "search_traffic": {**t["organic_search"], "pulled_at": t.get("pulled_at")}}
     page["landing_pages"] = _landing_block(client_id)
     page["conversions"] = _conversions_block(client_id, leads, page["landing_pages"])
     page["reported_sales"] = _reported_sales(client_id)

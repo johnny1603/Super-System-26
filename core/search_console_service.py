@@ -16,6 +16,17 @@ and searchanalytics.query (queries with clicks, impressions, average
 position). No write method exists in the code, and webmasters.readonly could
 not perform one.
 
+The query reads searches from ONE country (COUNTRY, Israel) and at most
+ROW_LIMIT rows; `query_by_keyword` says nothing about the limit itself, the
+caller (rank_tracking) logs when a read comes back full.
+
+WHICH PROPERTY (pick_site, docs/GOOGLE-ROUND2.md): a Domain property
+("sc-domain:example.co.il") covers every subdomain and protocol of the
+domain; a URL-prefix property covers only addresses that start with it. When
+the client's domain is known and exactly one Domain property covers it, that
+one is read; else exactly one matching URL-prefix property; in every other
+case NOTHING is picked and the client chooses from the list.
+
 VERIFICATION STATUS: written against the Search Console API v3 reference,
 never run with a live grant.
 """
@@ -41,6 +52,8 @@ REDIRECT_PATH = "/api/oauth/search-console/callback"
 SEARCH_CONSOLE_SCOPES = ["https://www.googleapis.com/auth/webmasters.readonly"]
 API_BASE = "https://www.googleapis.com/webmasters/v3"
 TIMEOUT = 30
+COUNTRY = "isr"          # ISO 3166-1 alpha-3, as the API reference asks; the client's market
+ROW_LIMIT = 1000
 # Permission levels Google reports for a property the user has really verified
 # (or was granted); "siteUnverifiedUser" is listed but cannot be read
 VERIFIED_LEVELS = ("siteOwner", "siteFullUser", "siteRestrictedUser")
@@ -103,15 +116,42 @@ def list_verified_sites(refresh_token: str) -> list:
 
 
 def query_by_keyword(refresh_token: str, site_url: str, start_date: str, end_date: str,
-                     row_limit: int = 1000) -> list:
-    """searchanalytics.query by query → [{"query", "clicks", "impressions", "position"}]."""
+                     row_limit: int = ROW_LIMIT, country: str = COUNTRY) -> list:
+    """searchanalytics.query by query → [{"query", "clicks", "impressions", "position"}],
+    for searches made from `country` only ("" = every country)."""
     _require_enabled()
-    data = _post(refresh_token, f"sites/{quote(site_url, safe='')}/searchAnalytics/query",
-                 {"startDate": start_date, "endDate": end_date, "dimensions": ["query"],
-                  "rowLimit": row_limit, "dataState": "final"})
+    body = {"startDate": start_date, "endDate": end_date, "dimensions": ["query"],
+            "rowLimit": row_limit, "dataState": "final"}
+    if country:
+        body["dimensionFilterGroups"] = [{"groupType": "and", "filters": [
+            {"dimension": "country", "operator": "equals", "expression": country}]}]
+    data = _post(refresh_token, f"sites/{quote(site_url, safe='')}/searchAnalytics/query", body)
     return [{"query": (r.get("keys") or [""])[0], "clicks": r.get("clicks", 0),
              "impressions": r.get("impressions", 0), "position": r.get("position")}
             for r in data.get("rows") or []]
+
+
+def is_domain_property(site_url: str) -> bool:
+    return str(site_url or "").lower().startswith("sc-domain:")
+
+
+def pick_site(sites: list, domain: str) -> str:
+    """The ONE property that is the client's site, or "" = the client chooses.
+    Never the first of several. A known domain: exactly one Domain property
+    covering it wins (it holds every host and protocol); else exactly one
+    matching URL-prefix property. No known domain: only a login that reaches
+    exactly one property has nothing to choose between."""
+    urls = [s["site_url"] for s in sites or [] if s.get("site_url")]
+    if not domain:
+        return urls[0] if len(urls) == 1 else ""
+    matching = [u for u in urls if site_matches_domain(u, domain)]
+    whole = [u for u in matching if is_domain_property(u)]
+    if len(whole) == 1:
+        return whole[0]
+    prefixes = [u for u in matching if not is_domain_property(u)]
+    if not whole and len(prefixes) == 1:
+        return prefixes[0]
+    return ""
 
 
 def site_matches_domain(site_url: str, domain: str) -> bool:

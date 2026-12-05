@@ -113,6 +113,8 @@ def _http(method):
                     {"property": "properties/111", "displayName": "shinsekai.co.il"}]},
                 {"displayName": "Other", "propertySummaries": [
                     {"property": "properties/222", "displayName": "other site"}]}]})
+        if url.endswith("/keyEvents"):
+            return Resp(200, {})
         if url.endswith(":runReport"):
             return Resp(200, {"rows": []})
         return Resp(404, {})
@@ -155,6 +157,8 @@ class AnalyticsFlagOff(AnalyticsBase):
             self.ga.exchange_code("code")
         with self.assertRaises(self.ga.AnalyticsDisabled):
             self.ga.list_properties("rt")
+        with self.assertRaises(self.ga.AnalyticsDisabled):
+            self.ga.list_key_events("rt", "properties/1")
         with self.assertRaises(self.ga.AnalyticsDisabled):
             self.ga.run_report("rt", "properties/1", [{"startDate": "today", "endDate": "today"}], ["sessions"])
         self.assertEqual(HTTP, [])
@@ -327,7 +331,8 @@ class TrafficComparison(unittest.TestCase):
         grouped = self.st.group_sources([("Organic Search", 50), ("Paid Search", 20), ("Paid Social", 5),
                                          ("Direct", 30), ("Organic Social", 10), ("Referral", 4),
                                          ("Email", 2), ("Unassigned", 1)])
-        self.assertEqual(grouped, {"organic": 50, "paid": 25, "direct": 30, "social": 10, "referral": 4, "other": 3})
+        self.assertEqual(grouped, {"organic": 50, "organic_shopping": 0, "organic_video": 0, "paid": 25, "direct": 30,
+                                   "social": 10, "referral": 4, "other": 3})
 
     def test_briefing_fact_states_a_trend_only_with_both_days(self):
         t = {"enabled": True, "connected": True, "pulled_at": "t",
@@ -387,10 +392,23 @@ class AnalyticsConsent(AnalyticsBase):
         self.assertEqual((method, url), ("POST", "https://analyticsdata.googleapis.com/v1beta/properties/111:runReport"))
         self.assertEqual(kw["json"]["metrics"], [{"name": "activeUsers"}, {"name": "sessions"}])
         self.assertTrue(kw["json"]["keepEmptyRows"])
+        self.assertNotIn("dimensionFilter", kw["json"])
+        only = {"filter": {"fieldName": "sessionDefaultChannelGroup", "stringFilter": {"matchType": "EXACT", "value": "Organic Search"}}}
+        self.ga.run_report("rt", "properties/111", [{"name": "cur7", "startDate": "7daysAgo", "endDate": "yesterday"}],
+                           ["sessions"], dimension_filter=only)
+        self.assertEqual(HTTP[-1][2]["json"]["dimensionFilter"], only)
         with self.assertRaises(ValueError):
             self.ga.run_report("rt", "123", [{}], ["sessions"])          # never a typed-in id
         with self.assertRaises(ValueError):
             self.ga.run_report("rt", "properties/1", [{}] * 5, ["sessions"])
+
+    def test_key_events_are_listed_from_the_property(self):
+        self.on("ANALYTICS_ENABLED")
+        self.assertEqual(self.ga.list_key_events("rt", "properties/111"), [])       # none configured: an empty list, no error
+        method, url, kw = HTTP[-1]
+        self.assertEqual((method, url), ("GET", "https://analyticsadmin.googleapis.com/v1beta/properties/111/keyEvents"))
+        with self.assertRaises(ValueError):
+            self.ga.list_key_events("rt", "111")
 
     def test_module_has_no_write_call(self):
         source = _read("core", "analytics_service.py").split('"""', 2)[2]

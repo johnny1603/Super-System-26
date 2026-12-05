@@ -3680,23 +3680,24 @@ def search_console_oauth_callback(state: str = "", code: str = "", error: str = 
             # Nothing we could read — keep no grant we can't use
             google_ads_service.revoke_token(refresh_token)
             return RedirectResponse(url="/dashboard/?connect_error=search_console_no_sites")
-        domain = _client_site_domain(client_id)
-        chosen = next((s["site_url"] for s in sites if sc.site_matches_domain(s["site_url"], domain)),
-                      sites[0]["site_url"])
-        upsert_account(client_id, "search_console", chosen, refresh_token, "active")
+        # The ONE property that is the client's site, or none: then the client picks it on the card
+        # (search_console_service.pick_site: never the first of several)
+        chosen = sc.pick_site(sites, _client_site_domain(client_id))
+        upsert_account(client_id, "search_console", chosen, refresh_token, "active" if chosen else "pending")
         granted = (tokens.get("scope") or "").split()
-        print(f"[search_console oauth] client {client_id}: granted scopes {granted}")
+        print(f"[search_console oauth] client {client_id}: granted scopes {granted}; {len(sites)} properties, "
+              f"{'one picked' if chosen else 'the client chooses'}")
         log_activity(client_id, "rank_tracking", "account_connected",
-                     {"scopes": granted, "sites": len(sites)}, {})
-        return RedirectResponse(url="/dashboard/?connected=search_console")
+                     {"scopes": granted, "sites": len(sites), "picked": bool(chosen)}, {})
+        return RedirectResponse(url="/dashboard/?connected=" + ("search_console" if chosen else "search_console_pending"))
     except Exception:
         import traceback
         traceback.print_exc()
         return RedirectResponse(url="/dashboard/?connect_error=search_console")
 
 def _search_console_row(client_id: int) -> dict:
-    return next((a for a in get_accounts(client_id)
-                 if a.get("platform") == "search_console" and a.get("status") == "active"), {})
+    # Any status: 'pending' = consented, the property not chosen yet (the card lists them)
+    return next((a for a in get_accounts(client_id) if a.get("platform") == "search_console"), {})
 
 @app.get("/api/client/search-console/sites")
 def client_search_console_sites(request: Request):
@@ -3710,11 +3711,12 @@ def client_search_console_sites(request: Request):
     if not row:
         return {"success": True, "data": {"connected": False, "sites": [], "selected": ""}}
     try:
-        sites = sc.list_verified_sites(get_client_secret(client_id, "search_console"))
+        sites = sc.list_verified_sites(get_client_secret(client_id, "search_console", any_status=True))
     except Exception as e:
-        print(f"[search_console] client {client_id}: sites.list failed: {type(e).__name__}")
+        print(f"[search_console] client {client_id}: sites.list failed: {type(e).__name__}: {str(e)[:300]}")
         raise HTTPException(status_code=502, detail={"code": "ERR_SEARCH_CONSOLE"})
-    return {"success": True, "data": {"connected": True, "selected": row.get("account_id", ""),
+    return {"success": True, "data": {"connected": True,
+                                      "selected": row.get("account_id", "") if row.get("status") == "active" else "",
                                       "sites": [s["site_url"] for s in sites]}}
 
 class SearchConsoleSiteRequest(BaseModel):
@@ -3730,7 +3732,7 @@ def client_search_console_choose(req: SearchConsoleSiteRequest, request: Request
     client_id = _require_session(request)
     if not _search_console_row(client_id):
         raise HTTPException(status_code=404, detail={"code": "ERR_NOT_CONNECTED"})
-    refresh_token = get_client_secret(client_id, "search_console")
+    refresh_token = get_client_secret(client_id, "search_console", any_status=True)
     # Only a property this grant really can read — never a typed-in URL
     if req.site_url not in [s["site_url"] for s in sc.list_verified_sites(refresh_token)]:
         raise HTTPException(status_code=400, detail={"code": "ERR_UNKNOWN_SITE"})
@@ -7729,6 +7731,13 @@ def admin_serp_compare_live(client_id: int, req: SerpCompareRequest):
         raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/api/admin/round2/first-read/{client_id}", dependencies=_admin_only)
+def admin_round2_first_read(client_id: int):
+    # The owner's read-out of one client's Search Console and Analytics connections (core/round2_first_read): reads
+    # only, through the client's own grants, each failed call with Google's own answer. Plain `def`: blocking calls.
+    from core import round2_first_read
+    return {"success": True, "data": round2_first_read.report(client_id)}
 
 @app.post("/api/admin/serp-compare/{client_id}/work", dependencies=_admin_only)
 def admin_serp_compare_work(client_id: int, run: str = ""):

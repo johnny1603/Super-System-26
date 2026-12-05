@@ -28,10 +28,23 @@ Registered now, NONE of them connected:
 
 ## Target keywords
 
-Stored today nowhere structured (seo_agent's strategy text and the cached
-research hold free-text keyword themes). The proposed table is
-migrations/2026-10-18-client-target-keywords.sql — NOT applied. Until it
-exists every read degrades to "no keywords yet", never an error.
+Two sources, read in this order (get_target_keywords):
+1. the table `client_target_keywords` (migrations/2026-10-18-client-target-keywords.sql,
+   PROPOSED, not applied by us) — the owner's own list, when it exists and has rows;
+2. else the phrases the CLIENT APPROVED: the agreed quarter goals' keywords
+   (core/quarter_goals) and the approved set of the organic keyword research
+   (core/organic_plan.approved_keywords). Read at page time, never copied into
+   a table, so the two cannot drift. Phrases the client only suggested, and
+   phrases an audit found or derived, are NOT targets.
+Neither → "no keywords yet", never an error. No migration is needed for (2).
+
+## What a Search Console read says about itself
+
+`SearchConsoleProvider.last_read[client_id]`: the window, the country, how
+many rows came back, whether the read came back FULL (the row limit — the
+list may be cut), and which target phrases found no query with the same text
+(matching is exact text after case/space normalisation, nothing fuzzy). It is
+logged on every uncached read and shown to the owner (core/round2_first_read).
 
 Soft cap: more than TARGET_KEYWORDS_SOFT_CAP keywords raises an ADMIN alert
 only (deduped). It blocks nothing and is never shown to the client.
@@ -97,6 +110,7 @@ class SearchConsoleProvider(RankProvider):
 
     def __init__(self):
         self._cache = {}
+        self.last_read = {}
 
     def _connection(self, client_id: int) -> dict:
         from agents.client_agent import _db
@@ -129,6 +143,19 @@ class SearchConsoleProvider(RankProvider):
                                                            start.isoformat(), end.isoformat())
             by_query = {normalize_keyword(r["query"]): r for r in rows}
             self._cache[key] = (time.time(), by_query)
+            full = len(rows) >= search_console_service.ROW_LIMIT
+            missing = [k for k in keywords if normalize_keyword(k) not in by_query]
+            if as_of is None:
+                self.last_read[client_id] = {
+                    "property": conn["account_id"], "from": start.isoformat(), "to": end.isoformat(),
+                    "country": search_console_service.COUNTRY, "rows": len(rows),
+                    "row_limit": search_console_service.ROW_LIMIT, "row_limit_hit": full,
+                    "target_phrases": len(keywords), "matched": len(keywords) - len(missing), "no_match": missing}
+            if full:
+                print(f"[{SERVICE_NAME}] client {client_id}: the Search Console read {start}..{end} came back FULL "
+                      f"({len(rows)} rows = the row limit): queries beyond it were not read")
+            print(f"[{SERVICE_NAME}] client {client_id}: Search Console {start}..{end} ({search_console_service.COUNTRY}): "
+                  f"{len(rows)} queries; {len(missing)} of {len(keywords)} target phrases found no query with the same text")
         out = {}
         for keyword in keywords:
             row = by_query.get(normalize_keyword(keyword))
@@ -142,6 +169,7 @@ class SearchConsoleProvider(RankProvider):
     def forget(self, client_id: int):
         for key in [k for k in self._cache if k[0] == client_id]:
             self._cache.pop(key, None)
+        self.last_read.pop(client_id, None)
 
 
 def normalize_keyword(text: str) -> str:
@@ -153,20 +181,54 @@ def normalize_keyword(text: str) -> str:
 PROVIDERS = [SeoProProvider(), SearchConsoleProvider(), RankProvider()]
 
 
-def get_target_keywords(client_id: int) -> dict:
-    """{"available": bool, "keywords": [{"keyword", "target_position"}]}.
-    available=False means the table isn't there yet (proposed migration)."""
+def _table_keywords(client_id: int):
+    """The owner's table rows, or None when the table cannot be read (not
+    applied yet). The seam the tests replace."""
     try:
         from agents.client_agent import _db
         rows = (_db().table(TARGET_KEYWORDS_TABLE).select("keyword,target_position,created_at")
                 .eq("client_id", client_id).order("created_at").execute().data or [])
     except Exception as e:
-        print(f"[{SERVICE_NAME}] target keywords unreadable for client {client_id} ({e})")
-        return {"available": False, "keywords": []}
-    return {"available": True, "keywords": [
-        {"keyword": r.get("keyword", ""),
-         "target_position": r.get("target_position") or DEFAULT_TARGET_POSITION}
-        for r in rows if (r.get("keyword") or "").strip()]}
+        print(f"[{SERVICE_NAME}] target keywords table unreadable for client {client_id} ({type(e).__name__})")
+        return None
+    return [{"keyword": r.get("keyword", ""), "target_position": r.get("target_position") or DEFAULT_TARGET_POSITION}
+            for r in rows if (r.get("keyword") or "").strip()]
+
+
+def approved_phrases(client_id: int) -> list:
+    """The phrases the CLIENT approved, in the order approved: the agreed
+    quarter goals' keywords, then the approved set of the keyword research.
+    Never a suggestion, never a phrase an audit found or derived."""
+    from core import organic_plan, quarter_goals
+    out, seen = [], set()
+    for name, source in (("quarter_goals", lambda: (quarter_goals.agreed(client_id) or {}).get("keywords") or []),
+                         ("organic_plan", lambda: organic_plan.approved_keywords(client_id))):
+        try:
+            words = source()
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] client {client_id}: approved phrases of {name} unreadable ({type(e).__name__})")
+            words = []
+        for word in words:
+            key = normalize_keyword(word)
+            if key and key not in seen:
+                seen.add(key)
+                out.append(" ".join(str(word).split()))
+    return out
+
+
+def get_target_keywords(client_id: int) -> dict:
+    """{"available": bool, "source": "table" | "approved_phrases" | None,
+    "keywords": [{"keyword", "target_position"}]}. The owner's table when it
+    has rows; else the phrases the client approved; available=False = neither
+    could give one (never an error)."""
+    table = _table_keywords(client_id)
+    if table:
+        return {"available": True, "source": "table", "keywords": table}
+    approved = approved_phrases(client_id)
+    if approved:
+        return {"available": True, "source": "approved_phrases", "keywords": [
+            {"keyword": w, "target_position": DEFAULT_TARGET_POSITION} for w in approved]}
+    return {"available": table is not None, "source": "table" if table is not None else None, "keywords": []}
 
 
 def _check_soft_cap(client_id: int, count: int):

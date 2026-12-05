@@ -338,6 +338,29 @@ class ConsentScopes(Services):
         self.assertEqual(self.sc.list_verified_sites("rt"),
                          [{"site_url": "sc-domain:biz.co.il", "permission": "siteOwner"}])
 
+    def test_the_query_reads_israel_only_and_at_most_the_row_limit(self):
+        self.flags_on()
+        self.sc.query_by_keyword("rt", "sc-domain:biz.co.il", "2026-11-05", "2026-12-02")
+        body = self.http[-1][2]["json"]
+        self.assertEqual(body["dimensionFilterGroups"], [{"groupType": "and", "filters": [
+            {"dimension": "country", "operator": "equals", "expression": "isr"}]}])
+        self.assertEqual((body["rowLimit"], body["dimensions"], body["dataState"]), (1000, ["query"], "final"))
+
+    def test_a_property_is_never_the_first_of_several(self):
+        pick = self.sc.pick_site
+        site = lambda url: {"site_url": url, "permission": "siteOwner"}
+        whole, https, http, other = (site("sc-domain:biz.co.il"), site("https://www.biz.co.il/"), site("http://biz.co.il/"),
+                                     site("https://other.co.il/"))
+        # the domain is known: the Domain property (every host and protocol) before a URL prefix
+        self.assertEqual(pick([https, whole, other], "biz.co.il"), "sc-domain:biz.co.il")
+        self.assertEqual(pick([other, https], "www.biz.co.il"), "https://www.biz.co.il/")
+        self.assertEqual(pick([https, http], "biz.co.il"), "")                 # two prefixes of one site: the client chooses
+        self.assertEqual(pick([other], "biz.co.il"), "")                       # the only property is another site
+        # the domain is NOT known (no site login): only a single property has nothing to choose between
+        self.assertEqual(pick([whole], ""), "sc-domain:biz.co.il")
+        self.assertEqual(pick([other, whole], ""), "")
+        self.assertEqual(pick([], "biz.co.il"), "")
+
     def test_site_matching(self):
         self.assertTrue(self.sc.site_matches_domain("sc-domain:biz.co.il", "www.biz.co.il"))
         self.assertTrue(self.sc.site_matches_domain("sc-domain:biz.co.il", "shop.biz.co.il"))
@@ -375,6 +398,29 @@ class SearchConsoleRanks(Services):
         self.assertEqual(rows["shoes tel aviv"]["position_kind"], "average")
         self.assertEqual(rows["shoes tel aviv"]["source"], "source_search_console")
         self.assertEqual(rows["bridal shoes"]["status"], "no_data")
+
+    def test_the_read_says_what_it_did_not_find_and_when_it_came_back_full(self):
+        import contextlib
+        import io as _io
+        out = _io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.rt.organic_table(27)
+        read = self.provider.last_read[27]
+        self.assertEqual((read["country"], read["rows"], read["row_limit_hit"]), ("isr", 1, False))
+        self.assertEqual((read["target_phrases"], read["matched"], read["no_match"]), (2, 1, ["bridal shoes"]))
+        self.assertIn("1 of 2 target phrases found no query with the same text", out.getvalue())
+        self.assertNotIn("FULL", out.getvalue())
+        self.provider._cache.clear()
+        saved = self.sc.ROW_LIMIT
+        self.sc.ROW_LIMIT = 1                                                  # the stub returns one row: a full read
+        out = _io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                self.rt.organic_table(27)
+        finally:
+            self.sc.ROW_LIMIT = saved
+        self.assertTrue(self.provider.last_read[27]["row_limit_hit"])
+        self.assertIn("came back FULL", out.getvalue())
 
     def test_readings_are_cached(self):
         self.rt.organic_table(27)

@@ -15,10 +15,12 @@ the properties their own login can reach), access_token = refresh token.
 Status 'pending' until a property is chosen when the login reaches more than
 one.
 
-Two kinds of call, both reads, nothing else:
+Three kinds of call, all reads, nothing else:
   - Admin API accountSummaries.list — which GA4 properties the login can read;
-  - Data API properties.runReport — users / sessions per date range and per
-    default channel group.
+  - Admin API properties.keyEvents.list — which events the property's owner
+    marked as key events (none = "not configured", which is not zero);
+  - Data API properties.runReport — users / sessions / key events per date
+    range, per default channel group or filtered to one.
 analytics.readonly cannot write, and no write method exists in this module.
 
 VERIFICATION STATUS: written against the GA4 Admin API v1beta and Data API
@@ -106,21 +108,41 @@ def _fail(response, api: str, what: str):
                              status=response.status_code, google_reason=reason, api=api)
 
 
+def _admin_get(refresh_token: str, path: str, page_token: str, what: str) -> dict:
+    params = {"pageSize": 200}
+    if page_token:
+        params["pageToken"] = page_token
+    response = httpx.get(f"{ADMIN_API}/{path}", params=params,
+                         headers={"Authorization": f"Bearer {_access_token(refresh_token)}"},
+                         timeout=TIMEOUT)
+    if response.status_code != 200:
+        _fail(response, "analyticsadmin.googleapis.com", what)
+    return response.json() or {}
+
+
+def list_key_events(refresh_token: str, prop: str) -> list:
+    """properties.keyEvents.list → the event names the property's owner marked
+    as key events. [] = none configured (the caller says "not configured")."""
+    _require_enabled()
+    if not str(prop or "").startswith("properties/"):
+        raise ValueError("not a GA4 property")
+    out, page_token = [], ""
+    for _ in range(10):
+        body = _admin_get(refresh_token, f"{prop}/keyEvents", page_token, "keyEvents.list")
+        out += [str(e.get("eventName")) for e in body.get("keyEvents") or [] if e.get("eventName")]
+        page_token = body.get("nextPageToken") or ""
+        if not page_token:
+            break
+    return out
+
+
 def list_properties(refresh_token: str) -> list:
     """accountSummaries.list → [{"property": "properties/N", "name", "account_name"}]
     — every GA4 property this login can read."""
     _require_enabled()
     out, page_token = [], ""
     for _ in range(10):
-        params = {"pageSize": 200}
-        if page_token:
-            params["pageToken"] = page_token
-        response = httpx.get(f"{ADMIN_API}/accountSummaries", params=params,
-                             headers={"Authorization": f"Bearer {_access_token(refresh_token)}"},
-                             timeout=TIMEOUT)
-        if response.status_code != 200:
-            _fail(response, "analyticsadmin.googleapis.com", "accountSummaries.list")
-        body = response.json() or {}
+        body = _admin_get(refresh_token, "accountSummaries", page_token, "accountSummaries.list")
         for account in body.get("accountSummaries") or []:
             for prop in account.get("propertySummaries") or []:
                 if str(prop.get("property") or "").startswith("properties/"):
@@ -134,7 +156,7 @@ def list_properties(refresh_token: str) -> list:
 
 def run_report(refresh_token: str, prop: str, date_ranges: list, metrics: list,
                dimensions: list = None, order_bys: list = None, limit: int = None,
-               keep_empty_rows: bool = False) -> dict:
+               keep_empty_rows: bool = False, dimension_filter: dict = None) -> dict:
     """properties.runReport — the raw JSON. date_ranges: [{"startDate","endDate",
     "name"}] (at most MAX_DATE_RANGES); with several ranges Google adds a
     "dateRange" dimension whose value is each range's name."""
@@ -152,6 +174,8 @@ def run_report(refresh_token: str, prop: str, date_ranges: list, metrics: list,
         body["limit"] = limit
     if keep_empty_rows:
         body["keepEmptyRows"] = True
+    if dimension_filter:
+        body["dimensionFilter"] = dimension_filter
     response = httpx.post(f"{DATA_API}/{prop}:runReport", json=body,
                           headers={"Authorization": f"Bearer {_access_token(refresh_token)}"},
                           timeout=TIMEOUT)

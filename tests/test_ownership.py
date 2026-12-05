@@ -414,6 +414,7 @@ DECRYPTING_MODULES = {
     "core/drive_storage.py",     # drive.file refresh token → a closure feeding drive_service._headers
     "agents/store_agent.py",     # the store READ key → straight into woocommerce_service.get (Basic auth)
     "core/google_scopes.py",     # admin scope diagnostic: refresh token → tokeninfo; returns scopes only, never the token
+    "core/round2_first_read.py", # the owner's first read: refresh token → Search Console / Analytics reads; returns figures only
 }
 
 
