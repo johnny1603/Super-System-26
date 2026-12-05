@@ -454,13 +454,27 @@ def verify_links(content_html: str) -> tuple:
     return _LINK.sub(repl, content_html or ""), broken
 
 
+_IMG_TAG = re.compile(r"<img\b", re.I)
+_GALLERY_SHORTCODE = re.compile(r"\[gallery\b", re.I)
+
+
+def _image_count(content_html: str) -> int:
+    """Pictures in a draft: <img> tags + [gallery] shortcodes."""
+    html = content_html or ""
+    return len(_IMG_TAG.findall(html)) + len(_GALLERY_SHORTCODE.findall(html))
+
+
 REVISION_SYSTEM = """You are the writer of an article DRAFT on a small business's website. The
 client asked for ONE small change. Apply exactly that change and nothing else.
 
 ALLOWED: change the title; reword, add, remove or replace a sentence or a short paragraph; add,
-change or remove a link. NOT ALLOWED here: images (set "unsupported": "image"), rewriting the
-whole article, changing the topic. Everything the instruction does not mention stays EXACTLY as
-it is — same HTML, same wording, same order.
+change or remove a link. NOT ALLOWED here: adding, removing or replacing images (set
+"unsupported": "image"), rewriting the whole article, changing the topic. Everything the
+instruction does not mention stays EXACTLY as it is — same HTML, same wording, same order.
+
+IMAGES ALREADY IN THE DRAFT (<img>, <figure>, [gallery] shortcodes, wp:image / wp:gallery /
+wp:html block comments) are part of the draft: copy every one of them back EXACTLY as it is, in
+the same place. Never drop, move or edit them.
 
 """ + _NO_INVENTION + """
 A fact the CLIENT states in the instruction counts as data and may be used.
@@ -472,8 +486,8 @@ If the instruction is ambiguous (which sentence? which link? what new title?), d
 "needs_clarification" to ONE short question in {client_language} and return the draft unchanged.
 
 HARD LIMITS: summary is ONE line in {client_language}, max 120 characters, saying plainly what
-changed (e.g. the old and new title). Keep the HTML rules: no <h1>, no level jumps, no <img>, no
-inline styles or scripts.
+changed (e.g. the old and new title). Keep the HTML rules: no <h1>, no level jumps, no NEW <img>
+(the existing ones stay exactly as they are), no inline styles or scripts.
 
 Return JSON only:
 {{"needs_clarification": "", "unsupported": "", "title": "", "content_html": "", "summary": ""}}"""
@@ -529,6 +543,10 @@ def revise_draft(client_id: int, post_id: int, instruction: str, client_language
     allowed |= {_norm_url(u) for u in re.findall(r"https?://[^\s<>\"']+", instruction)}
     new_content, _kept, removed = enforce_links(new_content, allowed)
     new_content, broken = verify_links(new_content)
+    if _image_count(new_content) < _image_count(content):
+        # a text fix must never lose a picture already in the draft
+        return {"success": False, "reason": "failed",
+                "errors": ["revision dropped an image already in the draft"]}
 
     ratio = difflib.SequenceMatcher(None, _text(content), _text(new_content)).ratio()
     if ratio < REVISION_MAX_CHANGE:
