@@ -1440,6 +1440,13 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   open decision. The privacy policy must mention it before it is promoted (TODO in
   `docs/SYSTEM-REVIEW.md`; the policy text is frozen until Google answers).
   `tests/test_voice_input.py`.
+- **Itzik's approval card (2026-12-06, `renderChange` in `dashboard/assets/itzik-chat.js`)**: (1) the code box has NO
+  timer - a card with its box open is `data-engaged` and no refresh, poll or list sync redraws it (the workspace page
+  syncs its lists in place with `ItzikChat.syncChanges`, never `textContent = ''`); (2) never quiet - "got it, working"
+  is said before the request goes out, then each stage (`afterStep`, `watchChange` polling the read-only
+  `/changes/{id}/progress`); (3) the same from every window - all cards of a change are redrawn together from the
+  server's state (a card from the chat history is a snapshot), `ERR_WRONG_STATE` redraws instead of failing, and one
+  live code per change + step is reused by every window (sessionStorage holds the request id, never the code).
 - **Voice conversation, stage 1 = Itzik (2026-12-06, `docs/VOICE.md`, NEVER RUN LIVE)**: ONE BRAIN - the vendor's voice
   agent has no model and no tools; its model is our `/api/voice/llm/v1` (`core/voice_session`), which runs the real
   agent (`operator_agent.ask(voice=True)`) and returns the words spoken, word for word. Identity = the signed address +

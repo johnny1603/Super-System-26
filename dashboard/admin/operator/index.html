@@ -151,18 +151,25 @@ async function loadStatus() {
 }
 
 // ─── Approvals waiting for the owner (Tier 3: each step = a new emailed code) ─
+// The lists are synced IN PLACE (IC.syncChanges): this page refreshes every minute and after every action, and a
+// card whose code box is open must never be rebuilt under the owner's hands - the box has no timer.
+function changeList(box, title, emptyText, list, margin) {
+  if (!box.dataset.built) {
+    box.textContent = ''; box.dataset.built = '1';
+    const h = box.appendChild(el('h2', null, title)); if (margin) h.style.marginTop = margin;
+    box.appendChild(el('div', 'muted', emptyText)).dataset.role = 'empty';
+    box.appendChild(el('div')).dataset.role = 'list';
+  }
+  const cards = box.querySelector('[data-role="list"]');
+  IC.syncChanges(cards, list);
+  box.querySelector('[data-role="empty"]').style.display = cards.children.length ? 'none' : '';
+}
 function renderPending(list) {
-  const box = $('pending'); box.textContent = '';
-  box.appendChild(el('h2', null, 'מחכה לאישור שלך'));
-  const waiting = list.filter(ch => ch.status === 'proposed' || ch.status === 'pr_open');
-  if (!waiting.length) box.appendChild(el('div', 'muted', 'אין כרגע. כשאיציק מציע תיקון, האישור מופיע כאן ובצ׳אט.'));
-  waiting.forEach(ch => box.appendChild(IC.renderChange(ch)));
+  changeList($('pending'), 'מחכה לאישור שלך', 'אין כרגע. כשאיציק מציע תיקון, האישור מופיע כאן ובצ׳אט.',
+    list.filter(ch => ch.status === 'proposed' || ch.status === 'pr_open'));
 }
 function renderChanges(list) {
-  const box = $('changes'); box.textContent = '';
-  box.appendChild(el('h2', null, 'שינויי קוד אחרונים')).style.marginTop = '12px';
-  if (!list.length) box.appendChild(el('div', 'muted', 'אין.'));
-  list.forEach(ch => box.appendChild(IC.renderChange(ch)));
+  changeList($('changes'), 'שינויי קוד אחרונים', 'אין.', list, '12px');
 }
 function renderFlags(flags) {
   const box = $('flags'); box.textContent = '';

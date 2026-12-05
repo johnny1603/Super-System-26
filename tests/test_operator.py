@@ -584,7 +584,8 @@ class AdminOnly(unittest.TestCase):
         # + progress, + ideas, + ideas/{id}/{status} (2026-11-15: the progress line and his idea list)
         # + conversations: list / archive / read / delete (2026-11-16, core/operator_threads)
         # + voice/start, voice/end, speak, voice/report (2026-12-06, core/voice_session + core/voice_meter)
-        self.assertEqual(len(routes), 24)
+        # + changes/{id}/progress (2026-12-06: the approval card keeps the owner posted)
+        self.assertEqual(len(routes), 25)
         for path, _comments, first_code_line in routes:
             self.assertIn("_operator_admin(request)", first_code_line, path)   # before anything else
         self.assertIn("def _operator_admin(request: Request) -> tuple:\n    _require_admin(request)", api)

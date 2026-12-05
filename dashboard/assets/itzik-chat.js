@@ -57,6 +57,8 @@
     ERR_MESSAGE_TRUNCATED: 'ההודעה נשמרה מקוצרת (לפני 1.11) — לא שולח שוב', ERR_AUDIT_UNAVAILABLE: 'יומן הפעולות לא זמין — לא בוצע כלום',
     ERR_NOTHING_TO_ARCHIVE: 'אין עדיין מה לשמור בארכיון', ERR_NO_SUCH_CONVERSATION: 'השיחה הזו כבר לא בארכיון',
     ERR_CONFIRM_PHRASE: 'כדי למחוק צריך להקליד: מחק', ERR_NOT_ARCHIVED: 'אפשר למחוק רק שיחה מהארכיון',
+    ERR_WRONG_STATE: 'השלב הזה כבר בוצע', ERR_GATE_EMAIL_FAILED: 'המייל עם הקוד לא נשלח', ERR_GATE_UNAVAILABLE: 'לא הצלחתי לשמור את בקשת הקוד כרגע',
+    ERR_DEPLOY_NOT_STARTED: 'המיזוג בוצע אבל הפריסה לא התחילה', ERR_PR_NOT_OPEN: 'ה-PR כבר לא פתוח',
     ERR_VOICE_NOT_CONFIGURED: 'הקול עוד לא הוגדר: חסר המפתח (scripts/set_elevenlabs_agents_key.sh)',
     ERR_VOICE_NOT_SET_UP: 'הקול עוד לא הוגדר: צריך להריץ scripts/voice_setup.sh run', ERR_VOICE_DAILY_CAP: 'הגענו לתקרת דקות השיחה להיום',
     ERR_VOICE_VENDOR: 'שירות הקול לא ענה כרגע', ERR_VOICE_SDK: 'רכיב השיחה לא נטען', ERR_VOICE_MIC: 'אין גישה למיקרופון בדפדפן',
@@ -130,53 +132,163 @@
   }
   const STATUS_HE = { proposed: 'הוצע — לא נדחף לשום מקום', pr_open: 'PR פתוח — ממתין לאישור מיזוג ופריסה', merged: 'מוזג',
     deploying: 'בפריסה…', deployed: 'נפרס ✓', deploy_failed: 'הפריסה נכשלה' };
-  // The Tier 3 approval card: each step asks for a NEW emailed code; the
-  // server (operator_changes + operator_gate) is what checks it.
+  // The Tier 3 approval card: each step asks for an emailed code; the server (operator_changes + operator_gate)
+  // is what checks it. Three rules of the flow (the owner, 2026-12-06):
+  // 1. THE CODE BOX HAS NO TIMER. A card with its box open is "engaged" and nothing redraws it - not the page's
+  //    refresh, not a poll. It goes away only when he submits the code or closes it himself.
+  // 2. NEVER QUIET. The moment he approves the card says it got the code and is working, and it keeps saying where
+  //    the change is (PR opened, tests running, merged, deploying, deployed) - `say` + `watchChange`.
+  // 3. THE SAME FROM EVERY WINDOW. Every card of one change, in the chat and on the workspace page, is redrawn
+  //    together from the server's state (a card drawn from the chat history is a snapshot and goes stale), and ONE
+  //    live code serves them all: a second click anywhere reuses the code already sent instead of mailing another.
+  const TESTS_HE = { pending: 'הבדיקות על ה-PR עוד רצות', passed: 'הבדיקות על ה-PR עברו ✓', failed: 'הבדיקות על ה-PR נכשלו', none: 'אין בדיקות על ה-PR הזה' };
+  const GATES_KEY = 'itzik_gates';           // sessionStorage: the live code request per change + step (never the code)
+  const WATCH_MS = 10000, WATCH_MAX_MS = 45 * 60 * 1000;
+  const timeline = {}, watchers = {}, lastSeen = {};
+  function gates() { try { return JSON.parse(getStore('sessionStorage', GATES_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function liveGate(key) { const g = gates()[key]; return g && g.until > Date.now() + 20000 ? g : null; }
+  function keepGate(key, g) {
+    const all = gates();
+    Object.keys(all).forEach(k => { if (!(all[k] && all[k].until > Date.now())) delete all[k]; });
+    if (g) all[key] = g; else delete all[key];
+    setStore('sessionStorage', GATES_KEY, JSON.stringify(all));
+  }
+  function changeCards(id) { return document.querySelectorAll('[data-change="' + CSS_ESCAPE(id) + '"]'); }
+  function say(id, line) {
+    (timeline[id] = timeline[id] || []).push(line);
+    changeCards(id).forEach(n => { const t = n.querySelector('.itz-timeline'); if (t) t.textContent = timeline[id].join('\n'); });
+  }
+  // Every card of this change, wherever it is drawn. An engaged card (its code box is open) is left alone unless forced.
+  function redrawChange(ch, force) {
+    changeCards(ch.id).forEach(n => { if (force || !n.dataset.engaged) n.replaceWith(renderChange(ch)); });
+  }
+  async function refreshChange(id, force) {
+    try { const fresh = await call('/changes/' + id + '/progress'); redrawChange(fresh, force); watchChange(fresh); return fresh; }
+    catch (e) { return null; }
+  }
+  // The workspace page's lists: in place, so an engaged card keeps its box, its text and its focus
+  function syncChanges(box, list) {
+    const have = {};
+    Array.prototype.forEach.call(box.children, n => { if (n.dataset && n.dataset.change) have[n.dataset.change] = n; });
+    (list || []).forEach(ch => {
+      const old = have[ch.id]; delete have[ch.id];
+      if (!old) box.appendChild(renderChange(ch));
+      else if (!old.dataset.engaged) old.replaceWith(renderChange(ch));
+    });
+    Object.keys(have).forEach(id => { if (!have[id].dataset.engaged) have[id].remove(); });
+  }
+  function stopWatching(id) { if (watchers[id]) { clearInterval(watchers[id].timer); delete watchers[id]; } }
+  // Follows a change that is moving by itself (tests running, deploy running) and says each new stage once
+  function watchChange(ch, started) {
+    const moving = ch.status === 'merged' || ch.status === 'deploying'
+      || (ch.status === 'pr_open' && (started || ch.tests === 'pending'));
+    if (!moving || watchers[ch.id]) return;
+    lastSeen[ch.id] = ch.status + ':' + (ch.tests || (ch.status === 'pr_open' ? 'pending' : ''));
+    const since = Date.now();
+    const tick = async () => {
+      if (document.hidden) return;
+      if (Date.now() - since > WATCH_MAX_MS) { stopWatching(ch.id); say(ch.id, 'הפסקתי לעקוב אחרי 45 דקות. "בדוק סטטוס" או רענון הדף מראים את המצב.'); return; }
+      let p; try { p = await call('/changes/' + ch.id + '/progress'); } catch (e) { return; }
+      const now = p.status + ':' + (p.tests || '');
+      if (now === lastSeen[ch.id] || (p.status === 'pr_open' && p.tests === 'unknown')) return;
+      lastSeen[ch.id] = now;
+      let done = false;
+      if (p.status === 'pr_open') {
+        if (p.tests === 'passed') { say(p.id, '✓ הבדיקות עברו. מחכה לאישור שלך למיזוג ולפריסה.'); done = true; }
+        else if (p.tests === 'failed') { say(p.id, '✗ הבדיקות נכשלו ב-PR. לא ממזג.'); done = true; }
+        else if (p.tests === 'none') { say(p.id, 'אין בדיקות על ה-PR הזה. מחכה לאישור שלך למיזוג ולפריסה.'); done = true; }
+      } else if (p.status === 'deploying') say(p.id, 'הפריסה לייצור רצה…');
+      else if (p.status === 'deployed') { say(p.id, '✓ נפרס לייצור. הגרסה החדשה באוויר.'); done = true; }
+      else if (p.status === 'deploy_failed') { say(p.id, '✗ הפריסה נכשלה. המיזוג בוצע; הגרסה הקודמת עדיין באוויר.'); done = true; }
+      else done = true;
+      redrawChange(p, false);
+      if (done) { stopWatching(p.id); changed(); }
+    };
+    watchers[ch.id] = { timer: setInterval(tick, WATCH_MS) };
+  }
+  function afterStep(res) {
+    if (res.status === 'pr_open') say(res.id, '✓ הענף וה-PR נפתחו' + (res.pr_number ? ' (PR #' + res.pr_number + ')' : '') + '. הבדיקות רצות עכשיו; אעדכן כאן כשיסתיימו.');
+    else if (res.status === 'deploying') { say(res.id, '✓ מוזג ל-master.'); say(res.id, 'הפריסה לייצור התחילה; אעדכן כאן כשתסתיים.'); }
+    else if (res.status === 'merged') say(res.id, '✓ מוזג ל-master.');
+    redrawChange(res, true); watchChange(res, true); changed();
+  }
   function renderChange(ch) {
     const s = el('div', 'itz-card'); s.dataset.change = ch.id;
     s.appendChild(el('div', null, '🧩 שינוי קוד #' + ch.id + ': ' + ch.title));
-    s.appendChild(el('div', 'itz-muted', STATUS_HE[ch.status] || ch.status));
+    s.appendChild(el('div', 'itz-muted', (STATUS_HE[ch.status] || ch.status) + (ch.status === 'pr_open' && TESTS_HE[ch.tests] ? ' · ' + TESTS_HE[ch.tests] : '')));
     if (ch.what_he) s.appendChild(el('div', null, 'מה משתנה: ' + ch.what_he));
     if (ch.why_he) s.appendChild(el('div', null, 'למה: ' + ch.why_he));
     s.appendChild(el('div', 'itz-muted', 'קבצים: ' + (ch.files || []).join(', ')));
     if (ch.pr_url) { const a = el('a', 'itz-a', 'ה-PR ב-GitHub ←'); a.href = ch.pr_url; a.target = '_blank'; a.rel = 'noopener'; s.appendChild(a); }
     const det = el('details'); det.appendChild(el('summary', null, 'ה-diff המלא')); det.appendChild(diffPre(ch.diff)); s.appendChild(det);
     const out = el('div', 'itz-result'), row = el('div', 'itz-row');
+    const said = el('div', 'itz-timeline'); said.setAttribute('role', 'status'); said.textContent = (timeline[ch.id] || []).join('\n');
     const step = ch.status === 'proposed' ? ['open_pr', 'אשר: פתח ענף ו-PR', '/open-pr'] : ch.status === 'pr_open' ? ['merge_deploy', 'אשר: מזג ופרוס לייצור', '/merge-deploy'] : null;
     if (step) {
+      const key = ch.id + ':' + step[0] + ':' + (ch.head_sha || '');
       const b = el('button', 'itz-b primary', step[1] + ' (קוד במייל)'); b.type = 'button';
-      b.onclick = async () => {
-        b.disabled = true; out.textContent = 'שולח קוד…';
+      const release = () => { delete s.dataset.engaged; b.disabled = false; };
+      // The step was already done from another window: this card was old. Say so and show the real state.
+      const stale = async () => {
+        keepGate(key, null); release();
+        const fresh = await refreshChange(ch.id, true);
+        if (!fresh) out.textContent = 'השלב הזה כבר בוצע מחלון אחר. רענן את הדף כדי לראות את המצב.';
+        else say(ch.id, 'השלב הזה כבר בוצע מחלון אחר; עדכנתי את הכרטיס למצב הנוכחי.');
+      };
+      const openEntry = async (fresh) => {
+        b.disabled = true; s.dataset.engaged = '1';
+        const old = s.querySelector('.itz-entry'); if (old) old.remove();
         try {
-          const g = await post('/changes/' + ch.id + '/request-code', { step: step[0] });
-          out.textContent = 'שלחתי קוד ל-' + g.sent_to + ' (בתוקף ' + g.expires_in_minutes + ' דקות). הקלד אותו:';
-          const r2 = el('div', 'itz-row'), inp = el('input', 'itz-code'); inp.inputMode = 'numeric'; inp.maxLength = 6; inp.autocomplete = 'one-time-code';
+          let g = fresh ? null : liveGate(key);
+          if (g) out.textContent = 'כבר שלחתי קוד ל-' + g.sent_to + ' והוא עדיין בתוקף. אותו קוד עובד מכל חלון. הקלד אותו:';
+          else {
+            out.textContent = 'שולח קוד…';
+            g = await post('/changes/' + ch.id + '/request-code', { step: step[0] });
+            g.until = Date.now() + (g.expires_in_minutes || 10) * 60000; keepGate(key, g);
+            out.textContent = 'שלחתי קוד ל-' + g.sent_to + ' (בתוקף ' + g.expires_in_minutes + ' דקות). החלון נשאר פתוח עד שתאשר או תסגור אותו. הקלד את הקוד:';
+          }
+          const r2 = el('div', 'itz-row itz-entry'), inp = el('input', 'itz-code'); inp.inputMode = 'numeric'; inp.maxLength = 6; inp.autocomplete = 'one-time-code';
           inp.setAttribute('aria-label', 'קוד אישור');
           const ok = el('button', 'itz-b primary', 'אשר'); ok.type = 'button';
+          const again = el('button', 'itz-b', 'שלח קוד חדש'); again.type = 'button';
+          const close = el('button', 'itz-b', 'סגור'); close.type = 'button';
+          const lock = (on) => { ok.disabled = again.disabled = close.disabled = on; };
+          close.onclick = () => { r2.remove(); release(); out.textContent = 'סגרת את חלון הקוד. הקוד שנשלח נשאר בתוקף עד שיפוג; הכפתור פותח את החלון שוב.'; };
+          again.onclick = () => openEntry(true);
           ok.onclick = async () => {
-            ok.disabled = true;
+            const typed = inp.value.trim();
+            if (!typed) { out.textContent = 'הקלד את הקוד מהמייל ואז "אשר".'; inp.focus(); return; }
+            lock(true); out.textContent = '';
+            say(ch.id, step[0] === 'open_pr' ? 'קיבלתי את האישור. פותח ענף ו-PR…' : 'קיבלתי את האישור. בודק את ה-PR והבדיקות, ואז ממזג ומתחיל פריסה…');
             try { const res = await post('/changes/' + ch.id + step[2], { gate_id: g.gate_id, code: inp.value.trim() });
-                  s.replaceWith(renderChange(res)); changed(); }
+                  keepGate(key, null); afterStep(res); }
             catch (e) {
               // The box is ALWAYS emptied and the reason is said. A code that can still be used stays
               // usable (type it again); a code that is dead takes the box away and offers a new one.
               const code = errCode(e); inp.value = '';
-              if (CODE_STILL_LIVE.indexOf(code) >= 0) { out.textContent = errText(e) + (code === 'ERR_TESTS_PENDING' ? ' הקוד לא נוצל והוא עדיין בתוקף: הקלד אותו שוב כשהבדיקות יסתיימו.' : ' הקלד שוב.'); ok.disabled = false; inp.focus(); }
-              else { r2.remove(); b.disabled = false; out.textContent = errText(e) + ' הקוד הזה כבר לא שמיש. לחיצה על הכפתור שולחת קוד חדש.'; }
+              if (code === 'ERR_WRONG_STATE') { await stale(); return; }
+              say(ch.id, 'לא בוצע: ' + errText(e).replace(/^⚠ /, ''));
+              if (CODE_STILL_LIVE.indexOf(code) >= 0) { out.textContent = errText(e) + (code === 'ERR_TESTS_PENDING' ? ' הקוד לא נוצל והוא עדיין בתוקף: הקלד אותו שוב כשהבדיקות יסתיימו.' : ' הקלד שוב.'); lock(false); inp.focus(); }
+              else { keepGate(key, null); r2.remove(); release(); out.textContent = errText(e) + ' הקוד הזה כבר לא שמיש. לחיצה על הכפתור שולחת קוד חדש.'; }
             }
           };
-          r2.appendChild(inp); r2.appendChild(ok); s.appendChild(r2); inp.focus();
-        } catch (e) { out.textContent = errText(e); b.disabled = false; }
+          inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ok.click(); } });
+          r2.appendChild(inp); r2.appendChild(ok); r2.appendChild(again); r2.appendChild(close); s.appendChild(r2); inp.focus();
+        } catch (e) {
+          if (errCode(e) === 'ERR_WRONG_STATE') { await stale(); return; }
+          out.textContent = errText(e); release();
+        }
       };
+      b.onclick = () => openEntry(false);
       row.appendChild(b);
     }
-    if (ch.status === 'deploying') {
-      const b = el('button', 'itz-b', 'בדוק סטטוס פריסה'); b.type = 'button';
-      b.onclick = async () => { try { s.replaceWith(renderChange(await call('/changes/' + ch.id))); changed(); } catch (e) { out.textContent = errText(e); } };
+    if (ch.status === 'deploying' || ch.status === 'merged' || ch.status === 'pr_open') {
+      const b = el('button', 'itz-b', ch.status === 'pr_open' ? 'בדוק את הבדיקות' : 'בדוק סטטוס פריסה'); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; const fresh = await refreshChange(ch.id, false); if (!fresh) out.textContent = 'לא הצלחתי לקרוא את המצב כרגע.'; b.disabled = false; changed(); };
       row.appendChild(b);
     }
     if (ch.deploy_run && ch.deploy_run.url) { const a = el('a', 'itz-a', 'ריצת הפריסה ←'); a.href = ch.deploy_run.url; a.target = '_blank'; a.rel = 'noopener'; row.appendChild(a); }
-    s.appendChild(row); s.appendChild(out);
+    s.appendChild(row); s.appendChild(out); s.appendChild(said);
     return s;
   }
   // The ONE budget card: the task paused at its cost cap; "continue" is the
@@ -330,6 +442,8 @@
   border-radius:8px; overflow-x:auto; max-height:300px; margin-top:6px; white-space:pre; }
 .itz-diff .a { color:#7be3a7; } .itz-diff .d { color:#ff8b8b; } .itz-diff .h { color:#8ab4ff; }
 .itz-root details summary { cursor:pointer; color:var(--itz-gray); font-size:12.5px; margin-top:6px; }
+.itz-timeline { margin-top:6px; padding:6px 9px; border-radius:9px; background:rgba(0,201,110,.08); font-size:12.5px; line-height:1.55; white-space:pre-wrap; }
+.itz-timeline:empty { display:none; }
 .itz-btn.live { border-color:var(--itz-red); color:var(--itz-red); }
 .itz-voice { padding:6px 14px; border-bottom:1px solid var(--itz-border); background:rgba(255,76,31,.08); font-size:12.5px; }
 .itz-voice[hidden] { display:none; }
@@ -497,10 +611,13 @@
 
   async function loadPending() {
     // Approval cards live in the chat: the pending changes, newest first
-    if (!presence || !(presence.items || []).some(i => i.kind === 'approval')) return;
+    const waiting = presence && (presence.items || []).some(i => i.kind === 'approval');
+    if (!waiting && !parts.log.querySelector('[data-change]')) return;
     let d; try { d = await call('/status'); } catch (e) { return; }
-    (d.changes || []).filter(ch => ch.status === 'proposed' || ch.status === 'pr_open').forEach(ch => {
-      if (parts.log.querySelector('[data-change="' + CSS_ESCAPE(ch.id) + '"]')) return;
+    (d.changes || []).forEach(ch => {
+      // a card from the chat history shows the change as it was when proposed: redraw it as it is NOW
+      if (parts.log.querySelector('[data-change="' + CSS_ESCAPE(ch.id) + '"]')) { redrawChange(ch, false); watchChange(ch); return; }
+      if (ch.status !== 'proposed' && ch.status !== 'pr_open') return;
       const m = addMessage('operator', 'מחכה לאישור שלך:', [], 'pending');
       m.appendChild(renderChange(ch));
     });
@@ -718,7 +835,7 @@
     return true;
   }
 
-  window.ItzikChat = { mount, open, minimize, refresh, call, post, errText, summarize, runAction, renderChange,
+  window.ItzikChat = { mount, open, minimize, refresh, call, post, errText, summarize, runAction, renderChange, syncChanges,
     reportText, badgeText, proactiveToShow, isStopWord, NAME };
 
   const me = document.currentScript;

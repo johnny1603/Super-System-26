@@ -294,6 +294,75 @@ class Tier3StillGated(unittest.TestCase):
         self.assertEqual(js.count("/open-pr"), 1)
         self.assertEqual(js.count("/merge-deploy"), 1)
 
+    def test_the_code_box_has_no_timer_and_survives_every_refresh(self):
+        js = _src(JS)
+        change = _js_function(js, "renderChange")
+        self.assertNotRegex(change, r"setTimeout|setInterval")                 # nothing in the card closes it by itself
+        self.assertIn("b.disabled = true; s.dataset.engaged = '1';", change)
+        self.assertIn("close.onclick = () => { r2.remove(); release();", change)   # he closes it himself
+        redraw = _js_function(js, "redrawChange")
+        self.assertIn("if (force || !n.dataset.engaged) n.replaceWith(renderChange(ch));", redraw)
+        sync = _js_function(js, "syncChanges")
+        self.assertIn("else if (!old.dataset.engaged) old.replaceWith(renderChange(ch));", sync)
+        self.assertIn("if (!have[id].dataset.engaged) have[id].remove();", sync)
+        page = _src("dashboard", "admin", "operator", "index.html")
+        for fn in ("renderPending", "renderChanges"):                          # the minute refresh never rebuilds the lists
+            body = _js_function(page, fn)
+            self.assertIn("changeList(", body)
+            self.assertNotIn("textContent = ''", body)
+        self.assertIn("IC.syncChanges(cards, list);", page)
+        # the poll that follows a moving change redraws without force: an open box is left alone
+        self.assertIn("redrawChange(p, false);", _js_function(js, "watchChange"))
+
+    def test_never_quiet_after_an_approval(self):
+        js = _src(JS)
+        change = _js_function(js, "renderChange")
+        got = change.index("'קיבלתי את האישור. פותח ענף ו-PR…'")
+        self.assertLess(got, change.index("post('/changes/' + ch.id + step[2]"))   # said BEFORE the request goes out
+        self.assertIn("keepGate(key, null); afterStep(res);", change)
+        after = _js_function(js, "afterStep")
+        for line in ("הענף וה-PR נפתחו", "הבדיקות רצות עכשיו", "מוזג ל-master", "הפריסה לייצור התחילה"):
+            self.assertIn(line, after)
+        self.assertIn("redrawChange(res, true); watchChange(res, true); changed();", after)
+        watch = _js_function(js, "watchChange")
+        self.assertIn("call('/changes/' + ch.id + '/progress')", watch)
+        for line in ("הבדיקות עברו", "הבדיקות נכשלו", "הפריסה לייצור רצה", "נפרס לייצור", "הפריסה נכשלה"):
+            self.assertIn(line, watch)
+        self.assertIn("if (document.hidden) return;", watch)
+
+    def test_the_same_from_both_windows(self):
+        js = _src(JS)
+        change = _js_function(js, "renderChange")
+        # ONE live code for a change + step: a second click in another window reuses it, no second email
+        self.assertIn("let g = fresh ? null : liveGate(key);", change)
+        self.assertIn("const key = ch.id + ':' + step[0] + ':' + (ch.head_sha || '');", change)
+        self.assertNotIn("code:", _js_function(js, "keepGate"))                # the code itself is never kept
+        # a card that is behind (the step was done from the other window) shows the real state instead of failing
+        self.assertEqual(change.count("if (errCode(e) === 'ERR_WRONG_STATE') { await stale(); return; }")
+                         + change.count("if (code === 'ERR_WRONG_STATE') { await stale(); return; }"), 2)
+        self.assertIn("const fresh = await refreshChange(ch.id, true);", change)
+        pending = _js_function(js, "loadPending")
+        self.assertIn("{ redrawChange(ch, false); watchChange(ch); return; }", pending)   # history snapshots are refreshed
+        self.assertIn("document.querySelectorAll('[data-change=", _js_function(js, "changeCards"))
+
+    def test_progress_reads_and_never_writes(self):
+        view = operator_changes.progress(self.change["id"])
+        self.assertEqual(view["status"], "proposed")
+        self.assertNotIn("tests", view)
+        g = operator_changes.request_code(self.change["id"], "open_pr", "fp-1", "admin")
+        gate_id, code = g["gate_id"], T.SENT_CODES[-1][1]
+        operator_changes.open_pr(self.change["id"], gate_id, code, "fp-1", "admin")
+        writes = list(self.gh.writes)
+        for state in ("pending", "passed", "failed"):
+            self.gh.check_state = state
+            self.assertEqual(operator_changes.progress(self.change["id"])["tests"], state)
+        from unittest import mock
+        from core import operator_github
+        with mock.patch.object(operator_github, "checks", side_effect=RuntimeError("unreadable")):
+            self.assertEqual(operator_changes.progress(self.change["id"])["tests"], "unknown")
+        self.assertEqual(self.gh.writes, writes)
+        self.assertNotIn("edits", view)
+
     def test_gate_still_checked_in_the_protected_module(self):
         src = _src("core", "operator_changes.py")
         self.assertIn("operator_gate.verify(gate_id, code, purpose, gate_subject(change, purpose), admin_fp)", src)

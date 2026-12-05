@@ -343,6 +343,21 @@ def refresh_deploy(change_id: str) -> dict:
     return public(change)
 
 
+def progress(change_id: str) -> dict:
+    """Where this change is NOW, for the card that keeps the owner posted: its public view (a deploying change is
+    settled first) plus, while the PR waits, the state of its tests (passed / failed / pending / none; "unknown"
+    when GitHub could not be read). Reads only."""
+    view = refresh_deploy(change_id)
+    if view.get("status") == "pr_open" and view.get("head_sha"):
+        from core import operator_github as gh
+        try:
+            view["tests"] = gh.checks(view["head_sha"])["state"]
+        except Exception as e:
+            print(f"[operator_changes] tests of change {view.get('id')} not read ({type(e).__name__})")
+            view["tests"] = "unknown"
+    return view
+
+
 def recent(limit: int = 10) -> list:
     rows = (_db().table("app_settings").select("value").like("key", PREFIX + "%")
             .order("updated_at", desc=True).limit(int(limit)).execute().data or [])

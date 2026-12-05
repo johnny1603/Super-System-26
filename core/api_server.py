@@ -9135,6 +9135,16 @@ def operator_change(change_id: str, request: Request):
     except operator_changes.ChangeError as e:
         raise _operator_error(e)
 
+@app.get("/api/admin/operator/changes/{change_id}/progress")
+def operator_change_progress(change_id: str, request: Request):
+    _operator_admin(request)
+    # Read only: what the approval card polls to keep the owner posted (tests running, merged, deploying)
+    from core import operator_changes
+    try:
+        return {"success": True, "data": operator_changes.progress(change_id)}
+    except operator_changes.ChangeError as e:
+        raise _operator_error(e)
+
 @app.post("/api/admin/operator/changes/{change_id}/request-code")
 def operator_change_code(change_id: str, req: OperatorCodeRequest, request: Request):
     fp, who = _operator_admin(request)

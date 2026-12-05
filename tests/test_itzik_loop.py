@@ -278,7 +278,8 @@ class TheMergeCode(unittest.TestCase):
         handler = js.split("ok.onclick = async () => {", 1)[1].split("r2.appendChild(inp)", 1)[0]
         self.assertIn("inp.value = '';", handler)
         self.assertIn("const CODE_STILL_LIVE = ['ERR_GATE_WRONG', 'ERR_TESTS_PENDING'];", js)
-        self.assertIn("r2.remove(); b.disabled = false;", handler)                 # a dead code: the box goes, a new code is offered
+        self.assertIn("keepGate(key, null); r2.remove(); release();", handler)     # a dead code: the box goes, a new code is offered
+        self.assertIn("const release = () => { delete s.dataset.engaged; b.disabled = false; };", js)
         self.assertIn("הקוד לא נוצל והוא עדיין בתוקף", handler)
         self.assertNotIn("נסה שוב בעוד דקה", js)
 
