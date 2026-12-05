@@ -69,10 +69,20 @@ BACKUP_GOOGLE_DERIVED = ("client_suggestions", "client_lead_volume")
 LIVE_GOOGLE_DERIVED_TABLES = ("client_suggestions", "client_lead_volume", "admin_agent_chat",
                               "outreach_sends")   # Gmail message ids (round 2)
 
-# app_settings rows of ONE client that hold figures read from Search Console / Analytics (privacy policy section 8):
-# the stored pre-scan (core/prescan) and the agreed goals with their dated starting point (core/quarter_goals).
-# The admin delete clears every client setting (client_deletion._settings_keys); a closure cleared none of them.
-GOOGLE_DERIVED_SETTING_PREFIXES = ("prescan:", "quarter_goals:")
+# app_settings rows of ONE client that hold something read from Google (privacy policy sections 8 and 9: closing
+# an account deletes ALL Google-sourced data). The admin delete clears every client setting
+# (client_deletion._settings_keys); a closure cleared none of them until 2026-12-06.
+# A NEW per-client settings row that keeps anything read from a Google API is added here.
+GOOGLE_DERIVED_SETTING_PREFIXES = (
+    "prescan:", "quarter_goals:",                       # Search Console terms, Analytics figures, ad spend; the goals' baseline
+    "google_page:", "conversion_measurement:", "search_reports:", "campaign_watch:",    # Google Ads
+    "gads_token:", "gtm_token:",                        # token health: which grant, which Tag Manager container
+    "media_orders:",                                    # the YouTube address of an ad video
+    # search volumes and click prices read from Google's Keyword Planner through the client's Google Ads account
+    "organic_plan:", "seo_research:", "seo_audit:", "seo_audit_pending:", "seo_audit_held:", "seo_newsite:",
+    "seo_newsite_dry:",
+    "characterization_hold:",                           # messages of ours kept back, which may quote any of the above
+)
 
 PAGE_ROWS = 1000
 MAX_PAGES = 50

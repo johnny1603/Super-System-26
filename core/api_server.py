@@ -1594,7 +1594,11 @@ def client_chat(req: ClientChatRequest, request: Request, background_tasks: Back
     from core import chat_timing
     timing = chat_timing.start(client_id, (req.persona or "general").strip())
     try:
-        return _client_chat_turn(req, client_id, background_tasks)
+        # An answer to the client's OWN message is never held by the deep characterization
+        # (core/characterization_hold); a card it would open still is
+        from core import characterization_hold
+        with characterization_hold.passing():
+            return _client_chat_turn(req, client_id, background_tasks)
     finally:
         row = chat_timing.finish(timing)
         background_tasks.add_task(chat_timing.store, row)
@@ -2447,9 +2451,9 @@ def _disconnect_platform(client_id: int, platform: str) -> dict:
     if platform == "analytics":
         from core import site_traffic
         site_traffic.forget(client_id)
-    if platform in ("search_console", "analytics"):
-        # Privacy policy section 8: the stored pre-scan holds search terms and traffic figures; it goes with
-        # either connection (the next characterization reads what is still connected)
+    if platform in ("search_console", "analytics", "google_ads"):
+        # Privacy policy section 8: the stored pre-scan holds search terms, traffic figures and the ad spend; it
+        # goes with any of the three connections (the next characterization reads what is still connected)
         from core import prescan
         prescan.forget(client_id)
     # The Performance page's last-shown figures (core/stored_read, this instance's memory) are the old account's

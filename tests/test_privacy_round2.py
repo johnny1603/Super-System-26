@@ -76,18 +76,46 @@ class Retention(unittest.TestCase):
 
     def test_what_the_page_says_is_deleted_is_deleted(self):
         from core import google_data_purge as purge
-        self.assertEqual(purge.derived_setting_keys(27), ["prescan:27", "quarter_goals:27"])
+        keys = purge.derived_setting_keys(27)
+        for key in ("prescan:27", "quarter_goals:27", "google_page:27", "conversion_measurement:27", "search_reports:27",
+                    "campaign_watch:27", "gads_token:27", "gtm_token:27"):
+            self.assertIn(key, keys)
+        guard = _src("core", "deletion_guard.py")
+        for prefix in purge.GOOGLE_DERIVED_SETTING_PREFIXES:           # a real per-client row, cleared by the admin delete too
+            self.assertIn(f'"{prefix}"', guard, prefix)
+        for prefix, module in (("google_page:", "google_page"), ("conversion_measurement:", "conversion_measurement"),
+                               ("search_reports:", "search_reports"), ("campaign_watch:", "campaign_verdict")):
+            self.assertIn(f'PREFIX = "{prefix}"', _src("core", f"{module}.py"))
         body = _src("core", "google_data_purge.py")
         closing = body.split("def purge_live_rows(", 1)[1].split("\ndef ", 1)[0]
         self.assertIn('db.table("app_settings").delete().in_("key", derived_setting_keys(client_id))', closing)
         self.assertIn('left["app_settings"]', body.split("def verify_live_rows(", 1)[1].split("\ndef ", 1)[0])
         deletion = _src("core", "client_deletion.py")                                    # the admin delete
         for prefix in purge.GOOGLE_DERIVED_SETTING_PREFIXES:
-            self.assertIn(prefix, deletion)
+            self.assertIn('f"' + prefix + '{int(i)}"', deletion, prefix)
         disconnect = _src("core", "api_server.py").split("def _disconnect_platform(", 1)[1].split("\nclass ", 1)[0]
-        self.assertIn('if platform in ("search_console", "analytics"):', disconnect)
+        self.assertIn('if platform in ("search_console", "analytics", "google_ads"):', disconnect)
         self.assertIn("prescan.forget(client_id)", disconnect)
         self.assertIn("stored_read.forget(", disconnect)
+
+    def test_google_ads_is_written_as_it_happens(self):
+        self.assertEqual(_const(("agents", "google_ads_agent.py"), "DAILY_CACHE_TTL_SECONDS"), "3600")
+        self.assertEqual(_const(("core", "google_page.py"), "PRICE_DAYS"), "7")
+        self.assertIn('{"period": "last_30_days", "spent": round(float(spend.get("total_ils") or 0), 2), "accounts_read"',
+                      _src("core", "prescan.py"))
+        self.assertIn('stored_read.read(f"performance:{client_id}"', _src("core", "api_server.py"))
+        en, he = _section(EN, 8), _section(HE, 8)
+        for text in ("That copy has no fixed time limit", "the total amount spent on advertising in the last 30 days",
+                     "read again after 7 days", "Disconnecting Google Ads does not delete these records",
+                     "They are deleted when your account is closed or deleted",
+                     "when you disconnect Search Console, Analytics or Google Ads"):
+            self.assertIn(text, en)
+        for text in ("לעותק הזה אין מגבלת זמן קבועה", "הסכום הכולל שהוצא על פרסום ב-30 הימים האחרונים", "אחרי 7 ימים",
+                     "ניתוק של Google Ads אינו מוחק את הרשומות", "הן נמחקות כשהחשבון נסגר או נמחק",
+                     "Search Console, את Analytics או את Google Ads"):
+            self.assertIn(text, he)
+        for page in (EN, HE):                                          # the promise of section 9 stands as written
+            self.assertRegex(_section(page, 9), "deletes all Google-sourced data from our database|נמחק ממסד הנתונים שלנו כל המידע שמקורו ב-Google")
 
     def test_the_baseline_holds_what_the_page_says(self):
         goals = _src("core", "quarter_goals.py")

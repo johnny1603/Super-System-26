@@ -356,6 +356,23 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
     or ask us to delete your data.</li>
     <li><strong>Live Google data</strong> (campaign numbers, YouTube counts, Tag Manager
     status): read from Google when a feature needs it and held in server memory for at most one hour.</li>
+    <li><strong>Google Ads figures, in server memory</strong>: a read of your campaign figures from Google
+    is reused for up to one hour before it is read from Google again. In addition, the Performance page keeps
+    the last figures it showed, Google Ads figures included, together with the time they were read, in server
+    memory until a newer read replaces them or the server instance stops. That copy has no fixed time limit.
+    These copies are never written to our database.</li>
+    <li><strong>Google Ads figures in the scan before your characterization conversation</strong> (stored in our
+    database): the scan described below also stores one figure that comes from Google Ads, the total amount spent
+    on advertising in the last 30 days across your connected advertising accounts (Google Ads, and Meta if it is
+    connected, as one sum), and which of those accounts were read. It is kept and deleted with the rest of that
+    scan, and the scan is also deleted when you disconnect Google Ads.</li>
+    <li><strong>Google Ads working records</strong> (stored in our database): to manage your campaigns the
+    system stores, while your account is active, the record behind the Google page of your dashboard (the
+    campaign strategy and its earlier versions, the last campaign figures that were read, and Google's estimated
+    cost per click for the chosen search phrases, which is read again after 7 days); whether your account's
+    conversion actions are counting conversions; the report of what people searched for and of impression share
+    per campaign; and a follow-up record of each campaign's days and approximate spend. Disconnecting Google Ads
+    does not delete these records. They are deleted when your account is closed or deleted.</li>
     <li><strong>Search Console data and Google Analytics figures, in server memory</strong>: read from Google
     when a feature needs them. A Search Console read is held in server memory for up to 6 hours, and an Analytics
     read for up to one hour, before it is read from Google again. The Performance page also keeps the last
@@ -368,7 +385,7 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
     search terms with the most clicks, each with its clicks, impressions and average position, for the 28-day
     period read. If Analytics is connected, it holds your visitor and traffic figures. A scan older than 24
     hours is not used: the next time it is needed the sources are read again and the new scan replaces the stored
-    one. The stored scan is deleted when you disconnect Search Console or Analytics, when our team runs your
+    one. The stored scan is deleted when you disconnect Search Console, Analytics or Google Ads, when our team runs your
     characterization again, and when your account is closed or deleted.</li>
     <li><strong>The starting point of your goals</strong> (stored in our database): when you approve your
     three-month goals, the system stores a dated starting point with them. If Search Console is connected it
