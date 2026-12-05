@@ -1117,8 +1117,12 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `scripts/organic_report_preview.sh ID page [held]`. `tests/test_organic_report.py`.
 - **The "no site" track of Uri's method (2026-12-05, docs/SEO-METHOD.md §The four starting points)**: `core/seo_newsite`
   classifies every client A (no site) / B (writable site) / C (site we cannot write to) / D (new site) / unknown, from
-  evidence, never a form. A and D: the characterization gate (the owner's verbatim words, else the account manager owes
-  it), presence inventory, the newcomer's arena with ENTRY DIFFICULTY, competitor crawls (50 pages), the field picture,
+  evidence, never a form. A and D: the characterization gate (the owner's verbatim words; REQUIRED = what is sold, to
+  whom, area served - "the whole country" is an area; price range, what is different and named competitors only HELP:
+  the research runs and lists them missing. Stopped by the gate = the account manager opens the characterization
+  himself, `manager_initiative.characterization_owed`, owner alerted after 24 h. The six are collected by the interview
+  and the manager's chat as fields in the owner's own words, `interview_agent.BUSINESS_FIELDS`. A business type is
+  NEVER inferred from absence, and a dry run keeps the real one), presence inventory, the newcomer's arena with ENTRY DIFFICULTY, competitor crawls (50 pages), the field picture,
   the build plan in waves, the strategy sized to the package, and goals a new site may have (`check_goal`: a first-page
   goal for entry difficulty 3+ is rejected). Never a position for a client with no site, never a price from Uri, never a
   site promised outside the package ("requires a site service"). `core/seo_cycle` = the three-month cycle for every

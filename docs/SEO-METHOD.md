@@ -284,13 +284,32 @@ the system knows; the client is never handed a form.
 
 ### What changes in each stage for A and D
 
-**The gate (before stage 2).** With no catalog and no orders the only source is the deep characterization. The
-research does not start until the client file holds, IN THE OWNER'S OWN WORDS: what is sold, to whom, the area
-served, the price range, what makes the business different, and the competitors the owner named. One call reads the
-client file (the sales chat, the interview notes, the lines the owner stated in the brand brief) and must quote each
-field verbatim from a passage; a field whose quote does not stand in the passage is dropped. A summary we wrote is not
-the owner's statement. When a field is missing Uri asks no form: he promises, and the account manager runs the
-characterization (`manager_initiative.characterization_owed` records it and tells the owner).
+**The gate (before stage 2).** With no catalog and no orders the only source is the deep characterization: six
+things IN THE OWNER'S OWN WORDS. One call reads the client file (the sales chat, the interview notes and fields, the
+lines the owner stated in the brand brief) and must quote each field verbatim from a passage; a field whose quote does
+not stand in the passage is dropped. A summary we wrote is not the owner's statement.
+
+REQUIRED (the research does not start without them): what is sold, to whom, and the area served. For a business that
+sells online, "ships to the whole country" or similar is a valid area.
+HELPFUL (the research runs without them): the price range, what makes the business different, the competitors the
+owner named. A missing one is listed in the output (`missing_from_owner`, with what its absence means), and it is
+asked for later, in the client's next conversation with the account manager. With no named competitor, the comparable
+competitors are the ones Uri finds in the arena reads.
+
+WHO ASKS. The interview (`agents/interview_agent`) collects the six in conversation: one question at a time, each with
+a concrete example the client can correct, never a form, in the client's language. Each answer is stored as a field
+holding the owner's own words (code keeps a field only when its words stand in the client's message). For an existing
+client the fields are filled from what the file already holds; what is missing is asked in the next conversation with
+the manager (the same rule and the same storage in his chat), never in a new interview.
+
+WHEN THE GATE STOPS THE RESEARCH Uri asks no form: he promises, and the ACCOUNT MANAGER opens the characterization
+himself in the main chat (`manager_initiative.characterization_owed`, the same promise tracking as a price offer):
+one question, in the client's day (08:00-21:00 Israel time). The owner is alerted when the manager did not come to
+the client within 24 hours. A dry run records nothing and asks nobody.
+
+THE BUSINESS TYPE IS NEVER INFERRED FROM ABSENCE. A connected store = online store; places the owner named = a local
+business; neither = unknown, never "service provider". A dry run keeps the client's real business type: it ignores
+only the site, its positions and its orders.
 
 **1. Presence instead of asset.** What exists without a site, read only: the social profiles connected or named; ONE
 live read of the business name (the same poisoned-results protection and plausibility check as every position read);
