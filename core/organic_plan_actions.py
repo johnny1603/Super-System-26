@@ -40,7 +40,24 @@ def build(aa) -> dict:
             "Cette étape s'est bloquée chez nous au deuxième essai aussi, je l'ai donc arrêtée. L'équipe est déjà prévenue. Vous n'avez rien à faire, je vous tiens au courant ici.",
             "تعثّرت هذه الخطوة لدينا في المحاولة الثانية أيضًا فأوقفتها. تم تنبيه الفريق. لا يلزمكم فعل شيء، وسأبلغكم هنا.",
             "Этот шаг завис у нас и со второй попытки, поэтому я его остановил. Команда уже уведомлена. Вам ничего делать не нужно, я сообщу здесь."),
+        # ran ONCE and stopped (a stop the code decided, or a report that was not written): never "a second try"
+        "stopped": _txt(
+            "השלב הזה נעצר אצלנו לפני שהסתיים. הצוות כבר קיבל על זה התראה. אתם לא צריכים לעשות כלום, אעדכן כאן.",
+            "This step stopped on our side before it finished. The team has already been alerted. There is nothing you need to do; I'll update you here.",
+            "Cette étape s'est arrêtée chez nous avant la fin. L'équipe est déjà prévenue. Vous n'avez rien à faire, je vous tiens au courant ici.",
+            "توقفت هذه الخطوة لدينا قبل أن تكتمل. تم تنبيه الفريق. لا يلزمكم فعل شيء، وسأبلغكم هنا.",
+            "Этот шаг остановился у нас до завершения. Команда уже уведомлена. Вам ничего делать не нужно, я сообщу здесь."),
     }
+
+    def where(e) -> str:
+        """file:line function of the frame that raised - for the owner's alert and the stored reason, never a client."""
+        try:
+            import os
+            import traceback
+            frame = traceback.extract_tb(e.__traceback__)[-1]
+            return f"{os.path.basename(frame.filename)}:{frame.lineno} {frame.name}"
+        except Exception:
+            return ""
     choose_first = _txt(
         "המחקר מוכן, ועכשיו ההחלטה שלכם: איזה ביטויים (עד 5) נבחר לעבוד ולהימדד עליהם?\n{lines}\n{basis}",
         "The research is ready, and now it's your call: which phrases (up to 5) do we work on and measure?\n{lines}\n{basis}",
@@ -102,10 +119,11 @@ def build(aa) -> dict:
 
     def run_advance(client_id, params, background_tasks, row=None):
         lang = (row or {}).get("language") or "he"
+        step, tries = "", 0
         try:
             value = organic_plan.current(client_id)
-            tries = 0
             while organic_plan.stage(value) in ("state", "keywords"):
+                step = organic_plan.stage(value)
                 try:
                     value = organic_plan.advance(client_id, lang)
                 except organic_plan.PlanError:
@@ -116,17 +134,23 @@ def build(aa) -> dict:
                         raise
                     # A step that broke is run ONCE more by us: the client is never asked to type "try again"
                     tries += 1
-                    aa._log(f"client {client_id}: organic plan step broke ({type(e).__name__}), running it once more", client_id=client_id)
+                    aa._log(f"client {client_id}: organic plan step '{step}' broke ({type(e).__name__}: {str(e)[:200]} @ {where(e)}), "
+                            f"running it once more", client_id=client_id)
+                    organic_plan.note_failure(client_id, step, f"{type(e).__name__}: {str(e)[:300]}", 1, where(e), final=False)
                     value = organic_plan.current(client_id)
         except organic_plan.PlanError as e:
-            aa._alert(f"client {client_id}: organic plan step stopped ({e.code})")
-            raise ActionFailed("error", e.code)
+            organic_plan.note_failure(client_id, step, e.code, 1, where(e))
+            aa._alert(f"client {client_id}: organic plan step '{step}' stopped ({e.code}), ran once")
+            raise ActionFailed("stopped", e.code)
         except Exception as e:
             from core import seo_report
             if isinstance(e, seo_report.ReportError) and e.code in ("no_site", "package_unreadable"):
                 raise ActionFailed(e.code, e.code)
-            aa._alert(f"client {client_id}: organic plan step failed ({type(e).__name__}: {str(e)[:200]})")
-            raise ActionFailed("error", f"{type(e).__name__}")
+            organic_plan.note_failure(client_id, step, f"{type(e).__name__}: {str(e)[:300]}", tries + 1, where(e))
+            aa._alert(f"client {client_id}: organic plan step '{step}' failed after {tries + 1} run(s) "
+                      f"({type(e).__name__}: {str(e)[:200]} @ {where(e)})")
+            # the client reads what happened: "a second try" only when there was one
+            raise ActionFailed("error" if tries else "stopped", f"{type(e).__name__}")
         return {"text": choose_line(value, lang)}
 
     def v_keywords(value, client_id):

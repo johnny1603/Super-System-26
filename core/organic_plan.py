@@ -85,6 +85,18 @@ def _store(client_id: int, value: dict) -> dict:
     return value
 
 
+def note_failure(client_id: int, step: str, reason: str, runs: int, where: str = "", final: bool = True):
+    """WHY A STEP DID NOT FINISH, kept on the plan's own row (`last_failure`) so it can be read afterwards without
+    the logs: {"step", "reason", "runs", "where", "final", "at"}. Never a client's to read; never raises."""
+    try:
+        value = current(client_id)
+        value["last_failure"] = {"step": str(step or ""), "reason": str(reason or "")[:400], "runs": int(runs or 0),
+                                 "where": str(where or "")[:120], "final": bool(final), "at": _now().isoformat()}
+        _store(client_id, value)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: the reason a step stopped was not kept ({type(e).__name__})")
+
+
 def stage(value: dict) -> str:
     """The next step to do (or "ready")."""
     if not value.get("state"):
