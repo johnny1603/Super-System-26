@@ -51,13 +51,20 @@
   const ERR_HE = {
     ERR_GATE_WRONG: 'קוד שגוי', ERR_GATE_EXPIRED: 'הקוד פג תוקף או כבר נוצל — בקש קוד חדש', ERR_GATE_LOCKED: 'יותר מדי ניסיונות — בקש קוד חדש',
     ERR_GATE_MISMATCH: 'הקוד לא שייך לפעולה הזו או לחלון הזה', ERR_GATE_DISABLED: 'שינויי קוד כבויים (חסרות הגדרות)',
-    ERR_TESTS_FAILED: 'הבדיקות נכשלו ב-PR — לא ממזג', ERR_TESTS_PENDING: 'הבדיקות עוד רצות — נסה שוב בעוד דקה',
+    ERR_TESTS_FAILED: 'הבדיקות נכשלו ב-PR — לא ממזג', ERR_TESTS_PENDING: 'הבדיקות של ה-PR עוד רצות, אז לא מיזגתי ולא שלחתי קוד.',
     ERR_PR_CHANGED: 'מישהו דחף ל-PR אחרי שביקשת אישור — בקש קוד חדש', ERR_MASTER_MOVED: 'master השתנה מתחת לשינוי — בקש מאיציק להציע מחדש',
     ERR_OWNER_TAP_ONLY: 'רק בלחיצה שלך', ERR_NO_PREVIOUS_REVISION: 'אין גרסה קודמת מוכנה', ERR_FLAG_OWNER_ONLY: 'את זה אפשר רק לכבות מכאן',
     ERR_MESSAGE_TRUNCATED: 'ההודעה נשמרה מקוצרת (לפני 1.11) — לא שולח שוב', ERR_AUDIT_UNAVAILABLE: 'יומן הפעולות לא זמין — לא בוצע כלום',
     ERR_NOTHING_TO_ARCHIVE: 'אין עדיין מה לשמור בארכיון', ERR_NO_SUCH_CONVERSATION: 'השיחה הזו כבר לא בארכיון',
     ERR_CONFIRM_PHRASE: 'כדי למחוק צריך להקליד: מחק', ERR_NOT_ARCHIVED: 'אפשר למחוק רק שיחה מהארכיון'
   };
+  function errCode(e) { return String((e && e.message) || e || '').split(' — ')[0]; }
+  // After these the SAME emailed code still works (nothing consumed it); after anything else it is dead
+  const CODE_STILL_LIVE = ['ERR_GATE_WRONG', 'ERR_TESTS_PENDING'];
+  function asList(v) {
+    if (Array.isArray(v)) return v.map(x => String(x == null ? '' : x).trim()).filter(Boolean);
+    return String(v || '').split('\n').map(x => x.replace(/^\s*(?:[•*\-–]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+  }
   function errText(e) { if (e && e.auth) return '⚠ לא מחובר לניהול'; const code = String(e.message || e).split(' — ')[0]; return '⚠ ' + (ERR_HE[code] || e.message || e); }
 
   // ─── DOM helpers ───────────────────────────────────────────────────────────
@@ -92,7 +99,10 @@
     btn.disabled = true; out.textContent = 'מבצע…';
     try {
       const d = await post('/actions/' + name, { params: params || {} });
-      out.textContent = '✓ בוצע. ' + summarize(d.result) + (d.undo_he ? '\nביטול: ' + d.undo_he : '');
+      // Built from what the call RETURNED: an action that changed nothing is never shown as done
+      const did = d.happened !== false;
+      out.textContent = (did ? '✓ בוצע. ' : 'לא בוצע דבר. ') + (d.text_he || summarize(d.result)) + (did && d.undo_he ? '\nביטול: ' + d.undo_he : '');
+      if (!did) btn.disabled = false;
       changed();
     } catch (e) { out.textContent = errText(e); btn.disabled = false; }
   }
@@ -143,7 +153,13 @@
             ok.disabled = true;
             try { const res = await post('/changes/' + ch.id + step[2], { gate_id: g.gate_id, code: inp.value.trim() });
                   s.replaceWith(renderChange(res)); changed(); }
-            catch (e) { out.textContent = errText(e); ok.disabled = false; }
+            catch (e) {
+              // The box is ALWAYS emptied and the reason is said. A code that can still be used stays
+              // usable (type it again); a code that is dead takes the box away and offers a new one.
+              const code = errCode(e); inp.value = '';
+              if (CODE_STILL_LIVE.indexOf(code) >= 0) { out.textContent = errText(e) + (code === 'ERR_TESTS_PENDING' ? ' הקוד לא נוצל והוא עדיין בתוקף: הקלד אותו שוב כשהבדיקות יסתיימו.' : ' הקלד שוב.'); ok.disabled = false; inp.focus(); }
+              else { r2.remove(); b.disabled = false; out.textContent = errText(e) + ' הקוד הזה כבר לא שמיש. לחיצה על הכפתור שולחת קוד חדש.'; }
+            }
           };
           r2.appendChild(inp); r2.appendChild(ok); s.appendChild(r2); inp.focus();
         } catch (e) { out.textContent = errText(e); b.disabled = false; }
@@ -208,7 +224,7 @@
     try {
       if (c.type === 'action') return actionCard(c);
       if (c.type === 'budget') return budgetCard(c);
-      if (c.type === 'done') { const s = el('div', 'itz-card'); s.appendChild(el('div', null, '✓ ' + c.label_he)); s.appendChild(el('div', 'itz-small', summarize(c.result))); return s; }
+      if (c.type === 'done') { const s = el('div', 'itz-card'); s.appendChild(el('div', null, (c.happened === false ? 'לא בוצע: ' : '✓ ') + c.label_he)); s.appendChild(el('div', 'itz-small', c.text_he || summarize(c.result))); return s; }
       if (c.type === 'change') return renderChange(c.change);
       if (c.type === 'idea' && c.idea && c.idea.id) return ideaCard(c);
     } catch (e) { /* drawn as text below */ }
@@ -217,9 +233,10 @@
   }
   function reportText(r) {
     const lines = ['📋 ' + (r.title || ''), '', r.summary_he || '', '', 'סיבה משוערת: ' + (r.cause_he || '')];
-    if ((r.evidence || []).length) lines.push('', 'ראיות:', ...r.evidence.map(e => '• ' + e));
+    const evidence = asList(r.evidence), steps = asList(r.owner_steps);
+    if (evidence.length) lines.push('', 'ראיות:', ...evidence.map(e => '• ' + e));
     if (r.next_he) lines.push('', 'הלאה: ' + r.next_he);
-    if ((r.owner_steps || []).length) lines.push('', 'מה רק אתה יכול לעשות:', ...r.owner_steps.map((s, i) => (i + 1) + '. ' + s));
+    if (steps.length) lines.push('', 'מה רק אתה יכול לעשות:', ...steps.map((s, i) => (i + 1) + '. ' + s));
     return lines.join('\n');
   }
 

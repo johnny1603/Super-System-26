@@ -110,6 +110,34 @@ usual time for this kind of message — the AVERAGE of his own past answers
 
 Guard: `tests/test_operator_insight.py`.
 
+## A code change is submitted, not promised (2026-12-06)
+
+**The bug.** Eight messages in a row he promised to submit the same proposal "in the next message" and never did.
+- Nothing he read survived a message (the conversation keeps his reply text only), so each message re-read the
+  same code from zero and the reading used every step.
+- The LAST step of a message allowed no tool at all, so a message that spent its steps reading could not submit.
+
+**Now** (`core/operator_drafts.py`, app_settings `operator_draft:current`, 48 hours):
+- **The draft record.** Every `read_code` answer of a write message is kept on it by code at the end of the
+  message, with the goal. His tool `change_draft` adds findings, what is missing and the edits so far. A refused
+  `propose_code_change` keeps its edits there with the refusal. The record is at the top of the next message.
+- **The last step.** On a write message that read code and submitted nothing, the last step still runs
+  `propose_code_change` and `change_draft` (`CLOSING_TOOLS`); any other tool is answered "out of steps". He is
+  told when 3 steps are left.
+- **Submit first.** Saved edits + a submit that is owed (or he writes "הגש") → code calls
+  `operator_changes.propose` before any model call and answers with the change card. Nothing is pushed; the two
+  emailed codes are unchanged. A refusal is kept on the draft and the message then runs to fix that edit.
+- **The promise.** A reply that puts the submit off is allowed ONCE and only when the edits are really saved.
+  Otherwise the sentence is removed and code writes what is missing and what he needs (`repeat_line`).
+- "בטל" drops the draft.
+
+Tests: `tests/test_itzik_loop.py`.
+
+**Also 2026-12-06:** a Tier 2 result carries `happened` + `text_he` built from what the call returned
+(`operator_actions.outcome`), so closing an already closed alert reads "לא בוצע דבר"; a report's `evidence` /
+`owner_steps` are always lists of lines (`as_lines`, `asList` in the chat); no merge code is emailed while the PR's
+tests are running or failed, and a failed approval empties the code box and says whether the code is still usable.
+
 ## Reply text — the findings are always in the message (2026-11-11)
 
 **The bug.** The owner asked twice and both times got only "סיימתי לבדוק — הפרטים בכרטיסים למטה",

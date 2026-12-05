@@ -120,7 +120,8 @@ class Tiers(unittest.TestCase):
             self.assertIn(name, op.TOOL_LABELS_HE)
 
     def test_change_tools_are_exactly_as_before(self):
-        self.assertEqual(set(op.CHANGE_TOOLS), {"propose_code_change", "run_reaper"})
+        # change_draft (2026-12-06) saves the proposal he is writing and can submit it: top tier only, like the proposal
+        self.assertEqual(set(op.CHANGE_TOOLS), {"propose_code_change", "change_draft", "run_reaper"})
         self.assertEqual(set(op.STATUS_TOOLS), {"cloud_run_status", "recent_alerts", "stuck_actions"})
 
     def test_the_group_action_is_owner_tap_only(self):

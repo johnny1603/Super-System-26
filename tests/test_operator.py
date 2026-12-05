@@ -290,12 +290,18 @@ class SecondGate(unittest.TestCase):
 
     def test_merge_refuses_failed_or_pending_tests(self):
         self._to_pr_open()
+        gate_id, code = self.code_for("merge_deploy")          # asked while the tests were green
+        sent = len(SENT_CODES)
         for state in ("failed", "pending"):
             self.gh.check_state = state
-            gate_id, code = self.code_for("merge_deploy")
             with self.assertRaises(operator_changes.ChangeError) as e:
                 operator_changes.merge_and_deploy(self.change["id"], gate_id, code, "fp-1", "admin")
             self.assertEqual(e.exception.code, "ERR_TESTS_" + state.upper())
+            # 2026-12-06: and no NEW merge code is emailed while it could not be used
+            with self.assertRaises(operator_changes.ChangeError) as e:
+                operator_changes.request_code(self.change["id"], "merge_deploy", "fp-1", "admin")
+            self.assertEqual(e.exception.code, "ERR_TESTS_" + state.upper())
+        self.assertEqual(len(SENT_CODES), sent)
         self.assertFalse(any(w[0] == "merge" for w in self.gh.writes))
 
     def test_a_ci_refusal_does_not_burn_the_code(self):

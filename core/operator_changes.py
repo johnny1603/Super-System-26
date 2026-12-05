@@ -39,7 +39,7 @@ DIFF_MAX_CHARS = 60_000
 PROTECTED_PREFIXES = (".github/", ".git/", "migrations/")
 PROTECTED_FILES = {
     "core/operator_gate.py", "core/operator_changes.py", "core/operator_github.py", "core/operator_actions.py",
-    "core/operator_agent.py", "core/operator_flags.py", "core/cloud_ops.py", "core/email_service.py",
+    "core/operator_agent.py", "core/operator_drafts.py", "core/operator_outcome.py", "core/operator_flags.py", "core/cloud_ops.py", "core/email_service.py",
     "core/session.py", "core/secrets_vault.py", "agents/keys_agent.py", "config/secrets.py",
     "Dockerfile", ".dockerignore", ".gitignore", "requirements.txt",
     "scripts/setup_operator.sh", "scripts/run_tests.py",
@@ -230,6 +230,16 @@ def request_code(change_id: str, purpose: str, admin_fp: str, who: str) -> dict:
     change = get(change_id)
     if purpose not in operator_gate.PURPOSES or change["status"] != expected_status(purpose):
         raise ChangeError("ERR_WRONG_STATE", change["status"])
+    if purpose == "merge_deploy":
+        # No merge code while it could not be used (2026-12-06): tests still running or failed -> no email at
+        # all, so a live code never sits in the box next to a merge that is refused. Read only.
+        from core import operator_github as gh
+        try:
+            tests = gh.checks(change["head_sha"])
+        except gh.GitHubError as e:
+            raise ChangeError("ERR_GITHUB_" + str(e.code), str(getattr(e, "detail", ""))[:200])
+        if tests["state"] in ("failed", "pending"):
+            raise ChangeError("ERR_TESTS_" + tests["state"].upper())
     operator_actions.audit(f"tier3 code requested for {purpose} change {change['id']}", who)
     return operator_gate.request_code(purpose, gate_subject(change, purpose), admin_fp,
                                       code_summary(change, purpose))

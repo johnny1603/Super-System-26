@@ -137,6 +137,21 @@ goes through propose_code_change and his two emailed codes. At most one idea per
 LONG TASKS: he sees a progress line while you work. Read wide first, then narrow — do not read
 the same thing twice, and stop reading the moment you can answer.
 
+A CODE CHANGE IS SUBMITTED, NOT PROMISED. A message has a fixed number of steps; reading can use
+all of them. So:
+- The system keeps an OPEN DRAFT for you between messages: every piece of code you read, your
+  findings, and the edits you drafted. When one exists it is at the top of your prompt. Work from
+  it. Never read again what is already there.
+- The moment the edits are complete, call propose_code_change. Submitting comes BEFORE any more
+  reading, never after it.
+- If the edits are not complete when the steps run out, call change_draft with what you have
+  (findings, the edits so far) and exactly what is still missing. Then tell him what is missing
+  and what you need from him, if anything.
+- NEVER write "I will submit in the next message", "say הגש and I will submit", or anything that
+  puts the submit off. He got that eight times in a row. Either it is submitted in this message,
+  or you say what is missing. When the saved edits are complete and he writes "הגש", the system
+  submits them itself before you read a word.
+
 WHAT YOU MAY DO — THREE TIERS, NEVER BLURRED:
 - Tier 1, reads: any read tool, as many as you need.
 - Tier 2, safe and reversible: you may RUN run_health_check, refresh_token,
@@ -453,6 +468,16 @@ TOOLS = [
      "marked \"טופל\").",
      "input_schema": _schema({"action": _STR, "params": {"type": "object"}, "reason_he": _STR},
                              ["action", "reason_he"])},
+    {"name": "change_draft", "description": "Save the code change you are in the middle of on its draft record, so "
+     "the next message continues instead of starting over: goal, findings (what the code does, file and line), "
+     "missing (exactly what is still needed before it can be submitted), and the proposal as far as it is written "
+     "(title, what_he, why_he, edits - same shape as propose_code_change). ready=true = the edits are complete: "
+     "the system submits them at once. status=cancelled drops the draft. The code you read is saved with it "
+     "automatically.",
+     "input_schema": _schema({"goal": _STR, "findings": _STR, "missing": _STR, "title": _STR, "what_he": _STR,
+                              "why_he": _STR, "ready": {"type": "boolean"}, "status": _STR,
+                              "edits": {"type": "array", "items": _schema(
+                                  {"path": _STR, "old": _STR, "new": _STR}, ["path", "old", "new"])}})},
     {"name": "propose_code_change", "description": "Tier 3: propose a code fix. Each edit replaces `old` "
      "(must occur EXACTLY once in the file on master — read it first) with `new`; old='' creates a new file. "
      "Nothing is pushed: the owner approves the PR and, separately, the merge+deploy, each with an emailed "
@@ -479,6 +504,9 @@ class _Turn:
         self.cards = []
         self.client_ids = []
         self.trail = []          # tool names that RAN to the end, in order (the stop line reads it)
+        self.reads = []          # code read in this message: kept on the change draft (core/operator_drafts)
+        self.proposed = False    # a code proposal was really submitted in this message
+        self.draft_open = False  # a change draft was open when the message began
 
     def touch(self, client_id):
         try:
@@ -515,7 +543,31 @@ def run_tool(name: str, args: dict, turn: _Turn):
     if name == "test_results":
         return _github(_test_results)
     if name == "read_code":
-        return read_code(args.get("path", ""), args.get("start_line", 1), args.get("max_lines", 200))
+        out = read_code(args.get("path", ""), args.get("start_line", 1), args.get("max_lines", 200))
+        if out.get("text"):
+            turn.reads.append({"path": out["path"], "from": out["from"], "text": out["text"]})
+        return out
+    if name == "change_draft":
+        from core import operator_drafts as drafts
+        if str(args.get("status") or "").lower() in ("cancelled", "canceled", "done"):
+            return {"cleared": drafts.clear()}
+        draft = drafts.keep(str(args.get("goal") or ""), str(args.get("findings") or ""), str(args.get("missing") or ""),
+                            str(args.get("title") or ""), str(args.get("what_he") or ""), str(args.get("why_he") or ""),
+                            edits=args.get("edits") if "edits" in args else None, reads=turn.reads)
+        if not draft:
+            return {"saved": False, "error": "storage_unavailable", "note": "NOT saved - say so; do not claim a draft"}
+        if args.get("ready") is True and drafts.submittable(draft):
+            out = drafts.submit()
+            if out.get("change"):
+                turn.cards.append({"type": "change", "change": out["change"]})
+                turn.proposed = True
+                return {"saved": True, "proposed": True, "change_id": out["change"]["id"], "files": out["change"]["files"],
+                        "note": "submitted; nothing pushed; the owner approves the PR with an emailed code"}
+            return {"saved": True, "proposed": False, "error": out.get("error"), "detail": out.get("detail"),
+                    "note": "the edits are kept on the draft with this refusal; fix exactly that edit"}
+        return {"saved": True, "proposed": False, "has_edits": bool(draft.get("edits")),
+                "note": "saved on the draft; it is at the top of your next message. Tell him what is missing and what "
+                        "you need. Do not promise a submit in the next message."}
     if name == "search_code":
         return search_code(args.get("pattern", ""), args.get("path_prefix", ""))
     if name == "failed_notifications":
@@ -578,7 +630,8 @@ def run_tool(name: str, args: dict, turn: _Turn):
         except operator_actions.AuditUnavailable:
             return {"error": "audit_unavailable", "detail": "nothing ran — the audit log could not be written"}
         turn.cards.append({"type": "done", "action": action, "label_he": operator_actions.ACTIONS[action]["label_he"],
-                           "result": out["result"]})
+                           "result": out["result"], "happened": out.get("happened", True),
+                           "text_he": out.get("text_he", "")})
         return out
     if name == "offer_action":
         action = str(args.get("action") or "")
@@ -591,18 +644,28 @@ def run_tool(name: str, args: dict, turn: _Turn):
                            "reason_he": str(args.get("reason_he") or "")[:400], "undo_he": spec["undo_he"]})
         return {"offered": True, "note": "a one-tap button is now in front of the owner; it has NOT run"}
     if name == "propose_code_change":
+        from core import operator_drafts as drafts
         try:
             change = operator_changes.propose(args.get("title"), args.get("what_he"), args.get("why_he"),
                                               args.get("edits"))
         except operator_changes.ChangeError as e:
-            return {"error": e.code, "detail": e.detail}
+            # The edits are NOT lost with the refusal: kept on the draft with the reason, so the next message
+            # fixes exactly that edit instead of reading everything again
+            kept = drafts.keep(title=str(args.get("title") or ""), what_he=str(args.get("what_he") or ""),
+                               why_he=str(args.get("why_he") or ""), edits=args.get("edits"), reads=turn.reads,
+                               error={"code": e.code, "detail": e.detail})
+            return {"error": e.code, "detail": e.detail, "draft_kept": bool(kept)}
         except Exception as e:
             return {"error": "github_unavailable", "detail": type(e).__name__}
         turn.cards.append({"type": "change", "change": change})
+        turn.proposed = True
+        drafts.clear()
         return {"proposed": True, "change_id": change["id"], "files": change["files"],
                 "note": "nothing pushed; the owner approves the PR with an emailed code"}
     if name == "write_report":
         report = {k: args.get(k) for k in ("title", "summary_he", "cause_he", "evidence", "next_he", "owner_steps")}
+        # A LIST of lines, whatever the model sent: one string used to be walked letter by letter (2026-12-06)
+        report["evidence"], report["owner_steps"] = as_lines(report.get("evidence")), as_lines(report.get("owner_steps"))
         stored = _store("operator", "report", _report_text(report), [], {"report": report},
                         turn.client_ids[0] if turn.client_ids else None)
         turn.cards.append({"type": "report", "report": report, "message_id": stored})
@@ -610,15 +673,34 @@ def run_tool(name: str, args: dict, turn: _Turn):
     return {"error": "unknown_tool"}
 
 
+def as_lines(value) -> list:
+    """A report's list field as a list of lines. A list stays a list; ONE string (the model sometimes sends the
+    whole list as text, or as JSON text) becomes its lines - never its letters."""
+    if isinstance(value, (list, tuple)):
+        return [str(v).strip() for v in value if str(v if v is not None else "").strip()]
+    text = str(value or "").strip()
+    if not text:
+        return []
+    if text[0] == "[":
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return as_lines(parsed)
+        except ValueError:
+            pass
+    return [ln for ln in (re.sub(r"^\s*(?:[•*\-–]|\d+[.)])\s+", "", raw).strip() for raw in text.splitlines()) if ln]
+
+
 def _report_text(r: dict) -> str:
     lines = [f"📋 {r.get('title') or ''}", "", str(r.get("summary_he") or ""), "",
              f"סיבה משוערת: {r.get('cause_he') or ''}"]
-    if r.get("evidence"):
-        lines += ["", "ראיות:"] + [f"• {e}" for e in r["evidence"]]
+    evidence, steps = as_lines(r.get("evidence")), as_lines(r.get("owner_steps"))
+    if evidence:
+        lines += ["", "ראיות:"] + [f"• {e}" for e in evidence]
     if r.get("next_he"):
         lines += ["", f"הלאה: {r['next_he']}"]
-    if r.get("owner_steps"):
-        lines += ["", "מה רק אתה יכול לעשות:"] + [f"{i}. {s}" for i, s in enumerate(r["owner_steps"], 1)]
+    if steps:
+        lines += ["", "מה רק אתה יכול לעשות:"] + [f"{i}. {s}" for i, s in enumerate(steps, 1)]
     return "\n".join(lines)
 
 
@@ -733,7 +815,20 @@ PROFILES = {
 }
 STATUS_TOOLS = ("cloud_run_status", "recent_alerts", "stuck_actions")
 # The tools that CHANGE something (or write code) — only the top tier sees them
-CHANGE_TOOLS = ("propose_code_change", "run_reaper")
+CHANGE_TOOLS = ("propose_code_change", "change_draft", "run_reaper")
+# The only tools that still run on a write message's LAST step: the submit, or saving what is missing.
+# The last step used to allow no tool at all, so a message that spent its steps reading could never submit.
+CLOSING_TOOLS = ("propose_code_change", "change_draft")
+CLOSING_NOTE = ("[You are out of steps for this message. Do NOT read anything more. If this task is a code change: call "
+                "propose_code_change NOW with the edits; or, if they are not complete, call change_draft with everything "
+                "you have (findings, the edits so far) and exactly what is still missing. Those are the only two tools "
+                "that will run. If this task is not a code change, answer now in text.]")
+CLOSED_NOTE = ("[Write the final answer now, in plain Hebrew, no tools: what happened in this message. If the proposal was "
+               "submitted, say so and that he approves it with the code sent to his email. If it was not, say exactly what "
+               "is missing and what you need. Never write that you will submit in the next message.]")
+STEPS_LEFT_NOTE = ("{left} steps left in this message. If the edits are ready, your next call is propose_code_change. If "
+                   "not, read only what is still missing, and keep one step for change_draft.")
+
 # A tool that, once started, cannot be taken back: a stop never cuts it in
 # half (nothing is ever cut — a stop lands BETWEEN tools), and the stop line
 # says plainly that it finished
@@ -831,6 +926,12 @@ def _system_for(kind: str) -> list:
         note = memory_block()
     except Exception:
         note = ""
+    # The open code-change draft (what he read and drafted in earlier messages) rides the same way
+    try:
+        from core.operator_drafts import block as draft_block
+        note = "\n\n".join(t for t in (note, draft_block()) if t)
+    except Exception:
+        pass
     if kind == "read":
         return cached_system(SYSTEM, READ_NOTE, dynamic=note)
     return cached_system(SYSTEM, dynamic=note)
@@ -1100,6 +1201,11 @@ TOOL_LABELS_HE = {
     "task_note": "רישום במחברת המשימה", "improvement_ideas": "רשימת רעיונות השיפור",
     "suggest_improvement": "הצעת שיפור (שום דבר לא רץ)",
 }
+try:
+    from core.operator_drafts import TOOL_LABEL_HE as _DRAFT_LABEL
+    TOOL_LABELS_HE["change_draft"] = _DRAFT_LABEL
+except Exception:                                      # the label is words only: never a reason not to start
+    TOOL_LABELS_HE["change_draft"] = "change_draft"
 
 
 def _labels(names: list, limit: int = 4) -> str:
@@ -1229,7 +1335,10 @@ def card_text(card) -> str:
         return " ".join(x for x in (f"💡 רעיון לשיפור: {idea.get('title') or ''}.",
                                     str(idea.get("why_he") or "")) if x)
     if t == "done":
-        return f"✓ {card.get('label_he') or ''}"
+        # what the call RETURNED decides the mark (docs/client-governance.md section 8), never the fact that it ran
+        from core.operator_drafts import NOT_DONE
+        mark = "✓" if card.get("happened", True) is not False else NOT_DONE
+        return " ".join(x for x in (mark, str(card.get("label_he") or ""), str(card.get("text_he") or "")) if x)
     if t == "budget":
         return str(card.get("label_he") or "")
     for k in ("text_he", "label_he", "summary_he", "title"):
@@ -1325,6 +1434,9 @@ class _Task:
                 self.outcome = "stopped"
                 return
             last = step == steps or time.time() > deadline
+            # A write message that read code and submitted nothing keeps its LAST step for the submit (or for
+            # saving what is missing): the two closing tools still run there
+            closing = last and bool(tools) and self._owes_a_close()
             est = estimate_step_usd(model, last_usd, new_chars, first_chars)
             # room for THIS step and, unless it is the last one, for a summary after it
             if self.spent + est * (1 if last else 2) > self.limit:
@@ -1333,9 +1445,13 @@ class _Task:
                 return
             if tools:
                 self._note()                     # memory only; the shared row is written at each tool
-            response, last_usd = self._call(client, model, tools, system, self.msgs, profile["max_tokens"],
-                                            profile["effort"], no_tools=last)
+            response, last_usd = self._call(client, model, tools, system,
+                                            _with_note(self.msgs, CLOSING_NOTE) if closing else self.msgs,
+                                            profile["max_tokens"], profile["effort"], no_tools=last and not closing)
             uses = [b for b in response.content if getattr(b, "type", "") == "tool_use"]
+            if closing and uses:
+                self._close(client, model, tools, system, response, uses, last_usd)
+                return
             if response.stop_reason != "tool_use" or not uses or last:
                 self.reply = _text_of(response)
                 if not self.reply and self.turn.trail:
@@ -1363,7 +1479,46 @@ class _Task:
                 results.append({"type": "tool_result", "tool_use_id": use.id, "content": text})
             if time.time() > deadline - 20:
                 results.append({"type": "text", "text": "Time is nearly up: answer now with what you have."})
+            left = steps - step - 1
+            if 0 < left <= 3 and self._owes_a_close():
+                results.append({"type": "text", "text": STEPS_LEFT_NOTE.format(left=left)})
             self.msgs.append({"role": "user", "content": results})
+
+    def _owes_a_close(self) -> bool:
+        return self.kind == "write" and not self.turn.proposed and bool(self.turn.reads or self.turn.draft_open)
+
+    def _close(self, client, model, tools, system, response, uses, last_usd):
+        """The last step of a write message: ONLY the closing tools run (anything else is answered 'out of
+        steps'), then one short call for the text - what was submitted, or what is missing."""
+        from core.redaction import redact
+        said = _text_of(response)
+        if said:
+            self.interim.append(said)
+        self.msgs.append({"role": "assistant", "content": _plain(response.content)})
+        results, new_chars = [], 0
+        for use in uses:
+            if use.name in CLOSING_TOOLS:
+                self._note(use.name)
+                try:
+                    out = run_tool(use.name, use.input, self.turn)
+                except Exception as e:
+                    out = {"error": "tool_failed", "detail": type(e).__name__}
+                self.turn.trail.append(use.name)
+            else:
+                out = {"error": "out_of_steps", "detail": "nothing more is read in this message"}
+            text = redact(json.dumps(out, ensure_ascii=False, default=str))[:TOOL_RESULT_MAX]
+            new_chars += len(text)
+            results.append({"type": "tool_result", "tool_use_id": use.id, "content": text})
+        self.msgs.append({"role": "user", "content": results})
+        self.reply = said
+        if self.spent + estimate_step_usd(model, last_usd, new_chars) > self.limit or self.watch.stopped():
+            return
+        try:
+            final, _ = self._call(client, model, tools, system, _with_note(self.msgs, CLOSED_NOTE),
+                                  SUMMARY_MAX_TOKENS * 2, "low", no_tools=True)
+            self.reply = _text_of(final) or said
+        except Exception as e:
+            print(f"[{AGENT_NAME}] closing answer failed: {type(e).__name__}")
 
     def _findings(self, client, model, tools, system, last_usd, new_chars, first_chars):
         """Tools ran but the final answer had no text: ONE more call, no tools,
@@ -1409,6 +1564,51 @@ def _quick(message, reply, started, kind="stop", reason="stop word", store_owner
     return {"reply": reply, "cards": [], "message_id": message_id, "metrics": meta["metrics"]}
 
 
+def _submit_first(message: str, started) -> dict:
+    """A turn ended owing a submit (or he wrote "הגש") and the edits are saved: CODE submits them now, before
+    any model call and any reading. None = it was refused (the reason is on the draft; the turn then runs)."""
+    from core import operator_drafts as drafts
+    out = drafts.submit()
+    change = out.get("change")
+    if not change:
+        print(f"[{AGENT_NAME}] the saved draft was not submitted: {out.get('error')} {out.get('detail')}")
+        return None
+    _store("owner", "message", message, [], {})
+    reply = drafts.SUBMITTED_FIRST.format(title=change.get("title") or "", count=len(change.get("files") or []),
+                                   files=", ".join(change.get("files") or [])[:300])
+    cards = [{"type": "change", "change": change}]
+    meta = {"metrics": _metrics("write", "submitted the saved draft first", [], started, "done", "", 0.0, 0, None)}
+    message_id = _store("operator", "message", reply, cards, meta)
+    return {"reply": reply, "cards": cards, "message_id": message_id, "metrics": meta["metrics"]}
+
+
+def _settle_draft(kind: str, message: str, reply: str, turn, had: dict) -> str:
+    """The end of a turn, for the change draft: what was read is KEPT on the record; a reply that puts the
+    submit off is allowed once and only when the edits are really saved (the next turn then submits first);
+    otherwise the promise is taken out and what is missing is said instead. Never raises."""
+    try:
+        from core import operator_drafts as drafts
+        if turn.proposed:
+            return reply                                       # submitted: the draft was cleared with it
+        if kind != "write" and not had:
+            return reply
+        promised = drafts.promises(reply)
+        if turn.reads or promised:
+            drafts.keep(goal="" if (had or {}).get("goal") or drafts.current().get("goal") else message[:600],
+                        reads=turn.reads)
+        if not promised:
+            return reply
+        count = drafts.promised()
+        draft = drafts.current()
+        if drafts.submittable(draft) and count < 2:
+            drafts.keep(pending_submit=True)                   # true as written: the next turn submits first
+            return reply
+        return (drafts.without_promises(reply) + "\n\n" + drafts.repeat_line(draft)).strip()
+    except Exception as e:
+        print(f"[{AGENT_NAME}] change draft not settled: {type(e).__name__}")
+        return reply
+
+
 def ask(message: str, who: str, continue_task: str = "") -> dict:
     """One owner message → classified → investigation within its budget →
     reply (+ cards). continue_task = the owner tapped "continue" on a paused
@@ -1425,6 +1625,18 @@ def ask(message: str, who: str, continue_task: str = "") -> dict:
     if not continue_task and CAPABILITIES_RX.match(message):
         # Built from the live tool list and the Tier 2 table — no model, no cost
         return _quick(message, capabilities_reply(), started, "simple", "what can you do")
+    draft = {}
+    if not continue_task:
+        from core import operator_drafts as drafts
+        draft = drafts.current()
+        if draft and drafts.CANCEL_RX.match(message):
+            drafts.clear()
+            return _quick(message, drafts.DRAFT_DROPPED, started, "write", "change draft cancelled")
+        if drafts.submittable(draft) and (draft.get("pending_submit") or drafts.SUBMIT_RX.match(message)):
+            done = _submit_first(message, started)
+            if done:
+                return done
+            draft = drafts.current()                           # refused: the reason is on the draft now
     rows = history(HISTORY_TURNS)
     paused = None
     if continue_task:
@@ -1450,6 +1662,7 @@ def ask(message: str, who: str, continue_task: str = "") -> dict:
         msgs = _conversation("המשך מאיפה שעצרת." if paused else message, rows, PROFILES[kind]["history"])
     turn = _Turn(who)
     turn.trail = list((paused or {}).get("done") or [])
+    turn.draft_open = bool(draft)
     task = _Task(task_id, kind, msgs, turn, spent, spent + cap, cap, started_iso)
     _save_task(task_id, {"status": "running", "kind": kind, "started": started_iso, "spent_usd": spent})
     with _LOCK:
@@ -1473,6 +1686,7 @@ def ask(message: str, who: str, continue_task: str = "") -> dict:
         task.reply = stop_line(turn.trail, task.not_started)
     reply, cards = compose_reply(task.reply, turn.cards, turn.trail, task.interim)
     turn.cards = cards
+    reply = _settle_draft(kind, message, reply, turn, draft)
     state = {"status": task.outcome, "kind": kind, "started": started_iso, "spent_usd": round(task.spent, 6),
              "done": turn.trail[-60:]}
     if task.outcome == "paused":

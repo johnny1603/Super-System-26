@@ -389,6 +389,9 @@ ACTIONS = {
 }
 
 
+from core.operator_outcome import outcome   # noqa: E402,F401  (what a result MEANS, in the owner's words)
+
+
 def _params_line(params: dict) -> str:
     return ", ".join(f"{k}={_clean(v, 60)}" for k, v in sorted((params or {}).items()))
 
@@ -412,7 +415,7 @@ def run(name: str, params: dict, who: str, by_agent: bool = False) -> dict:
         _audit_after(f"tier2 {name} FAILED {type(e).__name__}", who)
         raise ActionError("ERR_ACTION_FAILED", type(e).__name__)
     _audit_after(f"tier2 {name} OK", who, detail=str(result))
-    return {"action": name, "result": result, "undo_he": spec["undo_he"]}
+    return {"action": name, "result": result, "undo_he": spec["undo_he"], **outcome(name, result)}
 
 
 def _audit_after(event: str, who: str, detail: str = ""):
