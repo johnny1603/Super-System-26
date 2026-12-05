@@ -134,6 +134,10 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   read = `unknown`, both None and never zero. Owner's read-out: `scripts/round2_first_read.sh ID`
   (`core/round2_first_read`, reads only). The audit still does NOT read Search Console (`not_connected`; what is
   missing: docs/SEO-METHOD.md). `tests/test_round2_first_live.py`.
+  **The site's real search terms (2026-12-06):** `organic_table()["search_queries"]` = the top `TOP_QUERIES` (25) queries
+  of the SAME 28-day Search Console read (term, impressions, clicks, average position), drawn beside the target table
+  and independent of it (`SearchConsoleProvider.top_queries`, never a second read; a failed read = the key is absent,
+  nothing drawn). They are what was searched, never targets, and make the organic card `active`.
 - `core/secrets_vault.py` — **every per-client credential is encrypted at rest** (AES-256-GCM,
   key `SECRETS_ENCRYPTION_KEY`, bound to client_id+platform so a ciphertext can't decrypt for
   another client). Written ONLY via `client_agent.add_account`/`upsert_account` (plaintext

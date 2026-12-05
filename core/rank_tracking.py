@@ -57,6 +57,7 @@ TARGET_KEYWORDS_SOFT_CAP = int(os.environ.get("TARGET_KEYWORDS_SOFT_CAP", "30"))
 SOFT_CAP_ALERT_DAYS = 7
 TARGET_KEYWORDS_TABLE = "client_target_keywords"
 DEFAULT_TARGET_POSITION = 1
+TOP_QUERIES = 25                  # how many of the site's real search terms the Performance page lists
 
 
 class RankProvider:
@@ -165,6 +166,28 @@ class SearchConsoleProvider(RankProvider):
                             if row and row.get("position") is not None
                             else {"position": None, "date": None})
         return out
+
+    def top_queries(self, client_id: int, limit: int = None) -> dict:
+        """What people ACTUALLY searched when the site appeared (2026-12-06): the queries of the same 28-day read,
+        most impressions first - the term, impressions, clicks, average position. It needs no target phrase: a
+        client with nothing approved yet still sees what Search Console recorded. The same read and cache as
+        `get_positions` (never a second call for one window). Raises what the read raises."""
+        from datetime import date, timedelta
+        from core import search_console_service
+        limit = limit or TOP_QUERIES
+        end = date.today() - timedelta(days=self.DATA_LAG_DAYS)
+        start = end - timedelta(days=self.WINDOW_DAYS - 1)
+        self.get_positions(client_id, [])                      # fills the cache for this window when it is cold
+        by_query = (self._cache.get((client_id, end.isoformat())) or (0, {}))[1]
+        found = [r for r in by_query.values() if str(r.get("query") or "").strip()]
+        found.sort(key=lambda r: (-int(r.get("impressions") or 0), -int(r.get("clicks") or 0), str(r.get("query"))))
+        return {"rows": [{"query": str(r["query"]), "impressions": int(r.get("impressions") or 0),
+                          "clicks": int(r.get("clicks") or 0),
+                          "position": round(float(r["position"]), 1) if r.get("position") is not None else None}
+                         for r in found[:limit]],
+                "total": len(found), "shown": min(len(found), limit), "from": start.isoformat(), "to": end.isoformat(),
+                "days": self.WINDOW_DAYS, "country": search_console_service.COUNTRY,
+                "row_limit_hit": len(found) >= search_console_service.ROW_LIMIT, "source": self.label_key}
 
     def forget(self, client_id: int):
         for key in [k for k in self._cache if k[0] == client_id]:
@@ -286,6 +309,16 @@ def organic_table(client_id: int) -> dict:
             readings[provider.id] = (provider, now, then)
         except Exception as e:
             print(f"[{SERVICE_NAME}] {provider.id}.get_positions failed for client {client_id}: {e}")
+
+    # The site's REAL search terms, beside the target table and independent of it. AFTER the target read, so the
+    # window's one read (and its record of what the target phrases matched) is the target table's. A read that failed leaves the
+    # key out (the page then says nothing) - never an empty list in place of an unread one.
+    for provider in connected:
+        if hasattr(provider, "top_queries"):
+            try:
+                base["search_queries"] = provider.top_queries(client_id)
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] {provider.id}.top_queries failed for client {client_id}: {type(e).__name__}")
 
     rows, at_target = [], 0
     for k in keywords:

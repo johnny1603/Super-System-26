@@ -188,6 +188,80 @@ class TheWordsOnTheDashboard(unittest.TestCase):
         self.assertEqual((row["status"], row["current_position"], row.get("clicks"), row.get("impressions")), ("no_data", None, None, None))
 
 
+class TheSitesRealSearchTerms(unittest.TestCase):
+    """What Search Console recorded is shown beside the target table and does not depend on it (2026-12-06:
+    client 27 had no approved phrase, so the organic section was empty while the read held 109 queries)."""
+    ROWS = [{"query": "anime figures", "clicks": 4, "impressions": 90, "position": 7.26},
+            {"query": "naruto shirt", "clicks": 9, "impressions": 300, "position": 3.04},
+            {"query": "one piece", "clicks": 0, "impressions": 90, "position": None},
+            {"query": " ", "clicks": 1, "impressions": 999, "position": 1.0}]
+
+    def _table(self, keywords=(), rows=None, fail=False):
+        provider = next(p for p in rank_tracking.PROVIDERS if p.id == "search_console")
+        calls = []
+
+        def query(token, site, start, end, **kw):
+            calls.append((start, end))
+            if fail:
+                raise RuntimeError("no answer")
+            return list(self.ROWS if rows is None else rows)
+        fake = _module("core.search_console_service", query_by_keyword=query, ROW_LIMIT=1000, COUNTRY="isr")
+        provider.forget(27)
+        self.addCleanup(provider.forget, 27)
+        with mock.patch.dict(sys.modules, {"core.search_console_service": fake}), \
+                mock.patch.object(core, "search_console_service", fake, create=True), \
+                mock.patch.object(provider, "is_connected", lambda cid: True), \
+                mock.patch.object(provider, "_connection", lambda cid: {"access_token": "t", "account_id": "sc-domain:x.example"}), \
+                mock.patch.object(rank_tracking, "get_target_keywords", lambda cid: {
+                    "available": True, "keywords": [{"keyword": k, "target_position": 1} for k in keywords]}):
+            return rank_tracking.organic_table(27), calls
+
+    def test_no_target_phrase_and_the_terms_are_still_there(self):
+        table, calls = self._table()
+        self.assertEqual(table["rows"], [])                                    # the target table stays as it is: empty
+        q = table["search_queries"]
+        self.assertEqual([r["query"] for r in q["rows"]], ["naruto shirt", "anime figures", "one piece"])   # most seen first
+        self.assertEqual(q["rows"][0], {"query": "naruto shirt", "impressions": 300, "clicks": 9, "position": 3.0})
+        self.assertIsNone(q["rows"][2]["position"])                            # no position read = none, never zero
+        self.assertEqual((q["total"], q["shown"], q["days"], q["country"], q["source"]), (3, 3, 28, "isr", "source_search_console"))
+        self.assertEqual(len({c for c in calls if c[1] == q["to"]}), 1)
+        self.assertEqual(sum(1 for c in calls if c[1] == q["to"]), 1)          # the same read as the table's, never a second
+
+    def test_beside_the_target_table_and_cut_to_the_top(self):
+        many = [{"query": f"q{i}", "clicks": 0, "impressions": 500 - i, "position": 5} for i in range(109)]
+        table, _ = self._table(keywords=["q3"], rows=many)
+        self.assertEqual(table["rows"][0]["current_position"], 5.0)
+        q = table["search_queries"]
+        self.assertEqual((q["total"], q["shown"], len(q["rows"])), (109, rank_tracking.TOP_QUERIES, rank_tracking.TOP_QUERIES))
+        self.assertEqual(q["rows"][0]["query"], "q0")
+
+    def test_a_failed_read_shows_nothing_and_an_empty_one_says_so(self):
+        failed, _ = self._table(fail=True)
+        self.assertNotIn("search_queries", failed)
+        empty, _ = self._table(rows=[])
+        self.assertEqual((empty["search_queries"]["rows"], empty["search_queries"]["total"]), ([], 0))
+
+    def test_the_card_and_the_page(self):
+        from core import performance
+        organic = {"tracking_connected": True, "rows": [], "summary": {"at_target": 0, "total": 0},
+                   "search_queries": {"rows": [{"query": "x"}]}}
+        self.assertEqual(performance._organic_card(set(), organic)["status"], "active")
+        self.assertEqual(performance._organic_card(set(), {**organic, "search_queries": {"rows": []}})["status"], "connected_no_data")
+        page = _src("dashboard", "client", "index.html")
+        draw = page.split("function renderSearchQueries(q) {", 1)[1].split("\nfunction renderOrganic(o) {", 1)[0]
+        for field in ("r.query", "r.impressions", "r.clicks", "r.position"):
+            self.assertIn(field, draw)
+        self.assertIn("if (!q) return '';", draw)
+        organic_fn = page.split("\nfunction renderOrganic(o) {", 1)[1].split("\nfunction renderPerformance()", 1)[0]
+        self.assertIn("renderSearchQueries(o.search_queries)", organic_fn)
+        self.assertIn("if (!rows.length) return html + `<div class=\"perf-note\">${esc(t('org_no_keywords'))}</div>` + searchTraffic;", organic_fn)
+        for key in ("org_queries_title", "org_queries_note", "org_queries_empty", "col_search_term", "col_impressions_plain", "col_clicks_plain"):
+            line = re.search(r"^\s*" + key + r": \{(.*)\},?\s*$", page, re.M)
+            self.assertTrue(line, key)
+            for lang in ("he", "en", "fr", "ar", "ru"):
+                self.assertRegex(line.group(1), r"(^|\s)" + lang + r":'.{3,}", f"{key} {lang}")
+
+
 class ThePropertyIsNeverPickedSilently(unittest.TestCase):
     def test_the_callback_asks_the_one_rule_and_keeps_pending_when_it_says_nothing(self):
         server = _src("core", "api_server.py")

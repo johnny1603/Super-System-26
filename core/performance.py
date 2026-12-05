@@ -375,8 +375,9 @@ def _organic_card(platforms: set, organic: dict) -> dict:
     # A connected tracking source counts even when the site is not one we log into
     if "wordpress" not in platforms and not organic.get("tracking_connected"):
         return _card("not_connected")
-    if organic.get("tracking_connected") and any(r.get("current_position") is not None
-                                                 for r in organic.get("rows", [])):
+    # real search terms read from the client's Search Console are data, with or without target phrases
+    if organic.get("tracking_connected") and (any(r.get("current_position") is not None for r in organic.get("rows", []))
+                                              or (organic.get("search_queries") or {}).get("rows")):
         return _card("active", data_pulled_at=_now(), key_numbers=organic.get("summary"))
     return _card("connected_no_data", last_checked=_now())
 

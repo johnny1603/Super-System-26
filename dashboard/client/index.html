@@ -4609,6 +4609,12 @@ const DASH_I18N = {
   org_title: { he:'קידום אורגני', en:'Organic SEO', fr:'Référencement organique', ar:'التحسين المجاني لمحركات البحث', ru:'Органическое продвижение' },
   org_sub: { he:'מילות המפתח שסיכמנו איתך, והמיקום שלהן בגוגל', en:'The keywords we agreed on with you, and where they stand on Google', fr:'Les mots-clés convenus avec vous, et leur position sur Google', ar:'الكلمات المفتاحية التي اتفقنا عليها معك، وموقعها في غوغل', ru:'Согласованные с вами ключевые слова и их позиции в Google' },
   org_not_connected: { he:'מעקב דירוגים עדיין לא מחובר', en:'Rank tracking isn\'t connected yet', fr:'Le suivi des positions n\'est pas encore connecté', ar:'تتبّع الترتيب غير مرتبط بعد', ru:'Отслеживание позиций ещё не подключено' },
+  org_queries_title: { he:'מה חיפשו כשהאתר הופיע בגוגל', en:'What people searched when your site appeared on Google', fr:'Ce que les gens ont cherché quand votre site est apparu sur Google', ar:'ما بحث عنه الناس عندما ظهر موقعك في غوغل', ru:'Что искали люди, когда ваш сайт появлялся в Google' },
+  org_queries_note: { he:'{shown} מתוך {total} ביטויי חיפוש, {days} הימים עד {to}, חיפושים מישראל. המקור: נתוני החיפוש של גוגל. המיקום הוא ממוצע.', en:'{shown} of {total} search terms, the {days} days up to {to}, searches from Israel. Source: Google search data. The position is an average.', fr:'{shown} sur {total} termes de recherche, les {days} jours jusqu\'au {to}, recherches depuis Israël. Source : données de recherche Google. La position est une moyenne.', ar:'{shown} من {total} عبارة بحث، خلال {days} يومًا حتى {to}، عمليات بحث من إسرائيل. المصدر: بيانات بحث غوغل. الموقع متوسط.', ru:'{shown} из {total} поисковых запросов, {days} дней до {to}, поиск из Израиля. Источник: поисковые данные Google. Позиция средняя.' },
+  org_queries_empty: { he:'בתקופה הזו גוגל לא רשם חיפושים שהאתר הופיע בהם.', en:'Google recorded no searches where the site appeared in this period.', fr:'Google n\'a enregistré aucune recherche où le site est apparu sur cette période.', ar:'لم يسجّل غوغل عمليات بحث ظهر فيها الموقع في هذه الفترة.', ru:'За этот период Google не зафиксировал запросов, в которых появлялся сайт.' },
+  col_search_term: { he:'ביטוי החיפוש', en:'Search term', fr:'Terme de recherche', ar:'عبارة البحث', ru:'Поисковый запрос' },
+  col_impressions_plain: { he:'חשיפות', en:'Impressions', fr:'Impressions', ar:'مرات الظهور', ru:'Показы' },
+  col_clicks_plain: { he:'קליקים', en:'Clicks', fr:'Clics', ar:'النقرات', ru:'Клики' },
   org_no_keywords: { he:'עוד לא הוגדרו מילות מפתח יעד.', en:'No target keywords have been set yet.', fr:'Aucun mot-clé cible n\'a encore été défini.', ar:'لم تُحدَّد كلمات مفتاحية مستهدفة بعد.', ru:'Целевые ключевые слова пока не заданы.' },
   org_summary: { he:'{x} מתוך {y} ביעד', en:'{x} of {y} at target', fr:'{x} sur {y} à l\'objectif', ar:'{x} من {y} في الهدف', ru:'{x} из {y} на целевой позиции' },
   col_keyword: { he:'מילת מפתח', en:'Keyword', fr:'Mot-clé', ar:'الكلمة المفتاحية', ru:'Ключевое слово' },
@@ -13227,10 +13233,25 @@ function renderOrganicTraffic(s) {
   if (s.pulled_at) html += `<div class="perf-note">${esc(t('perf_pulled', { t: fmtDateTime(s.pulled_at) }))}</div>`;
   return html;
 }
+// The site's REAL search terms from the client's own Search Console (rank_tracking.top_queries): beside the target
+// table and independent of it. Absent = the read did not come back, and nothing is drawn in its place.
+function renderSearchQueries(q) {
+  const t = uallakI18n.t;
+  if (!q) return '';
+  let html = `<div class="perf-block-title">${esc(t('org_queries_title'))}</div>`;
+  const rows = q.rows || [];
+  if (!rows.length) return html + `<div class="perf-note">${esc(t('org_queries_empty'))}</div>`;
+  html += `<div class="perf-table-wrap"><table class="perf-table"><thead><tr><th>${esc(t('col_search_term'))}</th>
+      <th>${esc(t('col_impressions_plain'))}</th><th>${esc(t('col_clicks_plain'))}</th><th>${esc(t('col_current_avg'))}</th></tr></thead><tbody>`
+    + rows.map(r => `<tr><td dir="auto">${esc(r.query)}</td><td dir="ltr">${esc(perfNum(r.impressions))}</td>
+        <td dir="ltr">${esc(perfNum(r.clicks))}</td><td dir="ltr">${esc(perfNum(r.position))}</td></tr>`).join('')
+    + '</tbody></table></div>';
+  return html + `<div class="perf-note">${esc(t('org_queries_note', { shown: q.shown, total: q.total, days: q.days, to: fmtDate(q.to) }))}</div>`;
+}
 function renderOrganic(o) {
   const t = uallakI18n.t;
   const rows = o.rows || [];
-  const searchTraffic = o.search_traffic ? renderOrganicTraffic(o.search_traffic) : '';
+  const searchTraffic = renderSearchQueries(o.search_queries) + (o.search_traffic ? renderOrganicTraffic(o.search_traffic) : '');
   let html = '';
   if (!o.tracking_connected) html += `<div class="empty-row">${esc(t('org_not_connected'))}</div>`;
   if (!rows.length) return html + `<div class="perf-note">${esc(t('org_no_keywords'))}</div>` + searchTraffic;
