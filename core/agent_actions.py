@@ -6651,6 +6651,11 @@ def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
             # Same action + params already open: show that card, don't stack a second
             if (row.get("params") or {}) == params:
                 return {"card": card(row, actor, lang), "status": row.get("status")}
+    if in_package:
+        # Never two runs of the same in-package work: the one in flight is the answer (its card, still running)
+        busy = [r for r in _open_rows(client_id, ("running",)) if r.get("action") == name and not _expired(r)]
+        if busy:
+            return {"card": card(busy[0], actor, lang), "status": "running"}
     record = {"client_id": int(client_id), "action": name, "params": params, "origin": origin,
               "persona": persona or "general", "approver": approver, "status": status}
     if on_ask:

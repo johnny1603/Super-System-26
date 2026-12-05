@@ -981,7 +981,12 @@ def store_inputs(client_id: int, said, message: str) -> int:
         return 0
     try:
         from core import target_inputs
-        kept = target_inputs.clean(clean)
+        kept = {}
+        for key, value in clean.items():          # each figure on its own: an impossible one never costs him the others
+            try:
+                kept.update(target_inputs.clean({key: value}))
+            except (TypeError, ValueError):
+                print(f"[{AGENT_NAME}] client {client_id}: a stated {key} was not recordable and was left out")
         if not kept:
             return 0
         target_inputs.record(client_id, kept, by="client_stated")

@@ -179,6 +179,11 @@ const CHROME = {
 const BASE_QUESTIONS = [
   { id:"intro", type:"free_text", text:"שלום! אני המערכת של uallak 👋\n\nלפני שנבנה לך תכנית עבודה מותאמת אישית — ספר לי על העסק שלך ועל המצב הנוכחי. כמה משפטים חופשיים, בלי מגבלות." },
   { id:"business_age", type:"choice", text:"כמה זמן העסק קיים?", options:["פחות משנה","1-3 שנים","3-7 שנים","יותר מ-7 שנים"] },
+  // The deep characterization reads these three from here (agents/interview_agent.import_sales_chat), so a client
+  // who answered them before buying is never asked again after paying
+  { id:"area_served", type:"free_text", text:"לאן אתה נותן שירות או שולח?\n(עיר, אזור, או כל הארץ)" },
+  { id:"different", type:"free_text", text:"מה גורם ללקוח לבחור דווקא בך ולא במתחרה?\n(משפט אחד מספיק)" },
+  { id:"price_positioning", type:"choice", text:"איך אתה ממוקם במחיר ביחס לאחרים בתחום?", options:["זול מהשוק","באמצע","פרימיום","משתנה לפי מוצר או שירות"] },
   { id:"financial_status", type:"choice", text:"מה המצב הפיננסי הנוכחי?", options:["ברווח טוב","מכסה הוצאות בקושי","בהפסד","עסק חדש — עדיין לא ניתן לדעת"] },
   { id:"revenue_trend", type:"choice", text:"איך נראה המחזור החודשי שלך ב-3 החודשים האחרונים?", options:["צמיחה קטנה","מדשדש במקום","בהפסד"] },
   { id:"recent_revenue", type:"free_text", text:"זה עוזר למערכת לקבוע יעדים מדויקים ולהבין את נקודת הפתיחה האמיתית שלך — מה היה המחזור החודשי הממוצע של העסק ב-3 החודשים האחרונים? (אפשר מספר משוער או טווח)" },
@@ -214,6 +219,21 @@ const Q_I18N = {
     fr:{ text:"Depuis combien de temps l'entreprise existe-t-elle ?", options:["Moins d'un an","1-3 ans","3-7 ans","Plus de 7 ans"] },
     ar:{ text:"منذ متى يعمل النشاط التجاري؟", options:["أقل من سنة","1-3 سنوات","3-7 سنوات","أكثر من 7 سنوات"] },
     ru:{ text:"Сколько лет существует бизнес?", options:["Меньше года","1-3 года","3-7 лет","Больше 7 лет"] } },
+  area_served: {
+    en:{ text:"Where do you serve or ship to?\n(a city, a region, or the whole country)" },
+    fr:{ text:"Où intervenez-vous ou livrez-vous ?\n(une ville, une région ou tout le pays)" },
+    ar:{ text:"أين تقدّم خدمتك أو إلى أين ترسل؟\n(مدينة، منطقة أو كل البلاد)" },
+    ru:{ text:"Где вы работаете или куда доставляете?\n(город, регион или вся страна)" } },
+  different: {
+    en:{ text:"What makes a customer choose you and not a competitor?\n(one sentence is enough)" },
+    fr:{ text:"Qu'est-ce qui fait qu'un client vous choisit plutôt qu'un concurrent ?\n(une phrase suffit)" },
+    ar:{ text:"ما الذي يجعل الزبون يختارك أنت لا منافسًا؟\n(جملة واحدة تكفي)" },
+    ru:{ text:"Почему клиент выбирает именно вас, а не конкурента?\n(достаточно одного предложения)" } },
+  price_positioning: {
+    en:{ text:"Where do your prices sit compared with others in your field?", options:["Below the market","In the middle","Premium","Varies by product or service"] },
+    fr:{ text:"Où se situent vos prix par rapport aux autres du secteur ?", options:["Moins cher que le marché","Au milieu","Premium","Variable selon le produit ou le service"] },
+    ar:{ text:"أين تقع أسعارك مقارنةً بغيرك في المجال؟", options:["أقل من السوق","في الوسط","فاخر","يختلف حسب المنتج أو الخدمة"] },
+    ru:{ text:"Как ваши цены соотносятся с другими в вашей сфере?", options:["Ниже рынка","В середине","Премиум","Зависит от товара или услуги"] } },
   financial_status: {
     en:{ text:"What's the current financial situation?", options:["Nicely profitable","Barely covering costs","Running at a loss","New business — too early to tell"] },
     fr:{ text:"Quelle est la situation financière actuelle ?", options:["Bien rentable","Couvre à peine les frais","À perte","Nouvelle entreprise — trop tôt pour le dire"] },

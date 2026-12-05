@@ -961,6 +961,45 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   3-month goals; `onboarding()`), the idea feed waits. `core/quarter_goals` + card
   `agree_quarter_goals`: the goal path on home, measured or labelled, never a promise; organic works
   only on the agreed keywords. `tests/test_home_focus.py`.
+- **The deep characterization ("איפיון עמוק"), rebuilt 2026-12-06 (the owner, after running it as client 27). This entry
+  SUPERSEDES what older entries say about the interview, the three home tasks, `record_target_inputs` and the financial
+  answers.** THE RULE, in `manager_identity.MANAGER_VOICE` and `governance.WIRING_RULE`: (1) reading, measuring,
+  researching and preparing are INSIDE what the client bought - done and reported, never asked for; (2) a real choice of
+  direction (phrases, goals) is the client's; (3) anything that changes a client asset or leaves the system always waits
+  for his yes. In code:
+  - `agent_actions.IN_PACKAGE` (the organic research, the SEO report, the competitor digest, the Google strategy and
+    report): `propose()` stores the row RUNNING (`decided_by="system"`), starts it, and the reply says it STARTED
+    (`started` / `IN_PACKAGE_STARTED`). Never two runs of one. A new research/prepare action joins the set; an action
+    that publishes, sends, spends or decides NEVER does.
+  - `core/prescan.py` = WE LOOK BEFORE WE ASK: store + products, site + pages, Search Console queries, Analytics
+    traffic, ad spend, connections (quick, bounded, in threads) and a web search of the market (behind the page only).
+    Stored `prescan:<id>`, 24 h. Reads only; the paid research stays AFTER the conversation. Every number the manager
+    says in the characterization must stand in it (`unsupported_numbers`) or the turn is sent in fixed words.
+  - `agents/interview_agent.py`: WHAT TO ASK IS DECIDED IN CODE (`open_questions`, from what is on file: the sales chat
+    imported once by `import_sales_chat`, captured fields, recorded figures, the brief). One short question a turn; a
+    question is asked at most `MAX_ASKS` times. It ENDS ON CONTENT (the open list is empty) - never on a number of
+    turns; "I have no time" pauses, it does not mark. Fields carry a basis: `stated_by_owner` > `sales_chat` >
+    `confirmed_by_owner` (OUR finding, stored ONLY when the sentence stood in the manager's previous message and the
+    client answered it; an unconfirmed finding is never stored; owner-stated always wins). Figures the client states
+    are recorded from his own message (`store_inputs`, a number must stand in what he wrote) - NO card per answer; the
+    manager's chat does the same through the field `target_inputs_heard`. `record_target_inputs` is only for
+    correcting a figure on record. Competitors are not asked here.
+  - THE GOALS ARE THE LAST ACT and are offered BY CODE (`quarter_goals_actions.offer`: starts the research, asks the ONE
+    missing question, or shows the goals card) at the end of the characterization, after the phrases are approved
+    (`"then"` on the card + `next_card`) and after the last missing figure. No text may tell a client to type a word
+    to continue. `target_inputs.next_question_text` = ONE question, never a list of what is missing.
+  - `client_knowledge`: the sales chat's financial answers are KNOWN, under `figures_they_gave_us_in_the_sales_chat`
+    (never asked again, never recited, never commented on); `characterization` = the owner's words,
+    `characterization_confirmed` = our confirmed findings. The sales chat asks `area_served`, `different`,
+    `price_positioning` (frontend + `question_filter` + `SALES_ANSWER_FIELDS` stay in step).
+  - Home: TWO tasks (connect; "איפיון עמוק עם {name}"), the goals shown in the second row until agreed.
+  - Run it again for one client: `bash scripts/characterization_reset.sh ID [run] [goals] [cold]`
+    (`intake_reset.run(mode="characterization")`, also on `/admin/connections/`): clears ONLY the characterised mark,
+    captured answers, `target_inputs:<id>`, `characterization:<id>`, `prescan:<id>` and the manager's open
+    characterization item; `goals` and `cold` (the brief's figures are asked again, the brief is NOT changed -
+    `ignores_brief`, ended by `cold_start_over`) are opt-ins. Never a connection, key or chosen property (compared
+    before and after). The client is shown credits only - never a currency - and is told nothing about cost.
+  `tests/test_deep_characterization.py`, `tests/test_intake_reset.py`. Never run live.
 - **No target before its inputs (2026-11-28, governance §5, `core/target_inputs.py`)**: no target,
   budget split or strategy is proposed while a required input is missing (monthly budget, what is
   sold and at what margin, what counts as a result, the measured 30 days, constraints) — the goals

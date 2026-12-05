@@ -301,12 +301,19 @@ class Onboarding(unittest.TestCase):
         for needle in ('id="homeFocus"', 'id="pendingHead"', "function applyOnboardingFocus(",
                        "body.onboarding-focus #pendingHead, body.onboarding-focus #pendingApprovalList",
                        "() => startInterview()", "hf_goals_opener", "function paintFocusLock(",
+                       "const goalsLeft = ob.characterised && !ob.goals_agreed;",
                        "const goalsOnly = !!(ob && ob.known && ob.done && !ob.goals_agreed)"):
             self.assertIn(needle, page)
-        for key in ("hf_title", "hf_lock", "hf_char_title", "hf_goals_title"):
+        for key in ("hf_title", "hf_lock", "hf_char_title", "hf_char_sub", "hf_char_btn", "hf_goals_title", "hf_goals_btn",
+                    "conn_guide_done_text"):
             line = next(l for l in page.splitlines() if l.strip().startswith(key + ":"))
             for lang in LANGS:
                 self.assertIn(lang + ":", line)
+        # two tasks, never a third: the goals are the last act of the deep characterization
+        focus = page[page.index("function applyOnboardingFocus("):page.index("function paintFocusLock(")]
+        self.assertNotIn("hfTask(3", focus)
+        self.assertIn("איפיון עמוק עם {name}", page)
+        self.assertNotIn("אפיון עומק", page)
 
 
 class GoalTrack(unittest.TestCase):

@@ -54,7 +54,7 @@ RESEARCH_MAX_AGE_DAYS = 90
 # The sales chat's base questions that describe the business (dashboard/
 # onboarding BASE_QUESTIONS ids). Financial ones are deliberately absent.
 SALES_ANSWER_FIELDS = (
-    "intro", "business_age", "marketing_budget", "existing_digital", "newsletter_status",
+    "intro", "business_age", "area_served", "different", "price_positioning", "marketing_budget", "existing_digital", "newsletter_status",
     "main_goal", "biggest_fear", "media_management", "camera_comfort", "media_assets",
     "content_creator_collab", "organic_history", "organic_interest", "organic_target_phrases",
 )

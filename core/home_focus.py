@@ -519,7 +519,8 @@ def onboarding(client_id: int) -> dict:
         return {"known": False, "done": True}
     connections = {"complete": bool(status.get("complete")), "done": status.get("done_count", 0),
                    "total": status.get("total_count", 0), "next": status.get("next_step") or ""}
-    # Onboarding = the connections + the deep characterisation (the owner's definition). The
-    # goals are the third task: still shown until agreed, but alone they never hide the feed.
+    # Onboarding = the connections + the deep characterization (the owner's definition): TWO tasks on the
+    # home page. The goals are the characterization's last act - the same row says so until they are
+    # agreed - but alone they never hide the feed.
     return {"known": True, "done": connections["complete"] and characterised,
             "connections": connections, "characterised": characterised, "goals_agreed": agreed}

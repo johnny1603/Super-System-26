@@ -11,6 +11,9 @@ AGENT_NAME = "question_filter"
 
 BASE_QUESTION_IDS = [
     "business_age",
+    "area_served",
+    "different",
+    "price_positioning",
     "financial_status",
     "revenue_trend",
     "recent_revenue",
@@ -29,6 +32,9 @@ message already answers them, or because they don't apply to this business at al
 
 Question IDs and what answers them:
 - business_age — how long the business has existed
+- area_served — where they serve or ship to (a city, a region, "the whole country")
+- different — why a customer chooses them over a competitor
+- price_positioning — where their prices sit against the market (cheap / middle / premium)
 - financial_status — the financial situation (profit/loss)
 - revenue_trend — how monthly revenue trended over the last 3 months
 - recent_revenue — average monthly revenue over the last 3 months
