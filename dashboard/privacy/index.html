@@ -116,6 +116,30 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
     <li><strong>Disconnecting:</strong> the store card's "Disconnect" button deletes the stored key.</li>
   </ul>
 
+  <h3>Voice conversations and read-aloud, if you choose to use them</h3>
+  <ul>
+    <li><strong>What it is:</strong> you can talk to uallak's assistants in a live voice conversation instead
+    of typing, and you can press "Read aloud" under a message to hear it. Both are optional and start only
+    when you press the button. The microphone is used only while a voice conversation is open.</li>
+    <li><strong>Who processes it:</strong> a voice provider (ElevenLabs) turns your speech into text and our
+    assistant's reply into speech. During a voice conversation the audio of your voice and the transcript of
+    the conversation are sent to that provider for this processing. What the assistant answers is decided by
+    our own system and our AI provider, exactly as in the written chat (see "AI processing").</li>
+    <li><strong>What the provider keeps, and for how long:</strong> we have set the provider not to keep an
+    audio recording of your conversations. The transcript and details of a conversation (such as its length)
+    are kept by the provider for up to 30 days and are then deleted.</li>
+    <li><strong>What we keep:</strong> we do not store audio. The transcript of a voice conversation, what you
+    said and what the assistant answered, is stored in your chat history together with your written messages,
+    and is kept and deleted the same way (sections 8 and 9). We also record the length of each conversation
+    and the number of characters read aloud, to measure usage.</li>
+    <li><strong>Read-aloud:</strong> when you press "Read aloud", the text of that message is sent to the same
+    voice provider to produce the audio. The audio is held briefly in our server memory, so that the same
+    message is not sent twice, and is not stored in our database.</li>
+    <li><strong>No approval is ever taken by voice:</strong> nothing is approved, cancelled, started or stopped
+    because of something said in a voice conversation. Approvals are given only in writing, with the button
+    on the card in the chat.</li>
+  </ul>
+
   <h2><span class="num">3.</span>Google user data we access</h2>
   <p>Each Google connection is a separate Google consent screen that asks only for the permissions
   that one feature needs. Nothing is accessed until you approve it, and you can disconnect each one
@@ -310,6 +334,8 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
     encrypted, see section 7) and activity history are stored.</li>
     <li><strong>Anthropic</strong>: the AI provider that processes the data described under "AI
     processing", under commercial terms that do not allow it to use our data to train its models.</li>
+    <li><strong>ElevenLabs</strong>: the voice provider that processes voice conversations and read-aloud,
+    as described under "Voice conversations and read-aloud" in section 2, only when you use them.</li>
     <li><strong>Google (Gmail)</strong>: delivery of the emails we send you and our team (for example
     conversion alerts and internal reports).</li>
     <li><strong>Google itself</strong>, when we act on your Google accounts at your request (for
