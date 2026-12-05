@@ -94,6 +94,12 @@ reads it against this document and asks: would a senior SEO sign this? It fails 
 
 A failed review blocks release and alerts the owner with the reasons. A review that could not run is a failed review.
 
+WHAT THE REVIEWER DID NOT READ: Uri's opening sentence in the designed report. It is BUILT IN CODE
+(`organic_report_page._opening`) from the measured facts of the page (`page.opening`: the strongest position, how many
+more topics stand on the first page, the biggest gap) and fixed words in five languages. No model writes it, and it is
+not a text the reviewer signs: the reviewer signs the audit the facts come from, not the sentence. Nobody should read
+that sentence as reviewed prose. When a model writes it one day, it goes through the reviewer like every other text.
+
 ### 7. One question to the client
 
 Uri presents the audiences in his ranked order, with the numbers, and asks whether this is who buys from them. One
@@ -161,6 +167,19 @@ the result's `checks`). **The audit of 2026-12-04 and the comparison of that nig
 2026-12-05 every position read sends it - live and queued, the audit and the comparison - and the mark is stored per
 organic result where the vendor returns it. The vendor itself says a small share of pages stays poisoned after its
 own retries: so the three reads, the decision by agreement and the plausibility check all stay.
+
+For the record (the owner's reading of the stored run; the comparison started 2026-12-04 22:59 Israel time, metered
+0.0228 USD, three phrases, all three ways measured): WITH `resolve_poisoned_results`, the live read, the standard
+queue and the high-priority queue agreed with each other and with the real page for all three phrases, and the vendor
+marked 10 of 10 organic results as restored (`from_web`) for two of the three. This is ONE run of three phrases. It
+shows the parameter repaired the pages that were seen wrong; it does not make any way of reading proven, and nothing
+above is relaxed because of it.
+
+The comparison's reads are background work (`serp_compare.start` answers at once with a run id, `work` does the
+reads): that same run finished and stored everything while the script that started it read "HTTP 000" after minutes
+of waiting. Every read now stores how long its call took (`seconds`), shown against our own cut-off for a live read
+(`dataforseo_connector.LIVE_TIMEOUT_SECONDS`, 150 s). Whether 150 s is enough with both resolve parameters is NOT
+KNOWN yet: no run has stored the times. The next run prints them.
 
 So the problem is not live against queued. The vendor sometimes returns the real Israeli page and sometimes another
 variant of it, whatever the way of reading. Reads that agree with each other can still both be wrong (the second
