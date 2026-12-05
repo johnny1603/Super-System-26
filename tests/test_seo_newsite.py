@@ -492,6 +492,21 @@ class TheRun(unittest.TestCase):
         self.assertEqual(self.owed, [])                                                  # nothing recorded, nobody alerted
         self.assertFalse(sr.position_without_site(out))
 
+    def test_a_run_asked_to_buy_nothing_sends_no_paid_read(self):
+        crawled = []
+        nw._crawl = lambda *a, **k: crawled.append(a) or {"finished": True, "pages": []}
+        nw._link_counts = lambda domains, cid: crawled.append(domains) or {}
+        out = nw.run_track(27, "he", as_new=True, paid=False)
+        self.assertEqual((self.paid, crawled), ([], []))
+        self.assertFalse(out["paid_reads"])
+        self.assertEqual(out["presence"]["brand_read"]["why"], nw.NOT_BOUGHT)
+        self.assertTrue(all(a["state"] == "not_measured" for a in out["arena"].values()))
+        self.assertEqual(out["gaps"]["state"], "not_measured")
+        self.assertTrue(out["plan"]["pages"])                                            # the page map still stands on the measured volumes
+        self.assertTrue(all(p["entry_difficulty"] == "not_measured" for p in out["plan"]["pages"]))
+        self.assertNotIn("top_30", {g["kind"] for g in out["goals"]["goals_3_months"]})  # no ranking goal on an arena nobody read
+        self.assertIn("seo_newsite.run(client_id, paid=False)", _src("core", "seo_cycle.py"))
+
     def test_the_proposal_holds_no_position_and_no_forecast_and_is_never_the_clients_in_a_dry_run(self):
         out = nw.run_track(27, "he", as_new=True)
         self.assertEqual(organic_report.proposal_view(27, out, load=False), {"available": False, "reason": "dry_run"})
@@ -593,7 +608,8 @@ class TheWiring(unittest.TestCase):
                       "/api/admin/seo-newsite/{client_id}/status"):
             self.assertIn(f'"{route}", dependencies=_admin_only)', server)
         self.assertIn("run [as_new]", script)
-        self.assertIn('"$NURL/run?as_new=true"', script)
+        self.assertIn('"$NURL/run?as_new=true&paid=$PAID"', script)
+        self.assertIn('[ "${4:-}" = "free" ] && PAID="false"', script)
         self.assertIn("load_admin_key", script)
         self.assertNotIn("echo \"$AK\"", script)
 

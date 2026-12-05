@@ -394,7 +394,10 @@ def _carries_name(text: str, name: str) -> bool:
     return bool(words) and all(w in _flat(text) for w in words)
 
 
-def presence(client_id: int, name: str, inputs: dict, lang: str = "he", own_address: str = "", as_new: bool = False) -> dict:
+NOT_BOUGHT = "this run was asked to buy no paid read"
+
+
+def presence(client_id: int, name: str, inputs: dict, lang: str = "he", own_address: str = "", as_new: bool = False, paid: bool = True) -> dict:
     """What exists WITHOUT a site: the social profiles connected or named, what Google shows for the business name
     (one live read), the listings in that read, and whether a domain is known to be owned."""
     from core import seo_method
@@ -409,6 +412,8 @@ def presence(client_id: int, name: str, inputs: dict, lang: str = "he", own_addr
     out = {"social": {"connected": connected, "named": named[:10], "basis": "the connected accounts and the addresses named in the client file"}}
     if not _text(name, 80):
         out["brand_read"] = {"state": NOT_MEASURED, "why": "the business name is not in the client file"}
+    elif not paid:
+        out["brand_read"] = {"state": NOT_MEASURED, "why": NOT_BOUGHT}
     else:
         read = read_page(_text(name, 80), lang, client_id)
         brand = {k: read[k] for k in ("phrase", "state", "at", "at_israel", "source", "why", "cost") if k in read}
@@ -1100,7 +1105,7 @@ def in_flight(run: dict) -> bool:
     return bool(run) and run.get("state") == "running" and _minutes_ago(run.get("started_at")) < RUN_STALE_MINUTES
 
 
-def start_run(client_id: int, lang: str = None, as_new: bool = False, crawl_pages: int = None) -> dict:
+def start_run(client_id: int, lang: str = None, as_new: bool = False, crawl_pages: int = None, paid: bool = True) -> dict:
     import uuid
     value = stored(client_id, as_new) or {}
     run = value.get("run") or {}
@@ -1108,7 +1113,7 @@ def start_run(client_id: int, lang: str = None, as_new: bool = False, crawl_page
         return {"started": False, "code": "run_in_flight", "run": run}
     at = _now()
     run = {"id": uuid.uuid4().hex[:12], "state": "running", "stage": "queued", "started_at": at, "started_at_israel": _israel(at),
-           "language": lang or "he", "as_new": bool(as_new), "stages": [],
+           "language": lang or "he", "as_new": bool(as_new), "paid": bool(paid), "stages": [],
            "crawl_pages": max(1, min(int(crawl_pages or COMPETITOR_CRAWL_PAGES), 300))}
     value["run"] = run
     _store(client_id, value, as_new)
@@ -1141,7 +1146,8 @@ def work(client_id: int, run_id: str, as_new: bool = False) -> dict:
     if run.get("id") != run_id or run.get("state") != "running" or run.get("stage") != "queued":
         return {"ran": False, "code": "not_this_run"}
     try:
-        out = run_track(client_id, run.get("language") or "he", as_new=as_new, run_id=run_id, crawl_pages=run.get("crawl_pages"))
+        out = run_track(client_id, run.get("language") or "he", as_new=as_new, run_id=run_id, crawl_pages=run.get("crawl_pages"),
+                        paid=run.get("paid") is not False)
         return {"ran": True, "status": out.get("status")}
     except RunReplaced:
         return {"ran": False, "code": "replaced"}
@@ -1179,8 +1185,11 @@ def _hand_over(client_id: int, run_id: str, as_new: bool):
     threading.Thread(target=call, name="seo-newsite-work", daemon=True).start()
 
 
-def run(client_id: int, lang: str = None, as_new: bool = False, crawl_pages: int = None) -> dict:
-    opened = start_run(client_id, lang, as_new, crawl_pages)
+def run(client_id: int, lang: str = None, as_new: bool = False, crawl_pages: int = None, paid: bool = True) -> dict:
+    """`paid=False`: the run buys NO paid read (the results pages, the link counts and the crawls are stored as not
+    measured). A run nobody started by hand - the end-of-period re-run of core/seo_cycle - always passes False: a
+    paid call is never sent without the owner."""
+    opened = start_run(client_id, lang, as_new, crawl_pages, paid)
     if opened["started"]:
         _hand_over(client_id, opened["run"]["id"], as_new)
     return opened
@@ -1207,7 +1216,7 @@ def _owed(client_id: int, missing: list) -> dict:
 
 
 def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: str = None, crawl_pages: int = None,
-              max_reads: int = MAX_ARENA_READS) -> dict:
+              max_reads: int = MAX_ARENA_READS, paid: bool = True) -> dict:
     """One run for one client. It classifies first; only A and D go through the track. `as_new` = the owner's dry run:
     the client is treated as having no site, the result is stored apart, and nothing is recorded anywhere else."""
     from core import seo_audit, seo_method, seo_review
@@ -1215,7 +1224,7 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
     started, lang = time.time(), lang or "he"
     crawl_pages = max(1, min(int(crawl_pages or COMPETITOR_CRAWL_PAGES), 300))
     before = stored(client_id, as_new) or {}
-    out = {"client_id": client_id, "language": lang, "started_at": _now(), "method": "docs/SEO-METHOD.md", "dry_run": bool(as_new),
+    out = {"client_id": client_id, "language": lang, "started_at": _now(), "method": "docs/SEO-METHOD.md", "dry_run": bool(as_new), "paid_reads": bool(paid),
            **({"site_answer": before["site_answer"]} if before.get("site_answer") else {})}
 
     def finish(status):
@@ -1270,7 +1279,7 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
             except Exception as e:
                 print(f"[{SERVICE_NAME}] client {client_id}: the characterization item was not closed ({type(e).__name__})")
         _stage(client_id, run_id, "presence", as_new)
-        out["presence"] = presence(client_id, name, inputs, lang, out["state"].get("address") or "", as_new)
+        out["presence"] = presence(client_id, name, inputs, lang, out["state"].get("address") or "", as_new, paid)
         _stage(client_id, run_id, "audiences", as_new)
         fields = out["characterization"]["fields"]
         stated = [fields["to_whom"]["quote"]] + [l for l in seo_method.stated_lines(inputs.get("brand_brief")) if l != fields["to_whom"]["quote"]]
@@ -1306,9 +1315,11 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
         _stage(client_id, run_id, "arena", as_new)
         reads = {}
         for topic in out["topics"][:max(0, int(max_reads))]:
-            reads[topic["topic"]] = read_page(topic["lead"], lang, client_id)
+            reads[topic["topic"]] = (read_page(topic["lead"], lang, client_id) if paid else
+                                     {"state": "not_sent", "why": NOT_BOUGHT, "phrase": topic["lead"], "at": _now()})
         first = {t["topic"]: newcomer_arena(t, reads.get(t["topic"]), None, areas) for t in out["topics"]}
-        links = link_strength([s for a in first.values() for s in a.get("sites") or []], client_id)
+        links = (link_strength([s for a in first.values() for s in a.get("sites") or []], client_id) if paid
+                 else {"state": NOT_MEASURED, "why": NOT_BOUGHT, "by_domain": {}})
         out["links"] = {k: v for k, v in links.items() if k != "by_domain"}
         out["arena"] = {t["topic"]: (newcomer_arena(t, reads.get(t["topic"]), links, areas) if t["topic"] in reads else
                                      {"state": NOT_MEASURED, "why": f"over the cap of {max_reads} page reads a run", "needs_phrase": t["lead"]})
@@ -1319,7 +1330,8 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
         _stage(client_id, run_id, "competitors", as_new)
         out["competitors"] = top_competitors(out["arena"])
         pending = {c["domain"]: c.get("task_id") for c in before.get("competitor_sites") or [] if c.get("state") == "pending" and c.get("task_id")}
-        out["competitor_sites"] = [read_competitor(c["domain"], client_id, crawl_pages, pending.get(c["domain"]) or "") for c in out["competitors"]]
+        out["competitor_sites"] = [read_competitor(c["domain"], client_id, crawl_pages, pending.get(c["domain"]) or "") if paid else
+                                   {"domain": c["domain"], "state": NOT_MEASURED, "why": NOT_BOUGHT} for c in out["competitors"]]
         out["gaps"] = competitor_gaps(out["topics"], out["competitor_sites"])
         _stage(client_id, run_id, "field_picture", as_new)
         out["local"] = local_findings(out["arena"], out["characterization"], out["presence"])

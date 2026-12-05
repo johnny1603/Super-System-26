@@ -7,6 +7,8 @@
 #   bash scripts/seo_research.sh 27 dropped ask   # ...and ask Keyword Planner NOW for exactly those phrases
 #   bash scripts/seo_research.sh 27 cost          # what each metered run of the method cost
 #   bash scripts/seo_research.sh 27 run as_new    # OWNER'S DRY RUN of the "no site" track: the client is treated as having no site
+#                                                 # IT BUYS PAID READS when the paid search connector is on (see the cost it prints)
+#   bash scripts/seo_research.sh 27 run as_new free   # the same dry run, buying NO paid read (arena and crawls = not measured)
 #   bash scripts/seo_research.sh 27 as_new        # print the stored dry run again (reads only)
 # A run reads what the stored audit may give, asks Google Keyword Planner through the client's account, and makes the
 # thinking calls (metered under the client). It buys NO search read, tells the client nothing and changes nothing on
@@ -56,10 +58,13 @@ if [ "$MODE" = "as_new" ] || { [ "$MODE" = "run" ] && [ "$EXTRA" = "as_new" ]; }
     echo "DRY RUN \"as new\": client $ID is treated as having NO SITE. Its site, its positions and its orders are ignored."
     echo "Stored apart from the real research. The client is told nothing; nothing is recorded anywhere else."
     echo "COST: 5 thinking calls on the top model + the reviewer's call when the checks pass (metered under the client),"
-    echo "      Keyword Planner calls (no money; they count in the client's daily calls), and - ONLY while the paid"
-    echo "      search connector is switched on - up to 13 live results pages, 2 link-count requests and 3 crawls of"
-    echo "      50 pages, inside its own ceilings. While that connector is off they are stored as NOT MEASURED."
-    STATUS=$(curl -s -m 60 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$NURL/run?as_new=true")
+    echo "      Keyword Planner calls (no money; they count in the client's daily calls), and PAID READS through the"
+    echo "      paid search connector whenever it is on: up to 13 live results pages, 2 link-count requests and 3"
+    echo "      crawls of 50 pages (18 paid calls), inside the client's and the global daily ceilings. A read the"
+    echo "      ceilings stop, or all of them when the connector is off, is stored as NOT MEASURED."
+    PAID="true"; [ "${4:-}" = "free" ] && PAID="false"
+    [ "$PAID" = "false" ] && echo "FREE: this run buys no paid read; the arena, the link strength and the competitor crawls will say NOT MEASURED."
+    STATUS=$(curl -s -m 60 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$NURL/run?as_new=true&paid=$PAID")
     echo "HTTP $STATUS"
     STARTED=$(python3 - "$OUT" <<'PY'
 import json, sys

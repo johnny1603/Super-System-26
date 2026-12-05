@@ -361,7 +361,8 @@ only after the reviewer signed. A dry run is never a client's.
 
 `bash scripts/seo_research.sh ID run as_new` runs the track for a client AS IF it had no site: its site, its
 positions and its orders are ignored, only the client file is read. The result is stored apart
-(`seo_newsite_dry:<id>`), the client is told nothing, nothing is recorded anywhere else.
+(`seo_newsite_dry:<id>`), the client is told nothing, nothing is recorded anywhere else. It BUYS PAID READS whenever
+the paid search connector is on (up to 18 paid calls, inside the ceilings); `run as_new free` buys none.
 
 ## How Uri answers a client with no site
 
@@ -400,10 +401,12 @@ agreed (`core/quarter_goals`); the cycle is built around that.
 - A missed goal is stated plainly. No softening. A goal nobody could measure is "not measured" - never met.
   The refund rule is the company's, not Uri's.
 
-Not wired yet: the scheduled job, the release to the client and the announcement. The end-of-period tick exists
-(`GET /api/seo-cycle/run-due`, one client a night: the first night the research is run again, the next the review is
-built). The proposed line for `scripts/schedule_jobs.sh`, for the owner to add:
-`job seo-cycle-review GET "20 4 * * *" "/api/seo-cycle/run-due" active "..."`.
+The job `seo-cycle-review` (scripts/schedule_jobs.sh, 04:20 Israel time) calls `GET /api/seo-cycle/run-due`: one
+client a night; the first night the research is run again, the next the review is built. It buys NO paid read: for a
+client with no site the re-run is started with `paid=False`, so the arena, the link strength and the competitor
+crawls of that review are "not measured" until the owner runs the track himself.
+THE OWNER'S RULING (2026-12-05): a finished review is stored for the owner only. It is not released to the client
+and not announced; he reads the first ones before any client sees one. No client route reads a review.
 
 ## Design, not built: the Google Business Profile
 

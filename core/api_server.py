@@ -7804,13 +7804,14 @@ def admin_seo_newsite(client_id: int, as_new: bool = False):
     return {"success": True, "data": seo_newsite.owner_view(client_id, as_new)}
 
 @app.post("/api/admin/seo-newsite/{client_id}/run", dependencies=_admin_only)
-def admin_seo_newsite_run(client_id: int, as_new: bool = False, crawl_pages: int = 0):
+def admin_seo_newsite_run(client_id: int, as_new: bool = False, crawl_pages: int = 0, paid: bool = True):
     # One run of the track for one client. It classifies the client first (A/B/C/D/unknown); only A and D go through
     # the track. as_new: the owner's DRY RUN - the client is treated as having no site, the result is stored apart,
     # nothing is recorded anywhere else and nothing is said to the client. Paid reads go through the paid connector's
-    # own switch and ceilings: while it is off they are stored as not measured. Answers at once with the run's id.
+    # own switch and ceilings (WHEN IT IS ON, THIS RUN SPENDS MONEY: up to 13 results pages, 2 link-count requests and
+    # 3 crawls). paid=false buys none of them. Answers at once with the run's id.
     from core import seo_newsite
-    opened = seo_newsite.run(client_id, _home_lang(client_id, ""), as_new, crawl_pages or None)
+    opened = seo_newsite.run(client_id, _home_lang(client_id, ""), as_new, crawl_pages or None, paid)
     return {"success": opened["started"], "data": opened}
 
 @app.post("/api/admin/seo-newsite/{client_id}/work", dependencies=_admin_only)
@@ -7841,8 +7842,8 @@ def admin_seo_cycle_review(client_id: int):
 
 @app.get("/api/seo-cycle/run-due", dependencies=_admin_only)
 def seo_cycle_run_due():
-    # THE END-OF-PERIOD TICK (core/seo_cycle.run_due). NOT scheduled yet: the job is the owner's decision
-    # (docs/SEO-METHOD.md, "The three-month cycle" proposes its line for scripts/schedule_jobs.sh).
+    # Cloud Scheduler job seo-cycle-review (X-Admin-Key), nightly: THE END-OF-PERIOD TICK (core/seo_cycle.run_due).
+    # One client a night; no paid read is bought; the finished review is stored for the owner only.
     from core import seo_cycle
     return {"success": True, "data": seo_cycle.run_due()}
 
