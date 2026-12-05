@@ -2182,6 +2182,7 @@ def client_billing(request: Request):
 class InterviewTurnRequest(BaseModel):
     message: str = ""      # empty = the opening turn
     language: str = "he"   # the client's chosen UI language
+    resume: bool = False   # the client clicked the task (a page that merely loaded sends False)
 
 @app.post("/api/client/interview")
 def client_interview_turn(req: InterviewTurnRequest, request: Request):
@@ -2189,7 +2190,7 @@ def client_interview_turn(req: InterviewTurnRequest, request: Request):
     # one blocking LLM call per turn.
     client_id = _require_session(request)
     from agents.interview_agent import start_or_continue
-    result = start_or_continue(client_id, req.message, req.language)
+    result = start_or_continue(client_id, req.message, req.language, resume=bool(req.resume))
     if not result.get("success"):
         # The deep interview waits for every required connection — the UI shows
         # the walkthrough instead of an error.

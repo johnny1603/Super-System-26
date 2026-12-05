@@ -1009,6 +1009,11 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `passing()`). `release()` at the end or on a pause; the hold LAPSES after `MAX_IDLE_HOURS` (24) without a turn so an
   abandoned conversation never freezes an account. A new sender into the manager's thread needs nothing; a new way to
   show a client a card must go through `propose` / `open_cards`. `tests/test_characterization_hold.py`.
+- **The characterization is a conversation or it did not happen (2026-12-06, client 27)**: `interview_agent.still_open`
+  - with nothing left to ask and no turn of the client yet, the one open thing is `PICTURE` (the manager says the
+  picture he holds and asks if it is right); the mark is NEVER written on the opening turn. A click on the home task
+  sends `resume` and always gets the next question in the thread (fixed words, no model); the page's own start on load
+  does not. The home task is redrawn only on the server's `characterised`.
 - **No target before its inputs (2026-11-28, governance §5, `core/target_inputs.py`)**: no target,
   budget split or strategy is proposed while a required input is missing (monthly budget, what is
   sold and at what margin, what counts as a result, the measured 30 days, constraints) — the goals

@@ -86,6 +86,12 @@ INPUT_TEXTS = ("sells", "lead_time", "capacity", "seasonality")
 QUESTION_ORDER = ("what_is_sold", "to_whom", "area_served", "different", "price_range", "budget", "margin",
                   "constraints", "contact_channels", "never_say")
 MAX_ASKS = 2                                     # a question that got no usable answer twice is let go, never a third time
+# IT IS A CONVERSATION OR IT DID NOT HAPPEN (2026-12-06, client 27: the task vanished at the click and nothing was
+# said). When everything is already on file - the sales chat, the brief, recorded figures - the list of open questions
+# is empty at the OPENING, and the old code marked the client characterized on that turn, before he said a word. Now
+# the conversation cannot end before the client has answered at least once: with nothing left to ask, the manager says
+# the picture he holds and asks if it is right. Never part of QUESTION_ORDER; never stored as a field.
+PICTURE = "picture"
 
 _db_instance = None
 
@@ -134,7 +140,14 @@ QUESTIONS = {
     "never_say": _five("ושאלה אחרונה: יש משהו שאסור לנו להגיד עליכם?", "And one last question: is there anything we must never say about you?",
                        "Et une dernière question : y a-t-il quelque chose que nous ne devons jamais dire à votre sujet ?",
                        "وسؤال أخير: هل هناك ما لا يجوز أن نقوله عنكم؟", "И последний вопрос: есть ли что-то, чего нам нельзя о вас говорить?"),
+    PICTURE: _five("ממה שכבר סיפרתם לנו יש לי תמונה טובה של העסק. לפני שמתחילים לעבוד: מה הדבר הכי חשוב שכדאי שאדע עליו, או שהשתנה מאז שדיברנו?",
+                   "From what you already told us I have a good picture of the business. Before the work starts: what is the most important thing I should know, or that has changed since we spoke?",
+                   "Avec ce que vous nous avez déjà dit, j'ai une bonne image de l'entreprise. Avant de commencer : quelle est la chose la plus importante que je dois savoir, ou qui a changé depuis notre échange ?",
+                   "مما أخبرتمونا به لديّ صورة جيدة عن النشاط. قبل أن نبدأ العمل: ما أهم شيء ينبغي أن أعرفه، أو ما الذي تغيّر منذ حديثنا؟",
+                   "По тому, что вы уже рассказали, у меня хорошее представление о бизнесе. Прежде чем начать: что самое важное мне стоит знать или что изменилось с нашего разговора?"),
 }
+RESUME = _five("ממשיכים מאיפה שעצרנו.", "Let's pick up where we stopped.", "Reprenons là où nous nous étions arrêtés.",
+               "نكمل من حيث توقفنا.", "Продолжим с того места, где остановились.")
 # What the manager is told each question is about (never shown to a client)
 ASK_ABOUT = {
     "what_is_sold": "what exactly they sell. When `found` shows it (products, categories, the homepage), do NOT ask it open: say in "
@@ -150,6 +163,9 @@ ASK_ABOUT = {
     "contact_channels": "how customers usually reach them: buying on the site, WhatsApp, a phone call or a form",
     "never_say": "whether there is anything we must never say about them (a competitor's phrase, a word that lands badly in their "
                  "field, something that went wrong once) - not style preferences. Ask it in these words: \"יש משהו שאסור לנו להגיד עליכם?\"",
+    PICTURE: "everything we need is already on file, so ask for NOTHING that is on file. Say in two or three short sentences the "
+             "picture you hold of the business (what they sell, to whom, what sets them apart - only from `on_file` and `found`), "
+             "then ask ONE question: did you get it right, and is there anything important you should know before the work starts",
 }
 OPENING_LEAD = _five("עברתי על האתר והנתונים שלכם לפני שפניתי אליכם, כדי לא לשאול מה שכבר אפשר לראות.",
                      "I went over your site and your data before coming to you, so I wouldn't ask what can already be seen.",
@@ -348,6 +364,12 @@ def open_questions(client_id: int, facts: dict = None, st: dict = None, inputs: 
         out.add("never_say")
     let_go = set(st.get("let_go") or [])
     return [key for key in QUESTION_ORDER if key in out and key not in let_go]
+
+
+def still_open(keys: list, st: dict) -> list:
+    """What this turn may ask. The conversation never ends before the client has answered once: with nothing left to
+    ask and no turn of his yet, the one thing open is PICTURE."""
+    return list(keys) if keys or int((st or {}).get("client_turns") or 0) else [PICTURE]
 
 
 def question_text(key: str, lang: str) -> str:
@@ -649,8 +671,10 @@ def _complete(client_id: int, facts: dict):
         print(f"[{AGENT_NAME}] client {client_id}: closing the characterization left something open ({type(e).__name__})")
 
 
-def start_or_continue(client_id: int, message: str = "", language: str = None) -> dict:
-    """One turn of the deep characterization. `message` empty = the opening turn.
+def start_or_continue(client_id: int, message: str = "", language: str = None, resume: bool = False) -> dict:
+    """One turn of the deep characterization. `message` empty = the opening turn. `resume` = the client CLICKED the
+    task (not a page that merely loaded): a conversation already opened continues in front of him with its next
+    question - a click is never answered with silence.
 
     Returns {"reply", "speaking_as", "complete", "characterised", "captured_count", "action"}. `complete` tells
     the page to leave this conversation (it ended, or the client paused it); `characterised` is true only when
@@ -682,12 +706,26 @@ def start_or_continue(client_id: int, message: str = "", language: str = None) -
         _save_state(client_id, st)
     if opening and st.get("opened_at") and any(t["role"] == "assistant" for t in _transcript(client_id)):
         # The opening is written ONCE. A dashboard that loads again finds it in the thread and adds nothing.
-        return {"success": True, "reply": "", "speaking_as": "general", "complete": False, "characterised": False,
-                "captured_count": 0, "resumed": True}
+        if not resume:
+            return {"success": True, "reply": "", "speaking_as": "general", "complete": False, "characterised": False,
+                    "captured_count": 0, "resumed": True}
+        # He clicked the task: the thread he sees may hold none of it (a new day's window), so the next question is
+        # put in front of him again, in fixed words. Nothing is read and no model is called.
+        st.pop("paused", None)
+        characterization_hold.touch(st)
+        open_now = still_open(open_questions(client_id, st=st), st)
+        lead = RESUME.get(language) or RESUME["he"]
+        text = " ".join(t for t in (lead, question_text(open_now[0], language) if open_now else "") if t)
+        with characterization_hold.passing():
+            log_communication(client_id, "outbound", "dashboard_chat", text)
+        _save_state(client_id, st)
+        return {"success": True, "reply": text, "speaking_as": "general", "complete": False, "characterised": False,
+                "captured_count": 0, "resumed": True, "open": open_now}
 
     if message:
         # The client's own turn is recorded BEFORE the LLM call, so a failure below never loses what they typed.
         log_communication(client_id, "inbound", "dashboard_chat", message)
+        st["client_turns"] = int(st.get("client_turns") or 0) + 1
         if st.get("paused"):
             st.pop("paused", None)
 
@@ -712,7 +750,7 @@ def start_or_continue(client_id: int, message: str = "", language: str = None) -
     except Exception as e:
         print(f"[{AGENT_NAME}] client {client_id}: the figures on record were not read ({type(e).__name__})")
         inputs = {}
-    keys = open_questions(client_id, facts, st, inputs)
+    keys = still_open(open_questions(client_id, facts, st, inputs), st)
     file = on_file(client_id, facts, inputs)
 
     from core.feature_catalog import catalog_for_prompt
@@ -782,13 +820,13 @@ def start_or_continue(client_id: int, message: str = "", language: str = None) -
         inputs = _inputs_state(client_id) if captured_count else inputs
     except Exception:
         pass
-    remaining = open_questions(client_id, facts, st, inputs)
+    remaining = still_open(open_questions(client_id, facts, st, inputs), st)
     asks = dict(st.get("asks") or {})
-    while remaining and int(asks.get(remaining[0], 0)) >= MAX_ASKS:
+    while remaining and remaining[0] != PICTURE and int(asks.get(remaining[0], 0)) >= MAX_ASKS:
         # Asked twice with no usable answer: let go, never a third time
         st["let_go"] = sorted(set(st["let_go"]) | {remaining[0]})
         log_step(AGENT_NAME, "question_let_go", f"client {client_id}: {remaining[0]} (asked {MAX_ASKS} times)")
-        remaining = open_questions(client_id, facts, st, inputs)
+        remaining = still_open(open_questions(client_id, facts, st, inputs), st)
 
     reply = (result.get("reply") or "").strip()
     wants_to_stop = bool(result.get("wants_to_stop")) and bool(remaining) and not opening
@@ -804,7 +842,8 @@ def start_or_continue(client_id: int, message: str = "", language: str = None) -
         reply = PAUSED.get(language) or PAUSED["he"]
 
     action = None
-    characterised = not remaining
+    # Never on the opening turn: a client is characterized by a conversation he took part in
+    characterised = not remaining and not opening
     if characterised:
         _complete(client_id, facts)
         nxt = _what_happens_next(client_id, language)

@@ -300,7 +300,7 @@ class Onboarding(unittest.TestCase):
         page = _src("dashboard", "client", "index.html")
         for needle in ('id="homeFocus"', 'id="pendingHead"', "function applyOnboardingFocus(",
                        "body.onboarding-focus #pendingHead, body.onboarding-focus #pendingApprovalList",
-                       "() => startInterview()", "hf_goals_opener", "function paintFocusLock(",
+                       "() => startInterview(true)", "hf_goals_opener", "function paintFocusLock(",
                        "const goalsLeft = ob.characterised && !ob.goals_agreed;",
                        "const goalsOnly = !!(ob && ob.known && ob.done && !ob.goals_agreed)"):
             self.assertIn(needle, page)

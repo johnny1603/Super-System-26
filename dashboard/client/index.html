@@ -9261,7 +9261,7 @@ async function runConnectionNudge() {
 // on the "?" button — it just isn't what happens first any more.
 let interviewMode = false;
 
-async function interviewTurn(text) {
+async function interviewTurn(text, resume) {
   const w = CHAT_WINDOWS['general'];
   if (!w) return;
   const typing = appendMsg(w.msgsEl, uallakI18n.t('chat_typing'), 'bot typing');
@@ -9269,11 +9269,16 @@ async function interviewTurn(text) {
     const res = await fetch('/api/client/interview', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text || '', language: uallakI18n.current() }),
+      body: JSON.stringify({ message: text || '', language: uallakI18n.current(), resume: !!resume }),
     });
     const body = await res.json();
     typing.remove();
-    if (!body.success) { interviewMode = false; return; }
+    if (!body.success) {
+      interviewMode = false;
+      // A click on the task is never answered with silence
+      if (resume) showNotice(uallakI18n.t('invite_failed'), 'warn');
+      return;
+    }
     if (body.data.reply) appendMsg(w.msgsEl, body.data.reply, 'bot');
     // "How do customers reach you?" → the conversion-types card to approve
     if (body.data.action) appendActionCard('general', body.data.action);
@@ -9283,6 +9288,8 @@ async function interviewTurn(text) {
       // What was held while the conversation lasted (core/characterization_hold) surfaces now, under its last turn
       (body.data.released || []).forEach(t => appendMsg(w.msgsEl, t, 'bot'));
       loadWindowActions('general');
+      // The home task changes only now, from the server's own answer: it stays until the conversation really ended
+      if (body.data.characterised && typeof loadHomeFocus === 'function') loadHomeFocus();
     }
   } catch (e) {
     console.error('interview turn failed', e);
@@ -9291,13 +9298,16 @@ async function interviewTurn(text) {
     // ...and never leave them staring at silence: say so, and the same window
     // is now the ordinary chat (the server answers failures itself)
     if (text) chatNotDelivered(w, text);
+    else if (resume) showNotice(uallakI18n.t('invite_failed'), 'warn');
   }
 }
 
-async function startInterview() {
+// `resume`: the client clicked the home task (the page's own first-load start passes nothing)
+async function startInterview(resume) {
   interviewMode = true;
-  openAgentWindow('general');
-  await interviewTurn('');   // opening turn — nothing said yet
+  const w = openAgentWindow('general');
+  if (w && w.historyLoaded) { try { await w.historyLoaded; } catch (e) { /* the turn is shown anyway */ } }
+  await interviewTurn('', resume);   // opening turn — nothing said yet
 }
 
 // `extra`: optional fields for this one message (e.g. {help_connection} from
@@ -13510,7 +13520,7 @@ function applyOnboardingFocus(ob) {
     faceHtml(m.face, m.initial), goalsLeft ? t('hf_goals_title') : t('hf_char_title', { name: m.name }),
     goalsLeft ? t('hf_goals_sub', { name: m.name }) : c.complete ? t('hf_char_sub', { name: m.name }) : t('hf_char_wait'),
     goalsLeft ? t('hf_goals_btn') : t('hf_char_btn', { name: m.name }),
-    goalsLeft ? () => sendOpener('general', t('hf_goals_opener')) : () => startInterview(), true));
+    goalsLeft ? () => sendOpener('general', t('hf_goals_opener')) : () => startInterview(true), true));
   box.hidden = false;
   paintFocusLock();
 }

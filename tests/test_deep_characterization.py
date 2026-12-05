@@ -482,5 +482,59 @@ class TheScan(unittest.TestCase):
                 self.assertIn(prefix, _src("core", name), (name, prefix))
 
 
+class TheTaskStaysUntilTheConversationHappened(Conversation):
+    """Client 27, 2026-12-06: the home task vanished at the click and nothing was said."""
+
+    def _nothing_to_ask(self):
+        saved = ia.open_questions
+        ia.open_questions = lambda *a, **k: []
+        self.addCleanup(lambda: setattr(ia, "open_questions", saved))
+
+    def test_everything_on_file_does_not_end_it_at_the_opening(self):
+        self._nothing_to_ask()
+        out = self.turn(says="זה מה שהבנתי על העסק. דייקתי?")
+        self.assertFalse(out["complete"])
+        self.assertFalse(out["characterised"])
+        self.assertEqual(out["open"], [ia.PICTURE])
+        self.assertTrue(out["reply"])
+        self.assertFalse(ia.is_completed(27))                       # the home task is still there
+        out = self.turn("כן, מדויק")
+        self.assertTrue(out["characterised"])                       # he took part: now it ends
+        self.assertTrue(ia.is_completed(27))
+
+    def test_a_failed_opening_with_nothing_to_ask_still_asks(self):
+        self._nothing_to_ask()
+        out = self.turn(reply=RuntimeError("down"))
+        self.assertIn(ia.QUESTIONS[ia.PICTURE]["he"], out["reply"])
+        self.assertFalse(ia.is_completed(27))
+
+    def test_a_click_is_never_answered_with_silence(self):
+        first = self.turn()
+        self.assertTrue(first["reply"])
+        again = ia.start_or_continue(27, "", "he")                  # the page merely loaded again
+        self.assertEqual(again["reply"], "")
+        written = len(self.talk)
+        calls = len(self.asked)
+        click = ia.start_or_continue(27, "", "he", resume=True)     # he clicked the task
+        self.assertIn(ia.RESUME["he"], click["reply"])
+        self.assertIn(ia.question_text(click["open"][0], "he"), click["reply"])
+        self.assertEqual(len(self.talk), written + 1)               # written into the thread he sees
+        self.assertEqual(len(self.asked), calls)                    # no model call
+        self.assertFalse(click["complete"])
+        self.assertNotIn("paused", self.state())
+
+    def test_the_page_sends_the_click_and_changes_the_task_only_on_the_servers_word(self):
+        with open(os.path.join(ROOT, "dashboard", "client", "index.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("() => startInterview(true), true));", page)
+        self.assertIn("if (state && state.success && !state.data.completed) startInterview();", page)
+        turn = page.split("async function interviewTurn(", 1)[1].split("\nasync function ", 1)[0]
+        self.assertIn("resume: !!resume", turn)
+        self.assertIn("if (body.data.characterised && typeof loadHomeFocus === 'function') loadHomeFocus();", turn)
+        self.assertIn("if (resume) showNotice(uallakI18n.t('invite_failed'), 'warn');", turn)
+        with open(os.path.join(ROOT, "core", "api_server.py"), encoding="utf-8") as f:
+            self.assertIn("start_or_continue(client_id, req.message, req.language, resume=bool(req.resume))", f.read())
+
+
 if __name__ == "__main__":
     unittest.main()
