@@ -279,6 +279,22 @@ class Metered(Base):
         vs.end(started["session"], "admin-1", "conv_1")
         self.assertEqual(len(self.store[voice_meter.LOG]["conversations"]), 1)
 
+    def test_old_session_rows_are_removed_and_an_unreported_end_is_still_counted(self):
+        from datetime import datetime, timedelta, timezone
+        old = (datetime.now(timezone.utc) - timedelta(hours=vs.SESSION_KEEP_HOURS + 1)).isoformat()
+        self.store[vs.PREFIX + "a" * 32] = {"agent": "itzik", "client_id": None, "who": "admin-1", "started_at": old,
+                                            "turns": [{"k": "1:x", "spoken": "y", "ms": 900}], "ended_at": ""}
+        self.store[vs.PREFIX + "b" * 32] = {"agent": "itzik", "client_id": None, "who": "admin-1", "started_at": old,
+                                            "turns": [], "ended_at": old, "seconds": 30}
+        self._patch(vs, "_old_keys", lambda before: [k for k, v in self.store.items()
+                                                     if k.startswith(vs.PREFIX) and v.get("started_at", "") < before])
+        self._patch(vs, "_delete", lambda key: self.store.pop(key, None))
+        started = self._open()                                                 # a new conversation cleans up
+        self.assertEqual([k for k in self.store if k.startswith(vs.PREFIX)], [vs.PREFIX + started["session"]])
+        logged = self.store[voice_meter.LOG]["conversations"]
+        self.assertEqual([(c["session"], c["seconds"]) for c in logged], [("a" * 32, float(vs.MAX_SESSION_SECONDS))])
+        self.assertEqual(vs.cleanup(), 0)                                      # today's row stays
+
     def test_no_rate_no_money_and_nothing_measured_is_not_zero(self):
         report = voice_meter.report()
         for value in (report["conversation"]["credits_per_minute"], report["conversation"]["turn_seconds_median"],

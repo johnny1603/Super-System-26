@@ -42,6 +42,7 @@ WAIT_SECONDS = 25                 # how long a spoken turn waits for the brain b
 KEEPALIVE_SECONDS = 2.0
 SPOKEN_MAX_CHARS = 700
 HEADER = "X-Uallak-Voice"
+SESSION_KEEP_HOURS = 24           # a session row older than this is removed; its figures are in the voice log
 DAILY_CAP_SETTING = "voice_daily_minutes_cap"
 DAILY_CAP_DEFAULT = 60
 
@@ -81,6 +82,45 @@ def _read(key: str):
 
 def _write(key: str, value):
     _db().table("app_settings").upsert({"key": key, "value": value}, on_conflict="key").execute()
+
+
+def _old_keys(before_iso: str) -> list:
+    """Keys of session rows whose conversation started before `before_iso`. A seam for the tests."""
+    rows = _db().table("app_settings").select("key, value").like("key", PREFIX + "%").execute().data or []
+    return [r["key"] for r in rows
+            if str((r.get("value") or {}).get("started_at") or "") < before_iso]
+
+
+def _delete(key: str):
+    _db().table("app_settings").delete().eq("key", key).execute()
+
+
+def cleanup() -> int:
+    """Removes session rows older than SESSION_KEEP_HOURS. One that never reported its end (a closed tab) is
+    written to the voice log first, by our clock capped at the conversation limit, so its minutes are not lost.
+    Runs when a new conversation starts. Never raises."""
+    from datetime import timedelta
+    from core import voice_meter
+    removed = 0
+    try:
+        keys = _old_keys((_now() - timedelta(hours=SESSION_KEEP_HOURS)).isoformat())
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] old session rows were not listed ({type(e).__name__})")
+        return 0
+    for key in keys:
+        try:
+            sid, row = key[len(PREFIX):], _read(key)
+            if isinstance(row, dict) and row and not row.get("ended_at"):
+                row["ended_at"] = row.get("started_at") or _now().isoformat()
+                # no end was reported: counted up to the last turn we answered is not known, so the limit is the bound
+                row["seconds"] = float(MAX_SESSION_SECONDS) if row.get("turns") else 0.0
+                row["closed_by"] = "cleanup"
+                voice_meter.note_conversation(sid, row)
+            _delete(key)
+            removed += 1
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] an old session row was not removed ({type(e).__name__})")
+    return removed
 
 
 def _session(sid: str) -> dict:
@@ -164,6 +204,7 @@ def start(agent: str, who: str, client_id=None) -> dict:
         signed = elevenlabs_service.conversation_signed_url(key, vendor_agent)
     except elevenlabs_service.ElevenLabsError as e:
         raise VoiceError("ERR_VOICE_VENDOR", f"{e.status} {e.code}".strip())
+    cleanup()
     sid = uuid.uuid4().hex
     started = time.time()
     _save(sid, {"agent": agent, "client_id": client_id, "who": who, "started_at": _now().isoformat(), "started": started,
