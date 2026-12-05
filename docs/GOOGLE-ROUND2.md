@@ -1,22 +1,30 @@
-# Google verification — ROUND 2 (Gmail send, Search Console read, Analytics read, client-owned Drive)
+# Google verification — ROUND 2 (Search Console read, Analytics read)
 
 Status (2026-10-31): **built, OFF, never run against Google.** Round 1 (sign-in, Google Ads,
 YouTube, Tag Manager — `docs/GOOGLE-SCOPES.md`) is under review and its scope lists are
 unchanged; `tests/test_google_round2.py` (`Round1Frozen`) and
-`tests/test_google_scope_flows.py` fail if any of them moves. Round 2 has not been submitted;
-all four scopes below go into the SAME review round.
+`tests/test_google_scope_flows.py` fail if any of them moves. Round 2 has not been submitted.
 
-**Later round, not this one** (unless decided otherwise): Merchant Center, and the Google
-Drive / Google Photos pickers in the chat "+" (`docs/CHAT-UPLOADS.md`). Neither is built.
+**THE ROUND IS TWO SCOPES ONLY (the owner's decision, 2026-12-06): `webmasters.readonly` and
+`analytics.readonly`. Nothing else is submitted in it.** The privacy policy (`/privacy/`,
+`/privacy/he/`) describes exactly these two and still says we do not access Gmail and never ask
+for a Drive permission — so `GMAIL_SEND_ENABLED` and `DRIVE_FILE_ENABLED` must stay OFF, and
+their scopes must not be added to the consent screen config, until a later round updates the
+policy first.
 
-Round 2 adds four separate consents, each behind its own flag:
+**Later round, not this one:** Gmail send (`gmail.send`) and client-owned Drive (`drive.file`) —
+both built behind their own flags and kept below, each marked "later round"; Merchant Center
+(retired 2026-10-21) and the Google Drive / Google Photos pickers in the chat "+"
+(`docs/CHAT-UPLOADS.md`) — neither is built.
 
-| Flag (env var) | Default | Scope requested when ON | Consent route |
-|---|---|---|---|
-| `GMAIL_SEND_ENABLED` | off | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/gmail.send` | `/api/oauth/gmail/start` |
-| `SEARCH_CONSOLE_ENABLED` | off | `https://www.googleapis.com/auth/webmasters.readonly` | `/api/oauth/search-console/start` |
-| `ANALYTICS_ENABLED` | off | `https://www.googleapis.com/auth/analytics.readonly` | `/api/oauth/analytics/start` |
-| `DRIVE_FILE_ENABLED` | off | `https://www.googleapis.com/auth/drive.file` | `/api/oauth/google-drive/start` |
+The code holds four separate consents, each behind its own flag:
+
+| Flag (env var) | Default | Scope requested when ON | Consent route | In this round |
+|---|---|---|---|---|
+| `SEARCH_CONSOLE_ENABLED` | off | `https://www.googleapis.com/auth/webmasters.readonly` | `/api/oauth/search-console/start` | **yes** |
+| `ANALYTICS_ENABLED` | off | `https://www.googleapis.com/auth/analytics.readonly` | `/api/oauth/analytics/start` | **yes** |
+| `GMAIL_SEND_ENABLED` | off | `openid`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/gmail.send` | `/api/oauth/gmail/start` | no — later round, stays off |
+| `DRIVE_FILE_ENABLED` | off | `https://www.googleapis.com/auth/drive.file` | `/api/oauth/google-drive/start` | no — later round, stays off |
 
 Analytics off: no consent URL, the Analytics routes 404, the card is hidden, the Performance
 page has no `website_traffic` channel and no traffic block, client_state has no
@@ -42,7 +50,7 @@ uses `include_granted_scopes`, so a round-2 grant never widens a round-1 token o
 
 ## Justifications
 
-### `https://www.googleapis.com/auth/gmail.send`
+### `https://www.googleapis.com/auth/gmail.send` (later round — NOT submitted now)
 
 uallak runs marketing for small Israeli businesses. One service is partner outreach: the
 client's agent finds a specific local business that would plausibly benefit from working with
@@ -60,7 +68,7 @@ do-not-contact list checked first (fails closed), an unsubscribe line in every e
 cost-budget guard per client, and a stored record of every send (recipient, subject, body,
 Gmail message id, time).
 
-### `openid` + `https://www.googleapis.com/auth/userinfo.email` (in the Gmail consent)
+### `openid` + `https://www.googleapis.com/auth/userinfo.email` (in the Gmail consent; later round — NOT submitted now)
 
 Used once, at the callback, to learn which address granted `gmail.send`, so the email's From
 header is the real, verified address (stored as the connection's account and in every send
@@ -73,10 +81,17 @@ the grant. These are the same non-sensitive scopes round 1 already uses for sign
 The client's Performance page has an organic (SEO) section listing the search phrases the
 client asked us to rank for. Search Console is the only source of the client's real Google
 search data for their own site: average position, clicks and impressions per query. After
-consent we list the client's verified properties, pick the one matching their website
-(the client can change it), and once per 6 hours run one `searchAnalytics.query` (last 28
-days of final data, dimension = query). Only the client's target phrases are shown. Nothing is
-written to Search Console — no sitemaps, no URL inspection submissions, no property changes.
+consent we list the client's properties (`sites.list`); one is taken only when exactly one
+matches their website, otherwise the client picks it on the card (and can change it). We then run
+`searchAnalytics.query` (dimension = query, searches from Israel only, final data, 28 days ending
+three days before the read, at most 1,000 rows): for the Performance page at most once per 6
+hours per client (memory cache), and once for the scan that precedes the client's
+characterization conversation. The Performance page shows the client's target phrases; the scan
+keeps the 12 queries with the most clicks so the account manager can speak from the client's real
+searches. Stored: that scan (`prescan:<id>`, replaced once older than 24 hours, deleted on
+disconnect) and the average position of each agreed phrase on the day the client approves their
+goals. Nothing is written to Search Console — no sitemaps, no URL inspection submissions, no
+property changes. (Privacy policy sections 3, 4 and 8 say the same; keep them in step.)
 
 ### `https://www.googleapis.com/auth/analytics.readonly`
 
@@ -85,17 +100,23 @@ could only say whether a conversion tag is live; it could not say how many peopl
 site. Google Analytics 4 is where the client's own site already records that. After consent
 we list the GA4 properties the client's own login can read (Admin API
 `accountSummaries.list`); the client picks the one that is their site (stored like their Tag
-Manager container choice). Then, at most once an hour per client, we run five
-`properties.runReport` reads: users and sessions for today, yesterday, the last 7 / 30 / 90
-days and the previous period of each, sessions per default channel group (organic, paid,
-direct, social, referral) for the last 30 days, and the first day the property recorded any
-session — so "no data yet" is never shown as zero visitors. The client sees these numbers on
-the Performance page; their agents and the morning greeting can say "X visitors yesterday, up
-vs the same day last week" — the comparison is computed in code, never by a model, and stated
-only when both periods have data. The numbers are not stored: they live in a one-hour memory
-cache. Nothing is written to Analytics: no property, stream, audience, key event or setting.
+Manager container choice). Then, at most once an hour per client (memory cache), we run
+`properties.runReport` reads, totals only: users and sessions for today, yesterday, the same day
+a week earlier, the last 7 / 30 / 90 days and the previous period of each; sessions per default
+channel group for the last 30 days; Organic Search sessions and key-event count for 7 / 30 / 90
+days against the previous period; for a store, purchases, purchase revenue and transactions for
+7 / 30 / 90 days; and the first day the property recorded any session — so "no data yet" is
+never shown as zero visitors. We also list the property's key-event names
+(`properties.keyEvents.list`) so "no key event configured" is never shown as zero. The client
+sees these numbers on the Performance page; their agents and the morning greeting can say "X
+visitors yesterday, up vs the same day last week" — the comparison is computed in code, never by
+a model, and stated only when both periods have data. Stored: the visitor and traffic figures
+inside the pre-characterization scan (`prescan:<id>`, replaced once older than 24 hours, deleted
+on disconnect) and the 30-day visitor count on the day the client approves their goals.
+Nothing is written to Analytics: no property, stream, audience, key event or setting. (Privacy
+policy sections 3, 4 and 8 say the same; keep them in step.)
 
-### `https://www.googleapis.com/auth/drive.file`
+### `https://www.googleapis.com/auth/drive.file` (later round — NOT submitted now)
 
 Today every client file — generated media, chat uploads, voice recordings, avatar source
 material, exports — lives in uallak's own Shared Drive, reached by uallak's service account.
@@ -116,11 +137,14 @@ revokes our grant; the folder and every file stay in the client's Drive.
 
 ## Evidence matrix
 
+Submitted in this round: the `webmasters.readonly` and `analytics.readonly` rows. The `gmail.send`
+and `drive.file` rows are kept for the later round.
+
 | Scope | Where requested (code) | API methods called | Where the client sees it | Approval before any write | Test |
 |---|---|---|---|---|---|
 | `gmail.send` | `core/gmail_service.py` `GMAIL_SCOPES` / `build_consent_url` | `users.messages.send` only | Dashboard → Gmail card (connect); chat card `send_outreach_email` showing the exact email; activity log | Yes — client presses Approve on each email (`agent_actions.decide`) | `tests/test_google_round2.py` `ConsentScopes`, `Outreach`, `OutreachCard` |
 | `webmasters.readonly` | `core/search_console_service.py` `SEARCH_CONSOLE_SCOPES` / `build_consent_url` | `sites.list`, `searchAnalytics.query` | Dashboard → Search Console card (connect + site picker); Performance → organic table (position, clicks, impressions) | Read only — nothing is written | `tests/test_google_round2.py` `ConsentScopes`, `SearchConsoleRanks` |
-| `analytics.readonly` | `core/analytics_service.py` `ANALYTICS_SCOPES` / `build_consent_url` | Admin API `accountSummaries.list`; Data API `properties.runReport` | Dashboard → Google Analytics card (connect + property picker); Performance → "מבקרים באתר" card + "תנועה לאתר" table (7/30/90 days vs previous, today, yesterday, sources); agents via client_state; morning greeting | Read only — nothing is written | `tests/test_round2_analytics_drive.py` `AnalyticsFlagOff`, `TrafficComparison`, `AnalyticsConsent` |
+| `analytics.readonly` | `core/analytics_service.py` `ANALYTICS_SCOPES` / `build_consent_url` | Admin API `accountSummaries.list`, `properties.keyEvents.list`; Data API `properties.runReport` | Dashboard → Google Analytics card (connect + property picker); Performance → "מבקרים באתר" card + "תנועה לאתר" table (7/30/90 days vs previous, today, yesterday, sources); agents via client_state; morning greeting | Read only — nothing is written | `tests/test_round2_analytics_drive.py` `AnalyticsFlagOff`, `TrafficComparison`, `AnalyticsConsent` |
 | `drive.file` | `core/drive_file_service.py` `DRIVE_FILE_SCOPES` / `build_consent_url` | `files.create` (folders, uploads incl. resumable), `files.list` / `files.get` (metadata and content) of app-created files, `permissions.create` only to give ONE file a link when a vendor must fetch it (Meta publishing, the avatar video provider), `files.update` (trash) for a file the client deletes | Dashboard → "הקבצים שלך ב-Google Drive שלך" card; the uallak folder in the client's Drive; Media tab; ownership page ("תיקיית uallak ב-Drive שלך") | Each write is the client's own action (upload, generate, delete in the dashboard) or an approved chat card; the migration is admin-run and never deletes before verification | `tests/test_round2_analytics_drive.py` `DriveFlagOff`, `StorageSeam`, `Migration`, `DriveConsent` |
 
 `openid` / `userinfo.email` in the Gmail consent: OpenID `userinfo` once at the callback
@@ -150,8 +174,11 @@ revokes our grant; the folder and every file stay in the client's Drive.
 
 ## Demo video
 
-Record only with both flags on in the recording environment, the migration applied, and an
-internal test client. Every step below really executes — nothing is mocked.
+**This round's video is the Search Console and Analytics steps only: 1, 8, 9, 10 (disconnect
+those two cards) and 11–14.** Record with `SEARCH_CONSOLE_ENABLED` and `ANALYTICS_ENABLED` on in
+the recording environment and an internal test client. Steps 2–7 (Gmail) and 15–19 (Drive)
+belong to the later round and are NOT recorded now. Every step really executes — nothing is
+mocked.
 
 1. Show the OAuth client id on the consent screen config page (same project as round 1).
 2. Log in to the client dashboard → Connections. Show the Gmail card. Click Connect.
@@ -202,19 +229,24 @@ Drive (flag `DRIVE_FILE_ENABLED` on, a test client):
 
 ## Switching it on
 
-1. Apply `migrations/2026-10-30-gmail-outreach.sql` in the Supabase SQL editor. Until then
-   outreach fails closed (suppression/contacted unreadable → refuse; send record unreadable →
-   daily cap reached).
-2. Add the redirect URIs to the OAuth client: `https://app.uallak.com/api/oauth/gmail/callback`,
-   `https://app.uallak.com/api/oauth/search-console/callback`,
-   `https://app.uallak.com/api/oauth/analytics/callback` and
-   `https://app.uallak.com/api/oauth/google-drive/callback`.
+This round (Search Console + Analytics only):
+
+1. (Later round only — Gmail.) Apply `migrations/2026-10-30-gmail-outreach.sql` in the Supabase
+   SQL editor before Gmail is ever switched on. Until then outreach fails closed
+   (suppression/contacted unreadable → refuse; send record unreadable → daily cap reached).
+2. Add the redirect URIs to the OAuth client:
+   `https://app.uallak.com/api/oauth/search-console/callback` and
+   `https://app.uallak.com/api/oauth/analytics/callback`. (Later round:
+   `https://app.uallak.com/api/oauth/gmail/callback` and
+   `https://app.uallak.com/api/oauth/google-drive/callback`.)
 3. Enable the **Google Analytics Admin API** and **Google Analytics Data API** in the OAuth
    client's Cloud project (the Drive API is already enabled for the service account).
-4. Add the scopes to the consent screen config and submit round 2 — only after round 1 is
-   approved.
-5. Set `GMAIL_SEND_ENABLED=true` / `SEARCH_CONSOLE_ENABLED=true` / `ANALYTICS_ENABLED=true` /
-   `DRIVE_FILE_ENABLED=true` on Cloud Run (env vars, read at call time; no code change).
+4. Add ONLY `webmasters.readonly` and `analytics.readonly` to the consent screen config and
+   submit round 2 — only after round 1 is approved, and only with the privacy policy of
+   2026-12-06 deployed.
+5. Set `SEARCH_CONSOLE_ENABLED=true` / `ANALYTICS_ENABLED=true` on Cloud Run (env vars, read at
+   call time; no code change). `GMAIL_SEND_ENABLED` and `DRIVE_FILE_ENABLED` stay unset: the
+   policy says we do not access Gmail and do not ask for a Drive permission.
 6. Storage alert while we still pay: `DRIVE_SHARED_ALERT_GB` (default 10) is the per-client
    threshold for our Shared Drive; the scan walks every client's folder there and raises ONE
    admin alert per client per status change (crossing above, and back under). Two doors to the

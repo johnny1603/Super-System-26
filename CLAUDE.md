@@ -524,7 +524,7 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   Console read (`core/search_console_service.py`), behind `GMAIL_SEND_ENABLED` /
   `SEARCH_CONSOLE_ENABLED` (`core/round2_flags.py`). Off = never requested, routes 404, cards
   hidden. Needs `migrations/2026-10-30-gmail-outreach.sql` before switching on.
-  **Round 2 also (built 2026-10-31, OFF, same review round):** Analytics read
+  **THE ROUND SUBMITTED IS TWO SCOPES ONLY (owner, 2026-12-06): Search Console + Analytics. Gmail send and `drive.file` stay OFF for a later round - the privacy policy says we do not access them; sections 3, 4, 8, 9 of `/privacy/` (+ `/he/`) describe the two and must stay in step with the code (`tests/test_privacy_round2.py`).** **Round 2 also (built 2026-10-31, OFF):** Analytics read
   (`analytics.readonly`, `ANALYTICS_ENABLED`): `core/analytics_service.py` (accountSummaries +
   runReport only) → `core/site_traffic.py` (THE reader: 1 h cache, today / yesterday / 7·30·90
   days + previous, sources; "no data yet" ≠ 0 — a period before the property's first session is

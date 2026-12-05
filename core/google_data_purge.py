@@ -69,6 +69,11 @@ BACKUP_GOOGLE_DERIVED = ("client_suggestions", "client_lead_volume")
 LIVE_GOOGLE_DERIVED_TABLES = ("client_suggestions", "client_lead_volume", "admin_agent_chat",
                               "outreach_sends")   # Gmail message ids (round 2)
 
+# app_settings rows of ONE client that hold figures read from Search Console / Analytics (privacy policy section 8):
+# the stored pre-scan (core/prescan) and the agreed goals with their dated starting point (core/quarter_goals).
+# The admin delete clears every client setting (client_deletion._settings_keys); a closure cleared none of them.
+GOOGLE_DERIVED_SETTING_PREFIXES = ("prescan:", "quarter_goals:")
+
 PAGE_ROWS = 1000
 MAX_PAGES = 50
 
@@ -149,12 +154,21 @@ def purge_live_rows(client_id: int) -> dict:
             done[table] = "deleted"
         except Exception as e:
             done[table] = "missing" if _missing_table(e) else f"error:{type(e).__name__}"
+    try:
+        db.table("app_settings").delete().in_("key", derived_setting_keys(client_id)).execute()
+        done["app_settings"] = "deleted"
+    except Exception as e:
+        done["app_settings"] = f"error:{type(e).__name__}"
     # The Google sign-in identifier (clients.google_sub) — the closed account
     # is hard-locked anyway, so its credentials go now, not after the archive
     from core import client_auth
     client_auth.wipe_credentials(client_id)
     done["google_sub"] = "wiped"
     return done
+
+
+def derived_setting_keys(client_id: int) -> list:
+    return [f"{prefix}{int(client_id)}" for prefix in GOOGLE_DERIVED_SETTING_PREFIXES]
 
 
 def verify_live_rows(client_id: int) -> dict:
@@ -175,6 +189,12 @@ def verify_live_rows(client_id: int) -> dict:
             left["client_communications"] = n
     except Exception:
         left["client_communications"] = "unverified"
+    try:
+        n = len(db.table("app_settings").select("key").in_("key", derived_setting_keys(client_id)).execute().data or [])
+        if n:
+            left["app_settings"] = n
+    except Exception:
+        left["app_settings"] = "unverified"
     for table in LIVE_GOOGLE_DERIVED_TABLES:
         try:
             n = len(db.table(table).select("client_id").eq("client_id", client_id)

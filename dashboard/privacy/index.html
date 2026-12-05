@@ -290,7 +290,13 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
   manage campaigns in it for you, and approve actions such as creating a campaign or publishing a
   video. Before you can connect Google Ads, the connection card in your dashboard asks you to tick a
   box agreeing to exactly this; we record that agreement, and the connection cannot start without
-  it. Apart from that, no person reads your Google user data unless (a) you ask us to,
+  it.</p>
+  <p>Authorized uallak staff can also see your Search Console data and your Google Analytics figures, when you
+  have connected them: from uallak's internal admin dashboard they can open a read-only view of your own
+  dashboard, including the Performance page where this data is shown, and can run a read of the same data from
+  Google to check that the connection works. Each time staff open that view, it is recorded. Staff cannot change anything in your
+  Search Console or Analytics, because uallak holds read-only access to them.</p>
+  <p>Apart from what is described above, no person reads your Google user data unless (a) you ask us to,
   for example in a support request, (b) it is needed to investigate abuse or a security incident, or
   (c) it is required by law.</p>
 
@@ -350,6 +356,28 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
     or ask us to delete your data.</li>
     <li><strong>Live Google data</strong> (campaign numbers, YouTube counts, Tag Manager
     status): read from Google when a feature needs it and held in server memory for at most one hour.</li>
+    <li><strong>Search Console data and Google Analytics figures, in server memory</strong>: read from Google
+    when a feature needs them. A Search Console read is held in server memory for up to 6 hours, and an Analytics
+    read for up to one hour, before it is read from Google again. The Performance page also keeps the last
+    figures it showed, together with the time they were read, in server memory until a newer read replaces them
+    or the server instance stops. These copies are never written to our database. After you disconnect, nothing
+    new is read.</li>
+    <li><strong>The scan before your characterization conversation</strong> (stored in our database): before
+    that conversation the system reads your connected sources and stores one scan per account. If Search Console
+    is connected, the scan holds the address of the property, the number of search terms found, and the 12
+    search terms with the most clicks, each with its clicks, impressions and average position, for the 28-day
+    period read. If Analytics is connected, it holds your visitor and traffic figures. A scan older than 24
+    hours is not used: the next time it is needed the sources are read again and the new scan replaces the stored
+    one. The stored scan is deleted when you disconnect Search Console or Analytics, when our team runs your
+    characterization again, and when your account is closed or deleted.</li>
+    <li><strong>The starting point of your goals</strong> (stored in our database): when you approve your
+    three-month goals, the system stores a dated starting point with them. If Search Console is connected it
+    includes the average position of each search phrase you agreed on; if Analytics is connected it includes
+    the number of visitors to your site in the previous 30 days. It is kept with your goals while your account
+    is active, so that progress can be measured against it, and is replaced when you approve new goals.
+    Disconnecting does not delete it. It is deleted when your account is closed or deleted.</li>
+    <li><strong>Chat replies</strong> that quote Search Console or Analytics figures are kept in your chat
+    history, like the other records derived from Google data described next.</li>
     <li><strong>Records derived from Google data</strong> (the connected account's id and name, your
     Google account identifier for sign-in, chat answers about your campaigns, activity history such as
     "video uploaded" or "campaign paused", weekly suggestions, internal weekly reports and internal
@@ -363,7 +391,7 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
   <h2><span class="num">9.</span>Disconnecting, deleting and your other choices</h2>
   <ul>
     <li><strong>Disconnect any Google connection at any time</strong> from your uallak dashboard
-    (Google Ads, YouTube and Tag Manager each have their own "Disconnect" button).
+    (Google Ads, YouTube, Tag Manager, Search Console and Google Analytics each have their own "Disconnect" button).
     Disconnecting revokes uallak's token at Google and deletes the stored connection. It changes nothing
     in your Google accounts: your campaigns, videos and tags stay as they are.</li>
     <li>You can also remove uallak's access from your Google Account at any time at

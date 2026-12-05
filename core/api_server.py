@@ -2447,6 +2447,14 @@ def _disconnect_platform(client_id: int, platform: str) -> dict:
     if platform == "analytics":
         from core import site_traffic
         site_traffic.forget(client_id)
+    if platform in ("search_console", "analytics"):
+        # Privacy policy section 8: the stored pre-scan holds search terms and traffic figures; it goes with
+        # either connection (the next characterization reads what is still connected)
+        from core import prescan
+        prescan.forget(client_id)
+    # The Performance page's last-shown figures (core/stored_read, this instance's memory) are the old account's
+    from core import stored_read
+    stored_read.forget(f"performance:{int(client_id)}")
     if platform == "google_drive":
         # Files stay in the client's Drive; we stop writing there. New files
         # go to our Shared Drive again (core/drive_storage)
