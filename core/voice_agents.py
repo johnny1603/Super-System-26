@@ -4,8 +4,12 @@ One vendor agent per uallak agent, each with its own existing voice - but never 
 `config()` builds them all from the same template, so they differ only in the name, the voice and the first line.
 The vendor's agent has NO model of its own and NO tools: its model is our server (`core/voice_session`).
 
-`stage`: 1 = may be opened now (Itzik, admin only). 2 = client-facing: the voice is listed, nothing can open a
-conversation or read aloud for it until the privacy policy covers voice (the owner, 2026-12-06).
+THE GATE IS PER CLIENT, NOT PER AGENT (the owner, 2026-12-06). All eight agents have a voice. `audience`:
+"owner" = Itzik, the owner's operator: admin session only, no client at all. "client" = the seven agents a client
+talks to: a conversation or a read-aloud opens ONLY for a client whose id is in the admin setting
+`voice_open_client_ids` (default: 27, the owner's own test account). Every other client stays closed until the
+privacy policy covers voice - `open_for` is the one place that decides, and both doors (`voice_session.start`,
+`voice_meter.speak`) ask it.
 
 The voice ids are not secrets (they name a voice in OUR vendor workspace). The key is `ELEVENLABS_AGENTS_KEY`:
 uallak's own key, never a client's (a client's own key is for the client's cloned voice: core/vendor_tools).
@@ -20,16 +24,79 @@ RETENTION_DAYS = 30
 SOFT_TIMEOUT_SECONDS = 2.0
 
 AGENTS = {
-    "itzik":  {"voice_id": "gO1BelrHumqvhEQhR5eo", "stage": 1, "name": "uallak - Itzik",
+    "itzik":  {"voice_id": "gO1BelrHumqvhEQhR5eo", "audience": "owner", "name": "uallak - Itzik",
                "first_message": "היי, אני איציק. מה קורה?"},
-    "johnny": {"voice_id": "rnJHph3Xoi3TM0HQ6D3C", "stage": 2},
-    "nissim": {"voice_id": "3127MrgX9FYDd2e8R2aa", "stage": 2},
-    "elinor": {"voice_id": "Dedwlgg5dKEIOUaCKC3l", "stage": 2},
-    "uri":    {"voice_id": "TjmbECNKhs6TWi6qkDNQ", "stage": 2},
-    "yoav":   {"voice_id": "FKpFOSrbMaCTBKeQXMGM", "stage": 2},
-    "maya":   {"voice_id": "D8QJ2omN9dwWjqKcr2tO", "stage": 2},
-    "lior":   {"voice_id": "viKUfvi5zuqFykR2CBa8", "stage": 2},
+    "johnny": {"voice_id": "rnJHph3Xoi3TM0HQ6D3C", "audience": "client", "name": "uallak - Johnny",
+               "first_message": "היי, אני ג׳וני. על מה נדבר?"},
+    "nissim": {"voice_id": "3127MrgX9FYDd2e8R2aa", "audience": "client", "name": "uallak - Nissim",
+               "first_message": "היי, אני ניסים. על מה נדבר?"},
+    "elinor": {"voice_id": "Dedwlgg5dKEIOUaCKC3l", "audience": "client", "name": "uallak - Elinor",
+               "first_message": "היי, אני אלינור. על מה נדבר?"},
+    "uri":    {"voice_id": "TjmbECNKhs6TWi6qkDNQ", "audience": "client", "name": "uallak - Uri",
+               "first_message": "היי, אני אורי. על מה נדבר?"},
+    "yoav":   {"voice_id": "FKpFOSrbMaCTBKeQXMGM", "audience": "client", "name": "uallak - Yoav",
+               "first_message": "היי, אני יואב. על מה נדבר?"},
+    "maya":   {"voice_id": "D8QJ2omN9dwWjqKcr2tO", "audience": "client", "name": "uallak - Maya",
+               "first_message": "היי, אני מאיה. על מה נדבר?"},
+    "lior":   {"voice_id": "viKUfvi5zuqFykR2CBa8", "audience": "client", "name": "uallak - Lior",
+               "first_message": "היי, אני ליאור. על מה נדבר?"},
 }
+OPEN_CLIENTS_SETTING = "voice_open_client_ids"
+OPEN_CLIENTS_DEFAULT = "27"          # the owner's own test account; nobody else until the privacy policy covers voice
+# The chat window a client agent answers in (agents/support_agent: "general" is the account manager, whoever the
+# client chose): the brain a spoken turn runs is that window's own.
+SPECIALIST_PERSONA = {"yoav": "google", "maya": "meta", "uri": "website", "lior": "media"}
+
+
+def open_clients() -> set:
+    """The client ids voice is open for. Unreadable = the default: a failed read never opens another client."""
+    raw = OPEN_CLIENTS_DEFAULT
+    try:
+        from core import admin_service
+        raw = admin_service.get_setting(OPEN_CLIENTS_SETTING, OPEN_CLIENTS_DEFAULT)
+    except Exception:
+        pass
+    out = set()
+    for part in str(raw if raw is not None else "").replace(";", ",").split(","):
+        if part.strip().isdigit():
+            out.add(int(part.strip()))
+    return out
+
+
+def open_for_client(client_id) -> bool:
+    try:
+        return int(client_id) in open_clients()
+    except (TypeError, ValueError):
+        return False
+
+
+def open_for(agent: str, client_id=None) -> bool:
+    """THE gate. Itzik: no client (the caller proved the admin session). A client agent: only an open client."""
+    spec = AGENTS.get(agent) or {}
+    if spec.get("audience") == "owner":
+        return client_id is None
+    if spec.get("audience") == "client":
+        return client_id is not None and open_for_client(client_id)
+    return False
+
+
+def persona_of(agent: str) -> str:
+    return SPECIALIST_PERSONA.get(agent, "general")
+
+
+def agent_for(client_id: int, persona: str) -> str:
+    """Which agent speaks in this client's chat window: decided HERE from the client's own record, never by the
+    page. "" for a window that has no agent."""
+    persona = str(persona or "general").strip()
+    for agent, window in SPECIALIST_PERSONA.items():
+        if window == persona:
+            return agent
+    if persona != "general":
+        return ""
+    from agents.client_agent import get_client
+    from core import manager_identity
+    key = manager_identity.key_for(get_client(int(client_id)) or {})
+    return key if key in AGENTS else manager_identity.DEFAULT_KEY
 
 # What the vendor's side may say BY ITSELF: the first line (in `AGENTS`) and these fixed bridges while our server
 # works. Fixed words, never generated (`use_llm_generated_message` stays off).
@@ -124,12 +191,18 @@ def redacted(body: dict) -> dict:
     return out
 
 
+def sync_all(dry_run: bool = False) -> dict:
+    """Every agent in the table, one after the other: {agent: its own answer}. One that failed does not stop the rest."""
+    return {agent: sync(agent, dry_run=dry_run) for agent in AGENTS}
+
+
 def sync(agent: str = "itzik", dry_run: bool = False) -> dict:
-    """Creates the vendor agent (or updates the one we created) from the template. Stage 1 agents only."""
+    """Creates the vendor agent (or updates the one we created) from the template. A vendor agent existing opens
+    nothing by itself: who may talk to it is `open_for`."""
     from core import elevenlabs_service, voice_session
     spec = AGENTS.get(agent)
-    if not spec or spec.get("stage") != 1:
-        return {"ok": False, "code": "ERR_VOICE_NOT_OPEN"}
+    if not spec:
+        return {"ok": False, "code": "ERR_VOICE_AGENT"}
     key = api_key()
     if not key:
         return {"ok": False, "code": "ERR_VOICE_NOT_CONFIGURED", "missing": KEY_ENV}
@@ -155,6 +228,6 @@ def status() -> dict:
         stored = _read()
     except Exception:
         pass
-    return {"key_set": bool(api_key()), "llm_url": public_url() + LLM_PATH,
-            "agents": {name: {"stage": spec["stage"], "set_up": bool((stored.get(name) or {}).get("agent_id")),
+    return {"key_set": bool(api_key()), "llm_url": public_url() + LLM_PATH, "open_clients": sorted(open_clients()),
+            "agents": {name: {"audience": spec["audience"], "set_up": bool((stored.get(name) or {}).get("agent_id")),
                               "synced_at": (stored.get(name) or {}).get("synced_at", "")} for name, spec in AGENTS.items()}}

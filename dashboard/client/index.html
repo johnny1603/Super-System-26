@@ -4137,6 +4137,17 @@ const DASH_I18N = {
   tier_yours: { he:'החבילה שלך', en:'Your package', fr:'Votre formule', ar:'باقتك', ru:'Ваш пакет' },
   chat_available: { he:'זמין עכשיו', en:'Available now', fr:'Disponible', ar:'متاح الآن', ru:'На связи' },
   new_chat: { he:'שיחה חדשה', en:'New chat', fr:'Nouvelle discussion', ar:'محادثة جديدة', ru:'Новый чат' },
+  // Voice with the agents (assets/agent-voice.js): drawn only for a client the server opened it for
+  vc_start: { he:'שיחה קולית', en:'Voice conversation', fr:'Conversation vocale', ar:'محادثة صوتية', ru:'Голосовой разговор' },
+  vc_end: { he:'סיום השיחה הקולית', en:'End the voice conversation', fr:'Terminer la conversation vocale', ar:'إنهاء المحادثة الصوتية', ru:'Завершить голосовой разговор' },
+  vc_connecting: { he:'מתחבר…', en:'Connecting…', fr:'Connexion…', ar:'جارٍ الاتصال…', ru:'Соединение…' },
+  vc_listening: { he:'מקשיב… אישורים נשארים בכתב, בכרטיס שבצ\'אט.', en:'Listening… approvals stay in writing, on the card in the chat.', fr:'J\'écoute… les validations restent écrites, sur la carte du chat.', ar:'أستمع… الموافقات تبقى كتابةً، على البطاقة في المحادثة.', ru:'Слушаю… одобрения остаются письменными, на карточке в чате.' },
+  vc_speaking: { he:'מדבר…', en:'Speaking…', fr:'Je parle…', ar:'يتحدث…', ru:'Говорю…' },
+  vc_failed: { he:'השיחה הקולית לא זמינה כרגע. אפשר להמשיך כאן בכתב.', en:'The voice conversation is not available right now. You can carry on here in writing.', fr:'La conversation vocale n\'est pas disponible pour le moment. Vous pouvez continuer ici par écrit.', ar:'المحادثة الصوتية غير متاحة الآن. يمكنكم المتابعة هنا كتابةً.', ru:'Голосовой разговор сейчас недоступен. Можно продолжить здесь письменно.' },
+  vc_mic: { he:'אין גישה למיקרופון. אפשר לאשר אותה בהגדרות האתר בדפדפן, או להמשיך בכתב.', en:'No access to the microphone. You can allow it in the browser\'s site settings, or carry on in writing.', fr:'Pas d\'accès au micro. Vous pouvez l\'autoriser dans les réglages du site, ou continuer par écrit.', ar:'لا يوجد وصول إلى الميكروفون. يمكنكم السماح به من إعدادات الموقع في المتصفح، أو المتابعة كتابةً.', ru:'Нет доступа к микрофону. Его можно разрешить в настройках сайта в браузере или продолжить письменно.' },
+  vc_cap: { he:'הגענו לזמן השיחה הקולית של היום. אפשר להמשיך כאן בכתב.', en:'Today\'s voice conversation time is used up. You can carry on here in writing.', fr:'Le temps de conversation vocale du jour est écoulé. Vous pouvez continuer ici par écrit.', ar:'انتهى وقت المحادثة الصوتية لليوم. يمكنكم المتابعة هنا كتابةً.', ru:'Время голосового разговора на сегодня закончилось. Можно продолжить здесь письменно.' },
+  vc_not_now: { he:'קודם מסיימים את שיחת האיפיון כאן בכתב, ואז אפשר לדבר.', en:'First we finish the characterization conversation here in writing, then we can talk.', fr:'Terminons d\'abord la conversation de cadrage ici par écrit, puis nous pourrons parler.', ar:'ننهي أولًا محادثة التعريف هنا كتابةً، ثم يمكننا التحدث.', ru:'Сначала закончим разговор-знакомство здесь письменно, потом можно говорить.' },
+  vc_read: { he:'הקראה', en:'Read aloud', fr:'Lire à voix haute', ar:'قراءة بصوت', ru:'Прочитать вслух' },
   chat_download: { he:'הורדת השיחה', en:'Download conversation', fr:'Télécharger la conversation', ar:'تنزيل المحادثة', ru:'Скачать беседу' },
   chat_minimize: { he:'מזעור', en:'Minimize', fr:'Réduire', ar:'تصغير', ru:'Свернуть' },
   chat_close: { he:'סגירה', en:'Close', fr:'Fermer', ar:'إغلاق', ru:'Закрыть' },
@@ -7200,6 +7211,7 @@ function buildWindow(id) {
     });
   }
   head.querySelector('[data-act="dl"]').onclick = () => downloadWindowConversation(id);
+  if (typeof addVoiceCall === 'function') addVoiceCall(id, head);
   head.querySelector('[data-act="new"]').onclick = () => newChatInWindow(id);
   const brandBtnInChat = head.querySelector('[data-act="brand"]');
   if (brandBtnInChat) brandBtnInChat.onclick = () => openBrandStudio(brandBtnInChat);
@@ -7729,8 +7741,73 @@ function wireWindowClickFocus(id, root) {
 // Minimise / restore are ONE class toggle on the window itself: the window's
 // insides hide and its standing figure shows, in place (CSS). Nothing is
 // built, moved or removed here, and the row's order is untouched.
-function minimizeWindow(id) {
+// ─── Voice with the agents (assets/agent-voice.js, docs/VOICE.md) ────────────
+// OPEN PER CLIENT, decided by the server (core/voice_agents.open_for): until GET /api/client/voice/status says so,
+// nothing is drawn and the script is not even requested. The page never names a client or an agent - only the window.
+// Nothing is approved by voice: a card an agent opens waits in the chat, with its button.
+let AGENT_VOICE = false;
+async function initAgentVoice() {
+  try {
+    const r = await fetch('/api/client/voice/status', { credentials: 'same-origin' });
+    const d = await r.json();
+    if (!(d && d.success && d.data && d.data.open)) return;
+    await new Promise((ok, bad) => {
+      const s = document.createElement('script'); s.src = '/assets/agent-voice.js'; s.onload = ok; s.onerror = bad;
+      document.head.appendChild(s);
+    });
+    AGENT_VOICE = true;
+    Object.keys(CHAT_WINDOWS).forEach(id => {
+      const w = CHAT_WINDOWS[id];
+      addVoiceCall(id, w.root.querySelector('.cw-head'));
+      w.msgsEl.querySelectorAll(':scope > .support-msg.bot').forEach(addReadAloud);
+    });
+  } catch (e) { /* closed: nothing is drawn */ }
+}
+function addVoiceCall(id, head) {
+  if (!AGENT_VOICE || !head || head.querySelector('[data-act="talk"]')) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'cw-btn cw-brand'; b.dataset.act = 'talk';
+  const label = () => {
+    const on = uallakAgentVoice.live() === id;
+    b.textContent = on ? '⏹' : '🎙';
+    b.title = uallakI18n.t(on ? 'vc_end' : 'vc_start'); b.setAttribute('aria-label', b.title);
+  };
+  label();
+  b.onclick = () => toggleVoiceCall(id, b, label);
+  head.insertBefore(b, head.querySelector('[data-act="dl"]'));
+}
+async function toggleVoiceCall(id, b, label) {
+  const V = uallakAgentVoice, w = CHAT_WINDOWS[id];
+  if (!w) return;
+  if (V.live()) { await V.stop(); return; }
   voiceStop();
+  b.disabled = true;
+  const note = appendMsg(w.msgsEl, uallakI18n.t('vc_connecting'), 'bot typing');
+  const errors = { mic: 'vc_mic', ERR_VOICE_DAILY_CAP: 'vc_cap', ERR_VOICE_NOT_NOW: 'vc_not_now' };
+  await V.start({
+    persona: id,
+    onState: s => { note.textContent = uallakI18n.t(s === 'speaking' ? 'vc_speaking' : 'vc_listening'); label(); b.disabled = false; },
+    onMessage: (who, text) => { appendMsg(w.msgsEl, text, who === 'user' ? 'user' : 'bot'); w.msgsEl.appendChild(note); },
+    onEnd: err => {
+      note.remove(); label(); b.disabled = false;
+      if (err) appendMsg(w.msgsEl, uallakI18n.t(errors[err] || 'vc_failed'), 'bot');
+      else if (CHAT_WINDOWS[id]) CHAT_WINDOWS[id].historyLoaded = loadWindowHistory(id);   // the record, as the server stored it
+    },
+  });
+}
+// 🔊 under a message of the agent: the page sends a fingerprint of the message, the server reads its own stored text
+function addReadAloud(msg) {
+  if (!AGENT_VOICE || !msg || !msg._raw || msg.dataset.role === 'intro' || msg.querySelector(':scope > .cw-say')) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'cw-say'; b.textContent = '🔊 ' + uallakI18n.t('vc_read');
+  b.onclick = () => { const win = msg.closest('.chat-window'); if (win) uallakAgentVoice.speak(win.dataset.persona, msg._raw, b); };
+  msg.appendChild(b);
+}
+function endVoiceCallOf(id) { if (window.uallakAgentVoice && uallakAgentVoice.live() === id) uallakAgentVoice.stop(); }
+initAgentVoice();
+
+function minimizeWindow(id) {
+  voiceStop(); if (typeof endVoiceCallOf === 'function') endVoiceCallOf(id);
   const w = CHAT_WINDOWS[id]; if (!w) return;
   w.minimized = true; w.root.classList.add('minimized');
   saveChatRow();
@@ -7743,7 +7820,7 @@ function restoreWindow(id) {
 }
 function closeAgentWindow(id) {
   const w = CHAT_WINDOWS[id]; if (!w) return;
-  voiceStop(); delete VOICE_HANDLES[id];
+  voiceStop(); delete VOICE_HANDLES[id]; if (typeof endVoiceCallOf === 'function') endVoiceCallOf(id);
   w.root.remove(); delete CHAT_WINDOWS[id]; renderLauncher();
   CHAT_ROW = CHAT_ROW.filter(x => x !== id);
   applyChatRow();
@@ -7939,6 +8016,7 @@ function appendMsg(msgsEl, text, cls, at) {
   msgsEl.appendChild(msg);
   if (!/\btyping\b/.test(cls || '')) {
     stampMsg(msg, at || new Date());
+    if (/\bbot\b/.test(cls || '')) { msg._raw = text; if (typeof addReadAloud === 'function') addReadAloud(msg); }   // read-aloud: only where voice is open
     paintChatDays(msgsEl);
     keepCardsLast(msgsEl);   // a card still waiting for the client stays under the newest message
   }

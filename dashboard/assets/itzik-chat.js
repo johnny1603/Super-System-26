@@ -885,7 +885,7 @@
   // The server mints the signed address and OUR token after the admin check; this page only carries them. What is
   // shown while talking is a live view - the RECORD is the server's, and the log is reloaded from it at the end.
   // Voice approves nothing: a card he opens waits here, in writing.
-  const VOICE_SDK = '/assets/vendor/elevenlabs-client.iife.js';
+  const VOICE_SDK = '/assets/vendor/voice-sdk.iife.js';
   let voice = null, sdkLoading = null;
   const TALK_OFF = '🎙 שיחה', TALK_ON = '⏹ סיום';
   function loadVoiceSdk() {

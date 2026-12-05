@@ -85,6 +85,9 @@ DEFAULT_SETTINGS = {
     # the owner (0 = not set: money is then shown only where the vendor's own record gives it). The two models:
     # empty = the read-aloud default in code / the vendor's own default for conversation agents.
     "voice_daily_minutes_cap": 60,
+    # The clients the seven client agents may be talked to / read aloud for (comma-separated ids). 27 = the owner's
+    # own test account. Nobody else until the privacy policy covers voice (core/voice_agents.open_for).
+    "voice_open_client_ids": "27",
     "voice_usd_per_credit": 0,
     "voice_tts_model": "",
     "voice_agent_tts_model": "",

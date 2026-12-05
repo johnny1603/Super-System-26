@@ -1453,8 +1453,13 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   OUR token minted in `voice_session.start` after the admin check (the page names nothing); the vendor's call needs the
   header secret AND the token (`authorize`, fails closed). VOICE APPROVES NOTHING: write is capped to read, no draft
   submit/cancel, no continue. One record: turns are stored by the agent's own entry point (`meta.voice`). One template
-  for every vendor agent (`core/voice_agents.config`; client agents are `stage: 2` and CLOSED until the privacy policy
-  covers voice - do not open them). `core/voice_meter`: conversations + the read-aloud button (`/api/admin/operator/speak`,
+  for every vendor agent (`core/voice_agents.config`). **THE GATE IS PER CLIENT (2026-12-06):** all eight agents have a voice;
+  `voice_agents.open_for` is the one gate - Itzik = admin session only, the seven client agents ONLY for a client id in the
+  admin setting `voice_open_client_ids` (default 27, the owner's test account). Do not open another client until the privacy
+  policy covers voice. Client routes `/api/client/voice/{status,start,end,speak}` take the client from the SESSION and the
+  agent from the client's record; a spoken turn is the chat's own `_client_chat_turn` under `core/voice_mode`, where
+  `agent_actions.decide` refuses, a spoken yes is never the click and a runs-on-ask action stays a card. Read-aloud sends a
+  digest of the message, never words. Page: `dashboard/assets/agent-voice.js`, loaded only when status says open. `core/voice_meter`: conversations + the read-aloud button (`/api/admin/operator/speak`,
   message id only, content cache) metered in the `voice` bucket; figures are the vendor's own or "not measured".
   Scripts: `set_elevenlabs_agents_key.sh`, `voice_setup.sh`, `voice_report.sh`. `tests/test_voice.py`.
 - `core/export_service.py` — .xlsx written with stdlib `zipfile` (no openpyxl), a

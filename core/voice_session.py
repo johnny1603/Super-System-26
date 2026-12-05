@@ -18,8 +18,10 @@ WHAT MUST HOLD (each is enforced here, not in a prompt):
   (an internal safety valve, said only when hit).
 - METERED from the first version: every conversation and every read-aloud is a cost row (`core/voice_meter`).
 
-STAGE 1 = Itzik (the owner's operator, admin session only). The client agents are in `core/voice_agents.AGENTS` with
-their voices but `stage: 2`: nothing can mint a session for them until the privacy policy covers voice.
+WHO MAY TALK: `core/voice_agents.open_for` - Itzik for the owner (admin session, no client); the seven client agents
+only for a client the owner opened (`voice_open_client_ids`, default 27: his own test account). The gate is per
+CLIENT; every other client stays closed until the privacy policy covers voice. A client agent's brain is its own
+chat window's whole turn (`set_client_brain`: the same guards, the same history), run under `core/voice_mode`.
 
 NEVER RUN LIVE. What the vendor documents and what we only assume is listed in docs/VOICE.md.
 """
@@ -183,13 +185,14 @@ def daily_cap_minutes() -> int:
 
 def start(agent: str, who: str, client_id=None) -> dict:
     """Mints ONE conversation: {"signed_url", "token", "session", "max_seconds", "first_message"}.
-    The caller has already proven the session (admin for Itzik). Raises VoiceError by name."""
+    The caller has already proven the session (admin for Itzik, the client's own session for a client agent) and
+    passes the client id IT read from that session. Raises VoiceError by name."""
     from core import voice_agents, voice_meter
     spec = voice_agents.AGENTS.get(agent)
     if not spec:
         raise VoiceError("ERR_VOICE_AGENT")
-    if spec.get("stage") != 1:
-        raise VoiceError("ERR_VOICE_NOT_OPEN", "stage 2 waits for the privacy policy")
+    if not voice_agents.open_for(agent, client_id):
+        raise VoiceError("ERR_VOICE_NOT_OPEN", "voice is not open for this client")
     key = voice_agents.api_key()
     if not key:
         raise VoiceError("ERR_VOICE_NOT_CONFIGURED", voice_agents.KEY_ENV)
@@ -236,12 +239,27 @@ def end(sid: str, who: str, conversation_id: str = "") -> dict:
 
 # ─── The brain (one entry point per agent; a seam for the tests) ─────────────
 
+_client_brain = None              # set by the server: the client chat's own turn (core/api_server._voice_client_brain)
+
+
+def set_client_brain(fn):
+    """The client agents' brain is the chat endpoint's whole turn - guards, storing, the reply checks. It lives with
+    the endpoint, so the server hands it in at start-up instead of this module reaching into it."""
+    global _client_brain
+    _client_brain = fn
+
+
 def _brain(agent: str, text: str, who: str, client_id) -> dict:
-    """{"reply", "cards"} from the REAL agent. Stage 1: Itzik. The agent's own entry point stores the turn."""
+    """{"reply", "cards"} from the REAL agent. The agent's own entry point stores the turn."""
+    from core import voice_agents
     if agent == "itzik":
         from core import operator_agent
         return operator_agent.ask(text, who, voice=True)
-    raise VoiceError("ERR_VOICE_NOT_OPEN")
+    if not voice_agents.open_for(agent, client_id) or _client_brain is None:      # asked again on every turn
+        raise VoiceError("ERR_VOICE_NOT_OPEN")
+    from core import voice_mode
+    with voice_mode.on():
+        return _client_brain(int(client_id), voice_agents.persona_of(agent), text)
 
 
 def _brain_note(agent: str, line: str, who: str, client_id):
@@ -249,6 +267,40 @@ def _brain_note(agent: str, line: str, who: str, client_id):
     if agent == "itzik":
         from core import operator_agent
         operator_agent.voice_note(line)
+        return
+    if client_id is None:
+        return
+    from agents.client_agent import log_communication
+    from agents.support_agent import persona_channel
+    from core import characterization_hold, voice_agents
+    with characterization_hold.passing():
+        log_communication(int(client_id), "outbound", persona_channel(voice_agents.persona_of(agent)), line)
+
+
+def digest(text: str) -> str:
+    """How the page names ONE of the client's own stored messages without sending its words: the SHA-256 of the
+    text with its whitespace collapsed (the page computes the same over what it was given)."""
+    return hashlib.sha256(" ".join(str(text or "").split()).encode("utf-8")).hexdigest()
+
+
+def _client_messages(client_id: int, persona: str) -> list:
+    """The last messages of ONE client in ONE chat window, newest first. A seam for the tests."""
+    from agents.client_agent import get_communications
+    from agents.support_agent import persona_channel
+    return get_communications(int(client_id), limit=80, channel=persona_channel(persona)) or []
+
+
+def client_message_text(client_id: int, persona: str, wanted: str) -> str:
+    """The stored text of the agent's message the client asked to hear, "" when it is not one of the last messages
+    we wrote to this client in this window. The words that are read are OURS, from the record."""
+    wanted = re.sub(r"[^0-9a-f]", "", str(wanted or "").lower())
+    if len(wanted) != 64:
+        return ""
+    for row in _client_messages(client_id, persona):
+        content = row.get("content") or ""
+        if row.get("direction") == "outbound" and hmac.compare_digest(digest(content), wanted):
+            return re.sub(r"\[\[go:[a-z_]+\]\]", " ", content)
+    return ""
 
 
 def spoken(reply: str, cards=None) -> str:

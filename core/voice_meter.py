@@ -182,7 +182,7 @@ def speak(agent: str, text: str, client_id=None) -> bytes:
     spec = voice_agents.AGENTS.get(agent)
     if not spec:
         raise voice_session.VoiceError("ERR_VOICE_AGENT")
-    if spec.get("stage") != 1:
+    if not voice_agents.open_for(agent, client_id):           # per client: the same gate as a conversation
         raise voice_session.VoiceError("ERR_VOICE_NOT_OPEN")
     text = voice_session.spoken(text)[:SPEAK_MAX_CHARS]
     if not text:

@@ -6614,7 +6614,9 @@ def _propose_now(client_id: int, origin: str, persona: str, raw, state: dict = N
     status = "proposed" if approver == actor else "awaiting_staff"
     # runs_on_ask (generate_character_poses): the client's own request IS the
     # yes — stored as running, decided by the client, and started now
-    on_ask = bool(spec.get("runs_on_ask")) and actor == "client" and approver == "client"
+    from core import voice_mode
+    # ...except by VOICE: a spoken ask is never the yes - the card is stored and waits in writing
+    on_ask = bool(spec.get("runs_on_ask")) and actor == "client" and approver == "client" and not voice_mode.active()
     # IN_PACKAGE: reading, measuring, researching and preparing are inside what the client
     # bought — done and reported, never asked for. Stored as running (started by the system)
     in_package = (name in IN_PACKAGE and actor == "client" and approver == "client"
@@ -6765,6 +6767,11 @@ def decide(proposal_id: int, actor: str, actor_client_id: int, decision: str,
         return _refuse("bad_actor", 403)
     if decision not in ("approve", "cancel", "stop"):
         return _refuse("bad_decision")
+    from core import voice_mode
+    if voice_mode.active():
+        # THE FLOOR: whatever a voice turn's code or model tried, nothing is decided by a spoken word
+        _log(f"proposal {proposal_id}: a decision ({decision}) was attempted inside a voice turn - refused", severity="WARNING")
+        return _refuse("not_by_voice", 403)
     try:
         row = _get(proposal_id)
     except Exception as e:

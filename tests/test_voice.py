@@ -18,6 +18,9 @@ if not hasattr(_httpx, "Response"):
 
 from core import elevenlabs_service, voice_agents, voice_meter, voice_session as vs   # noqa: E402
 
+REAL_BRAIN = vs._brain                    # the tests below replace the seam; this is the function itself
+sys.modules.setdefault("supabase", types.SimpleNamespace(create_client=lambda *a, **k: None))
+
 
 def _src(*parts) -> str:
     with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
@@ -105,11 +108,113 @@ class Identity(Base):
             vs.authorize(vs.llm_secret(), {"elevenlabs_extra_body": {"token": vs.make_token(started["session"], "itzik", 27, time.time() + 60)}})
         self.assertEqual(vs.authorize(vs.llm_secret(), {"custom_llm_extra_body": {"token": started["token"]}})[0], started["session"])
 
-    def test_only_stage_one_opens_and_only_when_set_up(self):
-        for agent in ("johnny", "nissim", "elinor", "uri", "yoav", "maya", "lior"):
+    def test_the_gate_is_per_client_and_only_client_27_is_open(self):
+        # THE OWNER, 2026-12-06: all eight agents have a voice; a client agent opens ONLY for an open client
+        clients = ("johnny", "nissim", "elinor", "uri", "yoav", "maya", "lior")
+        self.assertEqual(voice_agents.open_clients(), {27})
+        self.assertEqual(voice_agents.OPEN_CLIENTS_DEFAULT, "27")
+        for agent in clients:
+            self.assertTrue(voice_agents.open_for(agent, 27), agent)
+            for other in (None, 0, 1, 26, 28, "27x"):
+                self.assertFalse(voice_agents.open_for(agent, other), (agent, other))
+            for closed in (28, None):
+                with self.assertRaises(vs.VoiceError) as e:
+                    vs.start(agent, "client:28", client_id=closed)
+                self.assertEqual(e.exception.code, "ERR_VOICE_NOT_OPEN")                     # the privacy policy first
             with self.assertRaises(vs.VoiceError) as e:
-                vs.start(agent, "admin-1", client_id=27)
-            self.assertEqual(e.exception.code, "ERR_VOICE_NOT_OPEN")                         # the privacy policy first
+                vs.start(agent, "client:27", client_id=27)
+            self.assertEqual(e.exception.code, "ERR_VOICE_NOT_SET_UP")                       # past the gate: its vendor agent is next
+        # Itzik is the owner's: never inside a client's account, whichever client
+        self.assertTrue(voice_agents.open_for("itzik", None))
+        self.assertFalse(voice_agents.open_for("itzik", 27))
+        self.assertFalse(voice_agents.open_for("nobody", 27))
+        # the setting decides, and an unreadable or empty one never opens anybody else
+        saved = voice_agents.open_clients
+        try:
+            from core import admin_service
+            real = admin_service.get_setting
+            admin_service.get_setting = lambda key, default=None: "27, 31" if key == voice_agents.OPEN_CLIENTS_SETTING else real(key, default)
+            self.assertEqual(voice_agents.open_clients(), {27, 31})
+            admin_service.get_setting = lambda key, default=None: "" if key == voice_agents.OPEN_CLIENTS_SETTING else real(key, default)
+            self.assertEqual(voice_agents.open_clients(), set())
+            self.assertFalse(voice_agents.open_for("maya", 27))
+        finally:
+            admin_service.get_setting = real
+            voice_agents.open_clients = saved
+
+    def test_which_agent_speaks_in_a_window_is_decided_by_the_server(self):
+        import agents.client_agent as ca
+        from core import manager_identity
+        saved = ca.get_client
+        try:
+            ca.get_client = lambda cid: {"id": cid, "manager_key": "elinor"}
+            key = manager_identity.key_for(ca.get_client(27))
+            self.assertEqual(voice_agents.agent_for(27, "general"), key)
+            self.assertEqual([voice_agents.agent_for(27, p) for p in ("google", "meta", "website", "media")],
+                             ["yoav", "maya", "uri", "lior"])
+            self.assertEqual(voice_agents.agent_for(27, "itzik"), "")
+            self.assertEqual({voice_agents.persona_of(a) for a in ("johnny", "nissim", "elinor")}, {"general"})
+        finally:
+            ca.get_client = saved
+        api = _src("core", "api_server.py")
+        block = api.split("# ─── Voice for the CLIENT agents", 1)[1].split("def _voice_llm", 1)[0]
+        self.assertNotIn("client_id: int =", block)                                          # no client id in any request body
+        self.assertNotIn("agent: str", block.split("class ClientVoiceStartRequest", 1)[1].split("def _client_voice(", 1)[0])
+        self.assertEqual(block.count("client_id = _require_session(request)"), 3)            # the client is the session's
+        self.assertIn("voice_agents.open_for_client(client_id)", block)
+
+    def test_a_client_agents_turn_is_its_own_chat_turn_and_decides_nothing(self):
+        from core import agent_actions, chat_approval, voice_mode
+        heard = []
+        saved = vs._client_brain
+        self.store[voice_agents.STORE]["maya"] = {"agent_id": "agent_maya"}
+        try:
+            vs.set_client_brain(lambda cid, persona, text: heard.append((cid, persona, text, voice_mode.active())) or
+                                {"reply": "יש 3 פוסטים השבוע.", "cards": []})
+            out = REAL_BRAIN("maya", "מה מתוכנן השבוע?", "client:27", 27)
+            self.assertEqual(heard, [(27, "meta", "מה מתוכנן השבוע?", True)])                 # her own window, under voice mode
+            self.assertEqual(out["reply"], "יש 3 פוסטים השבוע.")
+            self.assertFalse(voice_mode.active())
+            with self.assertRaises(vs.VoiceError):
+                REAL_BRAIN("maya", "שלום", "client:28", 28)                                   # asked again on every turn
+        finally:
+            vs.set_client_brain(saved)
+        with voice_mode.on():
+            # the floor: the click's own function refuses, whatever tried
+            self.assertEqual(agent_actions.decide(1, "client", 27, "approve").get("code"), "not_by_voice")
+            self.assertEqual(chat_approval.fast_turn(27, "general", "מאשר", None, "he"), {})
+            said = chat_approval.decide_from_chat(27, "general", "approve", None, None, "he")
+            self.assertEqual(said, {"reply": voice_mode.in_writing("he")})
+            self.assertIn("voice_conversation", voice_mode.for_model())
+        self.assertEqual(voice_mode.for_model(), {})
+        for lang in ("he", "en", "fr", "ar", "ru"):
+            self.assertTrue(voice_mode.IN_WRITING[lang])
+        self.assertIn("and not voice_mode.active()", _src("core", "agent_actions.py"))       # a spoken ask is never the yes
+        self.assertIn("payload.update(voice_mode.for_model())", _src("agents", "support_agent.py"))
+
+    def test_read_aloud_names_a_stored_message_and_never_sends_words(self):
+        saved = vs._client_messages
+        rows = [{"direction": "outbound", "content": "הדוח  מוכן.\nהוא מחכה לכם. [[go:organic_report]]"},
+                {"direction": "inbound", "content": "תודה"}]
+        try:
+            vs._client_messages = lambda cid, persona: rows if (cid, persona) == (27, "website") else []
+            wanted = vs.digest("הדוח מוכן. הוא מחכה לכם. [[go:organic_report]]")              # whitespace does not matter
+            text = vs.client_message_text(27, "website", wanted)
+            self.assertTrue(text.startswith("הדוח"))
+            self.assertNotIn("[[go:", text)                                                  # the way there is not read aloud
+            self.assertEqual(vs.client_message_text(27, "website", vs.digest("תודה")), "")   # his own message is not ours to read
+            self.assertEqual(vs.client_message_text(28, "website", wanted), "")              # another client's window: nothing
+            self.assertEqual(vs.client_message_text(27, "meta", wanted), "")                 # another window of his own: nothing
+            self.assertEqual(vs.client_message_text(27, "website", "not-a-digest"), "")
+        finally:
+            vs._client_messages = saved
+        page = _src("dashboard", "assets", "agent-voice.js")
+        self.assertIn("body: JSON.stringify({ persona: persona, digest: await digest(text) })", page)
+        self.assertIn("post('/start', { persona: opts.persona })", page)
+        for word in ("client_id", "agentId", "agent:"):
+            self.assertNotIn(word, page)
+
+    def test_itzik_opens_only_when_set_up(self):
         self.store[voice_agents.STORE] = {}
         with self.assertRaises(vs.VoiceError) as e:
             self._open()
@@ -214,7 +319,13 @@ class OneBrain(Base):
             "itzik": "gO1BelrHumqvhEQhR5eo", "johnny": "rnJHph3Xoi3TM0HQ6D3C", "nissim": "3127MrgX9FYDd2e8R2aa",
             "elinor": "Dedwlgg5dKEIOUaCKC3l", "uri": "TjmbECNKhs6TWi6qkDNQ", "yoav": "FKpFOSrbMaCTBKeQXMGM",
             "maya": "D8QJ2omN9dwWjqKcr2tO", "lior": "viKUfvi5zuqFykR2CBa8"})
-        self.assertEqual([a for a, s in voice_agents.AGENTS.items() if s["stage"] == 1], ["itzik"])
+        self.assertEqual([a for a, s in voice_agents.AGENTS.items() if s["audience"] == "owner"], ["itzik"])
+        self.assertEqual({s["audience"] for a, s in voice_agents.AGENTS.items() if a != "itzik"}, {"client"})
+        for agent in voice_agents.AGENTS:                                                    # ONE template: same shape for all eight
+            one = voice_agents.config(agent)
+            self.assertEqual(one["conversation_config"]["agent"]["prompt"]["tool_ids"], [])
+            self.assertEqual(one["conversation_config"]["agent"]["prompt"]["llm"], "custom-llm")
+            self.assertFalse(one["platform_settings"]["privacy"]["record_voice"])
 
 
 class VoiceApprovesNothing(unittest.TestCase):
@@ -245,13 +356,21 @@ class VoiceApprovesNothing(unittest.TestCase):
         self.assertIn("parts.log.textContent = ''; lastDay = ''; await loadHistory();", voice)             # the record is the server's
         speak = js.split("// ─── Read aloud", 1)[1].split("// ─── A real conversation", 1)[0]
         self.assertIn("body: JSON.stringify({ message_id: id })", speak)
-        self.assertTrue(os.path.exists(os.path.join(ROOT, "dashboard", "assets", "vendor", "elevenlabs-client.iife.js")))
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "dashboard", "assets", "vendor", "voice-sdk.iife.js")))
         self.assertNotIn("cdn.", js)                                                          # served by us
 
-    def test_no_client_page_has_it_yet(self):
+    def test_the_client_page_draws_nothing_until_the_server_says_open(self):
         client = _src("dashboard", "client", "index.html")
-        for word in ("elevenlabs-client", "/voice/start", "/api/voice/"):
-            self.assertNotIn(word, client)
+        block = client.split("// ─── Voice with the agents", 1)[1].split("function minimizeWindow", 1)[0]
+        self.assertIn("let AGENT_VOICE = false;", block)
+        self.assertIn("if (!(d && d.success && d.data && d.data.open)) return;", block)      # closed: not even the script
+        self.assertLess(block.index("d.data.open)) return;"), block.index("/assets/agent-voice.js"))
+        for fn in ("function addVoiceCall(id, head) {\n  if (!AGENT_VOICE", "function addReadAloud(msg) {\n  if (!AGENT_VOICE"):
+            self.assertIn(fn, block)
+        for word in ("voice-sdk", "/api/voice/", "client_id", "signed_url"):
+            self.assertNotIn(word, client)                                                   # the page never mints or names anything
+        api = _src("core", "api_server.py")
+        self.assertIn("opened = _admin_view_client(request) is None and voice_agents.open_for_client(client_id)", api)
 
 
 class Metered(Base):
@@ -320,8 +439,15 @@ class Metered(Base):
         self.assertEqual((read["requests"], read["from_cache"], read["characters_read"], read["characters_sent"]), (3, 1, 1500, 1000))
         self.assertEqual(read["credits_per_1000_chars_without_cache"], 1000.0)
         self.assertEqual(read["credits_per_1000_chars_with_cache"], 666.67)
-        with self.assertRaises(vs.VoiceError):
-            voice_meter.speak("maya", "שלום", client_id=27)                                  # stage 2: not before the policy
+        for closed in (28, None):
+            with self.assertRaises(vs.VoiceError) as e:
+                voice_meter.speak("maya", "שלום", client_id=closed)                          # another client: not before the policy
+            self.assertEqual(e.exception.code, "ERR_VOICE_NOT_OPEN")
+        with self.assertRaises(vs.VoiceError) as e:
+            voice_meter.speak("itzik", "שלום", client_id=27)                                 # Itzik never speaks inside a client's account
+        self.assertEqual(e.exception.code, "ERR_VOICE_NOT_OPEN")
+        self.assertEqual(voice_meter.speak("maya", "שלום", client_id=27), b"mp3")            # the open client, in her own voice
+        self.assertEqual(sent[-1][0], "D8QJ2omN9dwWjqKcr2tO")
 
     def test_voice_has_its_own_cost_bucket_and_settings(self):
         costs = _src("core", "cost_tracker.py")

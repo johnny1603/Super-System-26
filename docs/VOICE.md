@@ -90,3 +90,28 @@ Assumed, the first live run decides:
 - The policy will have to say: voice audio and its transcript are sent to a voice vendor for processing; what that
   vendor keeps and for how long; that the transcript is stored in the chat history with us; that no approval is
   taken by voice; and that read-aloud sends the message text to the same vendor.
+
+## The client agents: open per client (2026-12-06, NEVER RUN LIVE)
+
+All eight agents have a voice. Who may talk is decided per CLIENT, in one place: `core/voice_agents.open_for`.
+
+- Itzik: the owner, admin session only, never inside a client's account.
+- Johnny, Nissim, Elinor, Uri, Yoav, Maya, Lior: only for a client whose id is in the admin setting
+  `voice_open_client_ids`. Default `27` (the owner's own test account). Every other client is closed until the
+  privacy policy covers voice. An unreadable setting falls back to the default; it never opens anybody else.
+- Change the list: `bash scripts/voice_setup.sh open 27` (comma-separated ids).
+- Create the seven vendor agents: `bash scripts/voice_setup.sh all` (dry run), then `bash scripts/voice_setup.sh all run`.
+  A vendor agent existing opens nothing.
+
+What the page may do: `GET /api/client/voice/status` says open or not. Closed = nothing is drawn and
+`/assets/agent-voice.js` is not requested. The page sends only the chat window it is in; the client comes from the
+session and the agent from the client's own record (`voice_agents.agent_for`). Staff viewing as the client get nothing.
+
+One brain: a spoken turn is the chat endpoint's own turn (`_client_chat_turn`), with the same guards and the same
+history, run under `core/voice_mode`. Nothing is decided by voice, enforced in code: `agent_actions.decide` refuses
+(`not_by_voice`), `chat_approval.fast_turn` never reads a spoken yes as the click, `decide_from_chat` answers with the
+fixed line, and a runs-on-ask action stays a card that waits in writing. In-package research still starts by itself.
+Voice does not open on the manager's window while the deep characterization is running.
+
+Read aloud: the page sends the SHA-256 of the message text; the server finds its own stored message in that client's
+window and reads that. The page never supplies the words. Metered like Itzik's (`voice_meter`, content cache).

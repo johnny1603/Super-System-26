@@ -8999,6 +8999,7 @@ class SpeakRequest(BaseModel):
 class VoiceSetupRequest(BaseModel):
     dry_run: bool = True
     settings: dict = {}
+    agent: str = "itzik"      # one agent of core/voice_agents.AGENTS, or "all"
 
 def _voice_error(e) -> HTTPException:
     return HTTPException(status_code=409, detail={"code": e.code, "detail": getattr(e, "detail", "")})
@@ -9053,14 +9054,110 @@ def admin_voice_setup(req: VoiceSetupRequest):
     # scripts/voice_setup.sh: builds / updates the vendor-side voice agent from THE template (dry run by default),
     # and sets the voice settings named in core/admin_service (nothing else is writable here)
     from core import admin_service, voice_agents
-    allowed = ("voice_daily_minutes_cap", "voice_usd_per_credit", "voice_tts_model", "voice_agent_tts_model")
+    allowed = ("voice_daily_minutes_cap", "voice_usd_per_credit", "voice_tts_model", "voice_agent_tts_model",
+               "voice_open_client_ids")
     changes = {k: v for k, v in (req.settings or {}).items() if k in allowed}
     if changes:
         admin_service.update_settings(changes)
         for key in changes:
             admin_service._setting_cache.pop(key, None)
-    return {"success": True, "data": {"settings_saved": sorted(changes), "sync": voice_agents.sync("itzik", dry_run=bool(req.dry_run)),
+    agent = str(req.agent or "itzik").strip().lower()
+    if agent == "all":
+        every = voice_agents.sync_all(dry_run=bool(req.dry_run))
+        return {"success": True, "data": {"settings_saved": sorted(changes), "sync_all": every, "status": voice_agents.status()}}
+    return {"success": True, "data": {"settings_saved": sorted(changes), "sync": voice_agents.sync(agent, dry_run=bool(req.dry_run)),
                                       "status": voice_agents.status()}}
+
+
+# ─── Voice for the CLIENT agents (core/voice_agents.open_for: per client, default client 27 only) ───
+# Never trust a client id or an agent named by the page: the client is the SESSION's, and which agent speaks in a
+# window is read from the client's own record. A closed client is answered like a missing feature.
+
+class ClientVoiceStartRequest(BaseModel):
+    persona: str = "general"
+
+class ClientSpeakRequest(BaseModel):
+    persona: str = "general"
+    digest: str = ""          # names one of OUR stored messages to this client; the words are read from the record
+
+def _client_voice(request: Request, persona: str):
+    client_id = _require_session(request)
+    from core import voice_agents, voice_session
+    if not voice_agents.open_for_client(client_id):
+        raise HTTPException(status_code=404, detail={"code": "ERR_VOICE_NOT_OPEN"})
+    persona = str(persona or "general").strip()
+    agent = voice_agents.agent_for(client_id, persona)
+    if not agent:
+        raise HTTPException(status_code=400, detail={"code": "ERR_UNKNOWN_PERSONA"})
+    return client_id, persona, agent, voice_session
+
+@app.get("/api/client/voice/status")
+def client_voice_status(request: Request):
+    # What the page draws from: nothing at all unless this says open. Staff viewing as the client never get it.
+    client_id = _require_session(request)
+    from core import voice_agents
+    opened = _admin_view_client(request) is None and voice_agents.open_for_client(client_id)
+    return {"success": True, "data": {"open": bool(opened)}}
+
+@app.post("/api/client/voice/start")
+def client_voice_start(req: ClientVoiceStartRequest, request: Request):
+    client_id, persona, agent, voice_session = _client_voice(request, req.persona)
+    from core import characterization_hold
+    if persona == "general" and characterization_hold.active(client_id):
+        # the deep characterization is a written conversation of its own: voice does not cut into it
+        raise HTTPException(status_code=409, detail={"code": "ERR_VOICE_NOT_NOW"})
+    try:
+        return {"success": True, "data": voice_session.start(agent, f"client:{client_id}", client_id)}
+    except voice_session.VoiceError as e:
+        raise _voice_error(e)
+
+@app.post("/api/client/voice/end")
+def client_voice_end(req: VoiceEndRequest, request: Request):
+    client_id = _require_session(request)
+    from core import voice_session
+    try:
+        return {"success": True, "data": voice_session.end(req.session, f"client:{client_id}", req.conversation_id)}
+    except voice_session.VoiceError as e:
+        raise _voice_error(e)
+
+@app.post("/api/client/voice/speak")
+def client_voice_speak(req: ClientSpeakRequest, request: Request):
+    client_id, persona, agent, voice_session = _client_voice(request, req.persona)
+    from core import voice_meter
+    text = voice_session.client_message_text(client_id, persona, req.digest)
+    if not text:
+        raise HTTPException(status_code=404, detail={"code": "ERR_VOICE_NOTHING_TO_READ"})
+    try:
+        audio = voice_meter.speak(agent, text, client_id)
+    except voice_session.VoiceError as e:
+        raise _voice_error(e)
+    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
+
+def _voice_client_brain(client_id: int, persona: str, text: str) -> dict:
+    """ONE BRAIN: a spoken turn of a client agent is the chat endpoint's own turn - the same guards, the same
+    history, the same reply checks - run under core/voice_mode (set by the caller), where nothing is decided."""
+    import inspect
+    import threading
+    from core import characterization_hold
+    tasks = BackgroundTasks()
+    with characterization_hold.passing():
+        out = _client_chat_turn(ClientChatRequest(message=text, persona=persona), client_id, tasks) or {}
+
+    def after():
+        for task in tasks.tasks:
+            try:
+                if not inspect.iscoroutinefunction(task.func):
+                    task.func(*task.args, **task.kwargs)
+            except Exception as e:
+                print(f"[voice] a task after a spoken turn failed ({type(e).__name__})")
+    threading.Thread(target=after, name="voice-after-turn", daemon=True).start()
+    return {"reply": out.get("reply") or "", "cards": [c for c in (out.get("action"), out.get("next_card")) if c]}
+
+try:
+    from core import voice_session as _voice_session_boot
+    _voice_session_boot.set_client_brain(_voice_client_brain)
+except Exception as _e:
+    print(f"[voice] the client agents' brain was not registered ({type(_e).__name__})")
 
 def _voice_llm(request: Request, body: dict):
     # PUBLIC by necessity (the vendor calls it), so it carries its own two locks: the header secret the vendor's

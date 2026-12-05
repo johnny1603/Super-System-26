@@ -464,6 +464,9 @@ def decide_from_chat(client_id: int, persona: str, verdict: str, card_id, backgr
     verdict = str(verdict or "").strip().lower()
     if verdict not in VERDICTS:
         return {}
+    from core import voice_mode
+    if voice_mode.active():
+        return {"reply": voice_mode.in_writing(lang)}        # a spoken word decides nothing (core/voice_mode)
     if verdict == "stop":
         out = stop(client_id, persona, lang, card_id)
         if out:
@@ -490,6 +493,9 @@ def fast_turn(client_id: int, persona: str, message: str, background_tasks, lang
     text = str(message or "")
     if len(text) > 40:
         return {}
+    from core import voice_mode
+    if voice_mode.active():
+        return {}                                            # a spoken "yes" is never the click
     try:
         if FAST_STOP.match(text) and (running(client_id, persona) or _loose_jobs(client_id)):
             return stop(client_id, persona, lang)

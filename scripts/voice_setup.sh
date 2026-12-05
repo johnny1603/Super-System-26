@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Voice, stage 1 (docs/VOICE.md): build or update the vendor-side voice agent of Itzik from THE template in
-# core/voice_agents, and set the voice settings.
+# Voice (docs/VOICE.md): build or update the vendor-side voice agents from THE template in core/voice_agents, and set
+# the voice settings. A vendor agent existing opens nothing: who may talk is decided per client (open ...).
 #
 #   bash scripts/voice_setup.sh              # DRY RUN: prints the body that would be sent (the header secret hidden)
-#   bash scripts/voice_setup.sh run          # creates the agent, or updates the one we created
+#   bash scripts/voice_setup.sh run          # creates Itzik's agent, or updates the one we created
+#   bash scripts/voice_setup.sh all          # DRY RUN for all eight agents
+#   bash scripts/voice_setup.sh all run      # creates / updates all eight (Itzik + the seven client agents)
+#   bash scripts/voice_setup.sh open 27      # the client ids voice is open for, comma-separated ("" = no client)
 #   bash scripts/voice_setup.sh rate 0.0002  # what ONE vendor credit costs you in USD (for the money columns)
 #   bash scripts/voice_setup.sh cap 60       # the daily safety valve, minutes of conversation
 #   bash scripts/voice_setup.sh model NAME   # the read-aloud speech model   (empty "" = the default in code)
@@ -28,11 +31,13 @@ VALUE="${2:-}"
 case "$MODE" in
   dry)         BODY='{"dry_run": true}' ;;
   run)         BODY='{"dry_run": false}' ;;
+  all)         if [ "$VALUE" = "run" ]; then BODY='{"dry_run": false, "agent": "all"}'; else BODY='{"dry_run": true, "agent": "all"}'; fi ;;
+  open)        BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_open_client_ids": ",".join(p.strip() for p in sys.argv[1].split(",") if p.strip().isdigit())}}))' "$VALUE") ;;
   rate)        BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_usd_per_credit": float(sys.argv[1])}}))' "$VALUE") ;;
   cap)         BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_daily_minutes_cap": int(sys.argv[1])}}))' "$VALUE") ;;
   model)       BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_tts_model": sys.argv[1]}}))' "$VALUE") ;;
   agent-model) BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_agent_tts_model": sys.argv[1]}}))' "$VALUE") ;;
-  *) echo "Usage: bash scripts/voice_setup.sh [dry|run|rate N|cap N|model NAME|agent-model NAME]"; unset AK; exit 1 ;;
+  *) echo "Usage: bash scripts/voice_setup.sh [dry|run|all [run]|open IDS|rate N|cap N|model NAME|agent-model NAME]"; unset AK; exit 1 ;;
 esac
 if [ -z "$BODY" ]; then echo "That value could not be read. Nothing sent."; unset AK; exit 1; fi
 
@@ -51,8 +56,17 @@ if not d:
     sys.exit()
 if d.get("settings_saved"):
     print("Settings saved:", ", ".join(d["settings_saved"]))
+for name, one in (d.get("sync_all") or {}).items():
+    if one.get("dry_run"):
+        print(f"  {name:8} DRY RUN - would {one.get('would')}")
+    elif one.get("ok"):
+        print(f"  {name:8} OK: {one.get('did')} (id {one.get('agent_id')})")
+    else:
+        print(f"  {name:8} NOT DONE: {one.get('code')} {one.get('missing') or ''} {one.get('status') or ''} {one.get('vendor_said') or ''}")
 s = d.get("sync") or {}
-if s.get("dry_run"):
+if "sync_all" in d:
+    pass
+elif s.get("dry_run"):
     print(f"DRY RUN - nothing was sent to the vendor. It would {s.get('would')} the agent with this body:")
     print(json.dumps(s.get("body"), ensure_ascii=False, indent=2))
 elif s.get("ok"):
@@ -64,7 +78,8 @@ else:
         print(s["vendor_said"])
 st = d.get("status") or {}
 print(f"\nKey set on the service: {st.get('key_set')}   Our endpoint the agent calls: {st.get('llm_url')}")
+print(f"Voice is open for these clients only: {st.get('open_clients')}   (Itzik: the owner, admin session)")
 for name, a in (st.get("agents") or {}).items():
-    print(f"  {name:8} stage {a.get('stage')}  set up: {a.get('set_up')}  {a.get('synced_at') or ''}")
+    print(f"  {name:8} {a.get('audience'):6}  set up: {a.get('set_up')}  {a.get('synced_at') or ''}")
 PY
 rm -f "$OUT"
