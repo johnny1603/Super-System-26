@@ -61,7 +61,7 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
   </div>
 
   <h1>uallak Privacy Policy</h1>
-  <p class="updated">Last updated: November 28, 2026 (data deletion within 7 calendar days; YouTube API Services)</p>
+  <p class="updated">Last updated: December 6, 2026 (Google Search Console and Google Analytics, read only)</p>
 
   <div class="summary">
     <p><strong>In short:</strong> uallak connects to a client's Google accounts only when the client
@@ -157,12 +157,39 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
         <td>Your Tag Manager accounts and containers (names, ids such as GTM-XXXX), their workspaces,
         and the tags and triggers in the container's published version.</td>
       </tr>
+      <tr>
+        <td>Google Search Console (read only)</td>
+        <td><code>https://www.googleapis.com/auth/webmasters.readonly</code></td>
+        <td>The Search Console properties your login can read (each property's address and your permission
+        level on it). In the one property that is your site (picked automatically only when exactly one
+        property matches your site, otherwise you choose it from the list): the search terms for which your
+        site appeared in Google Search, with each term's clicks, impressions and average position. We read
+        searches made from Israel only, for a 28-day period that by default ends three days before the read,
+        and at most 1,000 search terms per read. Google returns each term's click-through rate in the same
+        answer; we do not use or keep it. We make no other Search Console request: no page-level data, no URL
+        inspection, no sitemaps and no user list.</td>
+      </tr>
+      <tr>
+        <td>Google Analytics (read only)</td>
+        <td><code>https://www.googleapis.com/auth/analytics.readonly</code></td>
+        <td>The Google Analytics 4 properties your login can read (each property's id and name, and the name
+        of the Analytics account it belongs to). In the one property that is your site (used automatically
+        when your login reaches exactly one property, otherwise you choose it from the list): the names of
+        the events you marked as key events, and aggregated report figures only: active users and sessions
+        (today, yesterday, the same day a week earlier, and the last 7, 30 and 90 days, each with the period
+        before it); sessions by default channel group, meaning traffic sources such as organic search, paid,
+        direct, social and referral, for the last 30 days; sessions and the number of key events from the
+        Organic Search channel for the last 7, 30 and 90 days, each with the period before it; the number of
+        purchases, purchase revenue and transactions for the last 7, 30 and 90 days; and the date of the
+        first session the property recorded. We request totals only, never data about an individual
+        visitor.</td>
+      </tr>
     </tbody>
   </table>
   </div>
 
   <p><strong>What we do not access.</strong> uallak does not request access to your Gmail, Google
-  Calendar, Google Contacts, Google Analytics, Google Search Console, Google Business Profile, Google
+  Calendar, Google Contacts, Google Business Profile, Google
   Merchant Center, or your personal Google Drive.</p>
   <p><strong>A note on Google Drive.</strong> uallak stores the media and documents it prepares for you
   in uallak's own Google Drive folders, using uallak's own service account. This is not access to your
@@ -222,11 +249,38 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid rgba(0,0,0,0
     or remove your existing tags.</li>
   </ul>
 
+  <h3>Google Search Console (<code>webmasters.readonly</code>)</h3>
+  <ul>
+    <li>To show you, on your dashboard's performance page, Google's own measurement for the search phrases
+    we are working on with you: average position, clicks and impressions.</li>
+    <li>To know which search terms already bring people to your site: the terms, with their clicks,
+    impressions and average position, are read when we prepare the deep characterization of your business,
+    so your account manager can refer to them in the dashboard chat instead of asking you.</li>
+    <li>To record the average position of your agreed phrases as the starting point of the goals you agree
+    with us.</li>
+    <li>Read only. The permission cannot change anything, and we write nothing to Search Console.</li>
+  </ul>
+
+  <h3>Google Analytics (<code>analytics.readonly</code>)</h3>
+  <ul>
+    <li>To show you, on your dashboard's performance page, the visits to your site: visitors and sessions
+    compared with the period before, where the visits came from, and the visits and key events that came
+    from organic search.</li>
+    <li>To answer your questions about your site's visitors in the dashboard chat, and to mention
+    yesterday's visitors in the briefing we prepare for you.</li>
+    <li>To record your site's visitors over the last 30 days as the starting point of the goals you agree
+    with us.</li>
+    <li>If you sell online: to tell you the purchases and revenue your Analytics property measured.</li>
+    <li>Read only. The permission cannot change anything, and we write nothing to Google Analytics.</li>
+  </ul>
+
   <h3>AI processing</h3>
   <p>Some of these features use artificial intelligence. To write answers in the dashboard chat, draft
-  new ad text and campaigns, and prepare suggestions, the relevant Google Ads data (for example
-  campaign totals, converting keywords, existing headlines) is sent to our AI provider, Anthropic,
-  only for that one request, and the result is returned to you. Each request contains one client's
+  new ad text and campaigns, and prepare suggestions, the relevant Google data is sent to our AI provider,
+  Anthropic, only for that one request, and the result is returned to you. This means Google Ads data (for
+  example campaign totals, converting keywords, existing headlines) and, if you connected them, Search
+  Console data (search terms with their clicks, impressions and average position) and Google Analytics
+  figures (visitors, sessions, traffic sources, key events, purchase totals). Each request contains one client's
   data only.</p>
 
   <h3>Who at uallak can see your data</h3>

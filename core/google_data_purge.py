@@ -52,7 +52,7 @@ SERVICE_NAME = "google_data_purge"
 # client_accounts platforms that hold a Google grant
 GOOGLE_PLATFORMS = ("google_ads", "youtube", "youtube_pending", "google_tagmanager",
                     "merchant_center", "merchant_center_pending",
-                    "gmail_send", "search_console")   # round 2, flags off by default
+                    "gmail_send", "search_console", "google_analytics", "google_drive_file")   # round 2
 
 # The ONLY activity rows that may outlive a client in the archive: billing and
 # account lifecycle, none of which carries data read from a Google API. An
