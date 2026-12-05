@@ -6065,9 +6065,10 @@ def available(client_id: int, origin: str, state: dict, client: dict = None, per
             _log(f"client {client_id}: availability check {name} failed: {type(e).__name__}",
                  severity="WARNING", client_id=client_id)
             continue
-        out.append({"name": name, "does": spec["does"],
+        starts = name in IN_PACKAGE and actor == "client" and spec["approver"] == "client"
+        out.append({"name": name, "does": (STARTS_AT_ONCE + spec["does"]) if starts else spec["does"],
                     "params": {p: d.get("hint", "") for p, d in spec["params"].items()},
-                    "approver": "client" if spec["approver"] == "client" else "staff"})
+                    "approver": "none" if starts else "client" if spec["approver"] == "client" else "staff"})
     return out
 
 
@@ -6482,6 +6483,15 @@ def status_card(proposal_id: int, client_id: int) -> dict:
                          if r.get("action") == name and r.get("origin") == "client_chat" and not _expired(r)]
             if open_undo:
                 out["next_card"] = card(open_undo[0], "client", _lang(client_id))
+        then = spec.get("then")
+        if then and not out.get("next_card") and _since(row.get("finished_at") or row.get("decided_at")) < timedelta(hours=1):
+            # The DECISION a finished run led to (the phrases chosen → the goals card), opened by the run itself:
+            # shown under it, so the client is never told to type a word to get it
+            waiting = [r for r in _open_rows(int(client_id))
+                       if r.get("action") == then and r.get("origin") == "client_chat" and r.get("status") == "proposed"
+                       and not _expired(r)]
+            if waiting:
+                out["next_card"] = card(waiting[0], "client", _lang(client_id))
     return out
 
 
@@ -6512,6 +6522,24 @@ def _manager_will_open(client_id: int, persona: str, name: str, spec: dict, cont
     _log(f"client {client_id}: {name} asked in the {persona} chat — the account manager opens it in the main chat",
          client_id=client_id, action=name)
     return {"commercial": name, "refuse": manager_initiative.promise(lang)}
+
+
+# ─── INSIDE THE PACKAGE: done and reported, never asked for (2026-12-06, the owner's rule) ───
+# Three classes of work, and only two of them are a card:
+#   1. Reading, measuring, researching, preparing  → IN_PACKAGE: it STARTS when it is proposed (by the model or by
+#      code), its card is born running (progress + Stop), and the client reads what was started. No "approve".
+#   2. A strategic choice before the brief is approved (which phrases, which goals) → a card, the client decides.
+#   3. Anything that changes a client asset or leaves the system (a page going live, a published article, an
+#      outreach e-mail, a payment)                 → a card, always. Unchanged.
+# Only actions that change NOTHING of the client's and send nothing out belong here. The budget ceilings
+# are the throttle; the client is told nothing about them.
+IN_PACKAGE = {"advance_organic_plan", "build_seo_report", "competitor_digest", "write_google_strategy",
+              "build_google_report"}
+STARTS_AT_ONCE = ("STARTS AT ONCE (inside the package: no approval, no button — proposing it starts it; write what you "
+                  "started, never an offer). ")
+IN_PACKAGE_STARTED = _txt("התחלתי: {title}. אעדכן כאן כשזה מוכן.", "I've started: {title}. I'll update you here when it's ready.",
+                          "C'est lancé : {title}. Je vous écris ici dès que c'est prêt.", "بدأتُ: {title}. سأكتب لكم هنا حين يجهز.",
+                          "Я начал: {title}. Напишу здесь, когда будет готово.")
 
 
 def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
@@ -6560,12 +6588,17 @@ def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
     # runs_on_ask (generate_character_poses): the client's own request IS the
     # yes — stored as running, decided by the client, and started now
     on_ask = bool(spec.get("runs_on_ask")) and actor == "client" and approver == "client"
+    # IN_PACKAGE: reading, measuring, researching and preparing are inside what the client
+    # bought — done and reported, never asked for. Stored as running (started by the system)
+    in_package = (name in IN_PACKAGE and actor == "client" and approver == "client"
+                  and not _approve_blocked(spec, client_id))
+    on_ask = on_ask or in_package
     lang = _lang(client_id) if actor == "client" else "he"
     open_rows = [r for r in _open_rows(client_id) if r.get("action") == name and not _expired(r)]
     supersedes, prepared_notice = None, ""
     if spec.get("prepare"):
         try:
-            prepared = spec["prepare"](client_id, params, {"language": lang, "persona": persona,
+            prepared = spec["prepare"](client_id, params, {"language": lang, "persona": persona, "by_code": by_code,
                                                            **(context or {})}, open_rows)
         except Exception as e:
             _log(f"client {client_id}: preparing {name} failed: {type(e).__name__}: {str(e)[:300]}",
@@ -6621,7 +6654,7 @@ def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
     record = {"client_id": int(client_id), "action": name, "params": params, "origin": origin,
               "persona": persona or "general", "approver": approver, "status": status}
     if on_ask:
-        record.update(status="running", decided_at=_now().isoformat(), decided_by="client")
+        record.update(status="running", decided_at=_now().isoformat(), decided_by="system" if in_package else "client")
     try:
         rows = _db().table(TABLE).insert(record).execute().data or []
     except Exception as e:
@@ -6638,7 +6671,15 @@ def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
             import threading
             threading.Thread(target=_execute_in_background, args=(row, spec, params, "client", client, lang),
                              name="action-on-ask", daemon=True).start()
-        return {"card": card(row, actor, lang), "status": "running"}
+        out = {"card": card(row, actor, lang), "status": "running"}
+        if in_package:
+            if supersedes:
+                _claim(supersedes, OPEN_STATUSES, {"status": "cancelled", "finished_at": _now().isoformat(),
+                                                   "outcome": "superseded"})
+            # What the client reads is what HAPPENED (the run exists: its row was stored) — never an offer
+            out["notice"] = _pick(spec.get("started") or IN_PACKAGE_STARTED, lang).replace(
+                "{title}", _pick(spec.get("title") or {"he": name}, lang))
+        return out
     if supersedes:
         # The client's change produced a new card; the old one can no longer be clicked
         _claim(supersedes, OPEN_STATUSES, {"status": "cancelled", "finished_at": _now().isoformat(),

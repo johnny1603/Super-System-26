@@ -184,14 +184,39 @@ class TheGoalsCard(Doors):
         out = self.spec["prepare"](27, {"posts_per_week": 3, "leads_aim": 6}, {"language": "he"}, [])
         self.assertEqual(set(out), {"clarify"})                          # words, no card, no number proposed
         text = out["clarify"]
-        self.assertIn("התקציב החודשי לשיווק", text)
-        self.assertIn("מה נמכר, ובאיזה מרווח", text)
-        self.assertIn("מגבלות: רשום אצלנו", text)                         # what we already hold is said...
-        self.assertNotRegex(text, r"lead_time|what_counts|business days")  # ...never as a raw line of the English brief
-        self.assertIn("מה נחשב אצלכם תוצאה: מכירות", text)
-        self.assertIn("2 מכירות (₪527 נטו)", text)
-        self.assertIn("תקופת למידה", text)
-        self.assertNotIn("פניות ב-30 יום: ", text)
+        # ONE question, in talk (2026-12-06): never the list of what is missing and what we hold
+        self.assertEqual(text, ti.QUESTIONS["budget"]["he"])
+        self.assertEqual(text.count("?"), 1)
+        self.assertNotRegex(text, r"•|\n|חסר|lead_time|what_counts|business days|\d")
+
+    def test_one_question_at_a_time_in_a_fixed_order(self):
+        now = ti.state(27)
+        self.assertEqual(ti.next_question(now), "budget")
+        ti.record(27, {"budget_ils": 1500})
+        self.assertEqual(ti.next_question(ti.state(27)), "margin")          # the offer: the margin first...
+        ti.record(27, {"margin_pct": 40})
+        self.assertEqual(ti.next_question(ti.state(27)), "sells")           # ...then what is sold, when nothing says it
+        ti.record(27, {"sells": "נעליים בעיצוב אישי"})
+        self.assertEqual(ti.next_question(ti.state(27)), "")                # the rest is on record
+        block = ti._block(ti.state(27))
+        self.assertNotIn("next_question", block)
+        for key in ti.QUESTION_ORDER:
+            self.assertEqual(set(ti.QUESTIONS[key]), set(LANGS), key)
+            self.assertTrue(all(ti.QUESTIONS[key].values()), key)
+
+    def test_the_sales_chat_margin_and_order_value_are_not_asked_again(self):
+        kept = ti._sales_answers
+        ti._sales_answers = lambda cid: {"margin_pct": "כ-40%", "average_order_value": "בין 300 ל-450 שקל"}
+        try:
+            self.assertEqual(ti.sales_chat_figures(27), {"margin_pct": 40.0, "order_value_ils": 450.0})
+            ti.record(27, {"budget_ils": 1500, "sells": "נעליים בעיצוב אישי"})
+            now = ti.state(27)
+            self.assertEqual(now["inputs"]["offer"]["source"], "sales_chat")
+            self.assertNotIn("offer", now["missing"])
+            ti._sales_answers = lambda cid: {"margin_pct": "לא יודע"}
+            self.assertEqual(ti.sales_chat_figures(27), {})                # "I don't know" is not a number
+        finally:
+            ti._sales_answers = kept
 
     def test_b3_client_27_with_a_budget_gets_a_learning_period(self):
         ti.record(27, {"budget_ils": 1500, "sells": "נעליים בעיצוב אישי", "margin_pct": 40})
@@ -338,9 +363,13 @@ class TheInputsCard(Doors):
         params = self.spec["validate_stored"](27, out["params"])
         self.assertIn("₪1,500", self.spec["display"](27, params)["lines"])
         result = self.spec["run"](27, params, None)
-        self.assertEqual(result["missing"], ["offer"])
-        self.assertIn("מה נמכר, ובאיזה מרווח", self.spec["done_message"](result, "he"))
-        self.assertIn("יעדים", self.spec["done_message"]({"missing": []}, "he"))
+        self.assertEqual(ti.recorded(27)["budget_ils"], 1500)
+        # what comes next is taken by code (the next ONE question, or the goals card): never a word to type
+        said = self.spec["done_message"]({"next": ti.QUESTIONS["margin"]["he"]}, "he")
+        self.assertTrue(said.startswith("נרשם ✓"))
+        self.assertIn(ti.QUESTIONS["margin"]["he"], said)
+        for lang in LANGS:
+            self.assertNotRegex(self.spec["done_message"](result, lang), r"כתבו לי|[Ww]rite \"|Écrivez|اكتبوا|Напишите")
 
     def test_nothing_to_record_is_words_not_a_card(self):
         self.assertIn("clarify", self.spec["prepare"](27, {}, {"language": "he"}, []))
@@ -356,7 +385,7 @@ class Wiring(Doors):
     def test_the_strategy_card_has_the_same_gate(self):
         from core import agent_actions as aa
         out = aa.ACTIONS["write_google_strategy"]["prepare"](27, {}, {"language": "en"}, [])
-        self.assertIn("the monthly marketing budget", out["clarify"])
+        self.assertEqual(out["clarify"], ti.QUESTIONS["budget"]["en"])
 
     def test_the_rule_reaches_the_agents_and_the_doctrine(self):
         from core import governance

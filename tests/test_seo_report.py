@@ -381,7 +381,9 @@ class Cards(Base):
         what = self.spec("build_seo_report")["what"]
         self.assertIn("costs nothing", what["en"])
         self.assertIn("ואינו כרוך בתשלום", what["he"])
-        self.assertIn("no one can promise", what["en"])
+        # "no one can promise a position" is said ONCE, in the report itself - not on every card before it
+        self.assertNotIn("promise", what["en"])
+        self.assertNotIn("להבטיח", what["he"])
         self.assertNotIn("₪", repr(what))
 
     def test_not_covered_gets_the_one_upgrade_card_and_no_report(self):

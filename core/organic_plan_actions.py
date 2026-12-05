@@ -2,7 +2,7 @@
 
 Two client decisions, nothing else to click:
 - `advance_organic_plan`      runs the automatic steps up to the next decision:
-                              the state report, then the keyword research. FREE
+                              the state report, then the keyword research. IN THE PACKAGE: starts when proposed, no approval. FREE
                               (part of the organic service); a package without
                               organic is answered with the upgrade card.
 - `approve_organic_keywords`  the client approves a small set (1-5) of the
@@ -35,11 +35,11 @@ def build(aa) -> dict:
             "لفحص حالة الموقع يجب أن يكون مربوطًا. البطاقة أدناه تربطه ثم نكمل.",
             "Чтобы проверить сайт, его нужно подключить. Карточка ниже подключит его, и мы продолжим."),
         "error": _txt(
-            "השלב הזה לא הסתיים הפעם, ואני כבר מטפל בזה. כתבו לי \"נסה שוב\" ואריץ אותו מחדש.",
-            "This step didn't finish this time, and I'm already on it. Write \"try again\" and I'll rerun it.",
-            "Cette étape n'a pas abouti cette fois ; je m'en occupe. Écrivez « réessaie » et je la relance.",
-            "لم تكتمل هذه الخطوة هذه المرة وأنا أتابعها. اكتبوا \"حاول مجددًا\" وسأعيدها.",
-            "Этот шаг в этот раз не завершился, я уже разбираюсь. Напишите «ещё раз» — запущу снова."),
+            "השלב הזה נתקע אצלנו גם בניסיון שני, אז עצרתי אותו. הצוות כבר קיבל על זה התראה. אתם לא צריכים לעשות כלום, אעדכן כאן.",
+            "This step got stuck on our side on the second try too, so I stopped it. The team has already been alerted. There is nothing you need to do; I'll update you here.",
+            "Cette étape s'est bloquée chez nous au deuxième essai aussi, je l'ai donc arrêtée. L'équipe est déjà prévenue. Vous n'avez rien à faire, je vous tiens au courant ici.",
+            "تعثّرت هذه الخطوة لدينا في المحاولة الثانية أيضًا فأوقفتها. تم تنبيه الفريق. لا يلزمكم فعل شيء، وسأبلغكم هنا.",
+            "Этот шаг завис у нас и со второй попытки, поэтому я его остановил. Команда уже уведомлена. Вам ничего делать не нужно, я сообщу здесь."),
     }
     choose_first = _txt(
         "המחקר מוכן, ועכשיו ההחלטה שלכם: איזה ביטויים (עד 5) נבחר לעבוד ולהימדד עליהם?\n{lines}\n{basis}",
@@ -47,19 +47,24 @@ def build(aa) -> dict:
         "La recherche est prête ; à vous de choisir : quelles expressions (5 au plus) travaillons-nous et mesurons-nous ?\n{lines}\n{basis}",
         "البحث جاهز، والآن القرار لكم: أي عبارات (حتى 5) نعمل عليها ونقيسها؟\n{lines}\n{basis}",
         "Исследование готово, теперь решаете вы: какие фразы (до 5) продвигаем и измеряем?\n{lines}\n{basis}")
-    already_ready = _txt(
-        "התוכנית האורגנית כבר מוכנה. השלב הבא הוא לסכם את היעדים ל-3 החודשים.",
-        "The organic plan is already ready. The next step is agreeing the 3-month goals.",
-        "Le plan organique est déjà prêt. Prochaine étape : convenir des objectifs à 3 mois.",
-        "الخطة العضوية جاهزة بالفعل. الخطوة التالية الاتفاق على أهداف الأشهر الثلاثة.",
-        "Органический план уже готов. Следующий шаг — согласовать цели на 3 месяца.")
     advanced = _txt("{next}", "{next}", "{next}", "{next}", "{next}")
     strategy_done = _txt(
-        "התוכנית מוכנה ✓ זה מה שנעשה, לפי הסדר:\n{steps}\n{estimate}\nהשלב הבא: לסכם יחד את היעדים ל-3 החודשים.",
-        "The plan is ready ✓ This is what we'll do, in order:\n{steps}\n{estimate}\nNext: agreeing the 3-month goals together.",
-        "Le plan est prêt ✓ Voici ce que nous ferons, dans l'ordre :\n{steps}\n{estimate}\nEnsuite : convenir ensemble des objectifs à 3 mois.",
-        "الخطة جاهزة ✓ هذا ما سنفعله بالترتيب:\n{steps}\n{estimate}\nالتالي: نتفق معًا على أهداف الأشهر الثلاثة.",
-        "План готов ✓ Вот что мы сделаем, по порядку:\n{steps}\n{estimate}\nДальше: вместе согласуем цели на 3 месяца.")
+        "התוכנית מוכנה ✓ זה מה שנעשה, לפי הסדר:\n{steps}\n{estimate}",
+        "The plan is ready ✓ This is what we'll do, in order:\n{steps}\n{estimate}",
+        "Le plan est prêt ✓ Voici ce que nous ferons, dans l'ordre :\n{steps}\n{estimate}",
+        "الخطة جاهزة ✓ هذا ما سنفعله بالترتيب:\n{steps}\n{estimate}",
+        "План готов ✓ Вот что мы сделаем, по порядку:\n{steps}\n{estimate}")
+    started = _txt(
+        "התחלתי לעבור על האתר ועל מה שמחפשים בתחום שלכם. בעוד כמה דקות אחזור לכאן עם רשימה קצרה של ביטויים, והבחירה ביניהם שלכם.",
+        "I've started going over the site and what people search for in your field. In a few minutes I'll be back here with a short list of phrases, and the choice between them is yours.",
+        "J'ai commencé à passer en revue le site et ce que les gens recherchent dans votre domaine. Dans quelques minutes je reviens ici avec une courte liste d'expressions ; le choix vous appartient.",
+        "بدأتُ بمراجعة الموقع وما يبحث عنه الناس في مجالكم. خلال دقائق أعود إلى هنا بقائمة قصيرة من العبارات، والاختيار بينها لكم.",
+        "Я начал разбирать сайт и то, что ищут в вашей сфере. Через несколько минут вернусь сюда с коротким списком фраз — выбор между ними за вами.")
+
+    def goals_next(client_id, lang):
+        """After the plan is ready the ONE decision left is the goals: code offers the card (never 'write goals')."""
+        from core import quarter_goals_actions
+        return quarter_goals_actions.offer(client_id, lang)
 
     def coverage_answer(client_id, lang):
         from core import seo_report
@@ -84,7 +89,7 @@ def build(aa) -> dict:
         if step == "approve":
             return {"clarify": choose_line(value, lang)}
         if step == "ready":
-            return {"clarify": _pick(already_ready, lang)}
+            return {"switch_to": "agree_quarter_goals", "switch_params": {}}      # the plan is ready: the goals card itself
         if rows:
             return {"existing": rows[0]}
         return {"params": {}}
@@ -99,8 +104,20 @@ def build(aa) -> dict:
         lang = (row or {}).get("language") or "he"
         try:
             value = organic_plan.current(client_id)
+            tries = 0
             while organic_plan.stage(value) in ("state", "keywords"):
-                value = organic_plan.advance(client_id, lang)
+                try:
+                    value = organic_plan.advance(client_id, lang)
+                except organic_plan.PlanError:
+                    raise
+                except Exception as e:
+                    from core import seo_report
+                    if isinstance(e, seo_report.ReportError) or tries >= 1 or aa._run_stopped():
+                        raise
+                    # A step that broke is run ONCE more by us: the client is never asked to type "try again"
+                    tries += 1
+                    aa._log(f"client {client_id}: organic plan step broke ({type(e).__name__}), running it once more", client_id=client_id)
+                    value = organic_plan.current(client_id)
         except organic_plan.PlanError as e:
             aa._alert(f"client {client_id}: organic plan step stopped ({e.code})")
             raise ActionFailed("error", e.code)
@@ -154,7 +171,12 @@ def build(aa) -> dict:
         steps = "\n".join(f"{i}. {x['what']} — {x['why']}" for i, x in enumerate(s["steps"], 1))
         estimate = organic_plan.pick(organic_plan.TEXT["estimate_line"], lang) \
             .replace("{i}", f"{s['internal_months']:g}").replace("{c}", f"{s['committed_months']:g}")
-        return {"text": _pick(strategy_done, lang).replace("{steps}", steps).replace("{estimate}", estimate)}
+        text = _pick(strategy_done, lang).replace("{steps}", steps).replace("{estimate}", estimate)
+        nxt = goals_next(client_id, lang)
+        out = {"text": "\n".join(t for t in (text, nxt.get("text") or "") if t)}
+        if nxt.get("card"):
+            out["next_card"] = nxt["card"]
+        return out
 
     slow_eta = _txt("השלב הזה לוקח בדרך כלל כמה דקות.", "This step usually takes a few minutes.",
                     "Cette étape prend en général quelques minutes.", "تستغرق هذه الخطوة عادةً بضع دقائق.",
@@ -163,6 +185,7 @@ def build(aa) -> dict:
         "advance_organic_plan": {
             "approver": "client", "client_requestable": True, "internal_only": False, "kind": "execute",
             "needs_row": True,
+            "started": started,
             "does": "ORGANIC PLAN, step by step (organic_plan.stage): runs the next automatic steps — the site's state "
                     "report (what it shows today, who the competitors are), then the professional keyword research "
                     "(the client's own phrases + Google's related searches + competitor terms, each with intent, volume "
@@ -180,11 +203,11 @@ def build(aa) -> dict:
                           "Plan organique : état des lieux et recherche de mots-clés", "الخطة العضوية: تقرير الحالة وبحث الكلمات",
                           "Органический план: отчёт о состоянии и подбор фраз"),
             "what": _txt(
-                "אבדוק מה האתר מראה היום ומי המתחרים, ואז אעשה מחקר ביטויים מקצועי: הביטויים שלכם, החיפושים הקשורים בגוגל ומה שהמתחרים מכוונים אליו, עם כוונת החיפוש, נפח ותחרות. בסוף תבחרו סט קטן, ורק עליו נעבוד ונמדוד. זה חלק מהשירות, בלי תשלום נוסף, ואף אחד לא יכול להבטיח מיקום בגוגל.",
-                "I'll check what the site shows today and who the competitors are, then do professional keyword research: your phrases, Google's related searches and what competitors target, with search intent, volume and competition. Then you choose a small set, and only that set is worked on and measured. It's part of your service at no extra charge, and no one can promise a position on Google.",
-                "J'analyse ce que montre le site aujourd'hui et qui sont les concurrents, puis je fais une recherche de mots-clés professionnelle : vos expressions, les recherches associées de Google et ce que visent les concurrents, avec intention, volume et concurrence. Vous choisissez ensuite un petit ensemble, le seul travaillé et mesuré. C'est inclus dans votre service, et personne ne peut promettre une position sur Google.",
-                "سأفحص ما يُظهره الموقع اليوم ومن المنافسون، ثم أجري بحث كلمات احترافيًا: عباراتكم، وعمليات البحث المرتبطة في Google وما يستهدفه المنافسون، مع نية البحث والحجم والمنافسة. ثم تختارون مجموعة صغيرة نعمل عليها ونقيسها وحدها. هذا جزء من خدمتكم دون تكلفة إضافية، ولا أحد يستطيع أن يعد بترتيب في Google.",
-                "Я проверю, что показывает сайт сегодня и кто конкуренты, затем проведу профессиональный подбор фраз: ваши фразы, связанные запросы Google и то, на что нацелены конкуренты, с намерением, объёмом и конкуренцией. Потом вы выберете небольшой набор — только его продвигаем и измеряем. Это входит в услугу, без доплаты, и никто не может обещать позицию в Google."),
+                "אני בודק מה האתר מראה היום ומי המתחרים, ואז עושה מחקר ביטויים: הביטויים שלכם, החיפושים הקשורים בגוגל ומה שהמתחרים מכוונים אליו. בסוף תבחרו סט קטן, ורק עליו נעבוד ונמדוד.",
+                "I'm checking what the site shows today and who the competitors are, then researching phrases: yours, Google's related searches and what competitors target. At the end you choose a small set, and only that set is worked on and measured.",
+                "Je regarde ce que montre le site aujourd'hui et qui sont les concurrents, puis je fais la recherche d'expressions : les vôtres, les recherches associées de Google et ce que visent les concurrents. À la fin vous choisissez un petit ensemble, le seul travaillé et mesuré.",
+                "أفحص ما يُظهره الموقع اليوم ومن المنافسون، ثم أجري بحث العبارات: عباراتكم، وعمليات البحث المرتبطة في Google وما يستهدفه المنافسون. في النهاية تختارون مجموعة صغيرة نعمل عليها ونقيسها وحدها.",
+                "Я проверяю, что показывает сайт сегодня и кто конкуренты, затем подбираю фразы: ваши, связанные запросы Google и то, на что нацелены конкуренты. В конце вы выберете небольшой набор — только его продвигаем и измеряем."),
             "done": advanced,
             "done_message": lambda result, lang: result.get("text") or organic_plan.pick(organic_plan.TEXT["next_approve"], lang),
             "refusals": refusals,
@@ -209,13 +232,14 @@ def build(aa) -> dict:
             "title": _txt("הביטויים שנעבוד עליהם", "The phrases we'll work on", "Les expressions que nous travaillerons",
                           "العبارات التي سنعمل عليها", "Фразы, которые продвигаем"),
             "what": _txt(
-                "אלה הביטויים שבחרתם לעבוד ולהימדד עליהם:\n{lines}\n{basis}\nרק עליהם נמדוד את ההתקדמות ואת היעדים. אחרי האישור אבדוק את הקישורים שלכם ושל המתחרים ואכתוב אסטרטגיה עם הערכת זמן. אף אחד לא יכול להבטיח מיקום בגוגל.",
-                "These are the phrases you chose to work on and be measured on:\n{lines}\n{basis}\nOnly these are used to measure progress and the goals. After you approve, I'll check your links and the competitors' and write a strategy with a time estimate. No one can promise a position on Google.",
-                "Voici les expressions choisies pour être travaillées et mesurées :\n{lines}\n{basis}\nSeules celles-ci servent à mesurer les progrès et les objectifs. Après validation, j'analyse vos liens et ceux des concurrents et j'écris une stratégie avec une estimation de durée. Personne ne peut promettre une position sur Google.",
-                "هذه العبارات التي اخترتم العمل عليها وقياسها:\n{lines}\n{basis}\nعليها فقط نقيس التقدم والأهداف. بعد الموافقة سأفحص روابطكم وروابط المنافسين وأكتب استراتيجية مع تقدير زمني. لا أحد يستطيع أن يعد بترتيب في Google.",
-                "Вот фразы, которые вы выбрали для продвижения и измерения:\n{lines}\n{basis}\nТолько по ним измеряем прогресс и цели. После одобрения я проверю ваши ссылки и ссылки конкурентов и напишу стратегию с оценкой сроков. Никто не может обещать позицию в Google."),
+                "אלה הביטויים שבחרתם לעבוד ולהימדד עליהם:\n{lines}\n{basis}\nרק עליהם נמדוד את ההתקדמות ואת היעדים. אחרי האישור אבדוק את הקישורים שלכם ושל המתחרים ואכתוב אסטרטגיה עם הערכת זמן.",
+                "These are the phrases you chose to work on and be measured on:\n{lines}\n{basis}\nOnly these are used to measure progress and the goals. After you approve, I'll check your links and the competitors' and write a strategy with a time estimate.",
+                "Voici les expressions choisies pour être travaillées et mesurées :\n{lines}\n{basis}\nSeules celles-ci servent à mesurer les progrès et les objectifs. Après validation, j'analyse vos liens et ceux des concurrents et j'écris une stratégie avec une estimation de durée.",
+                "هذه العبارات التي اخترتم العمل عليها وقياسها:\n{lines}\n{basis}\nعليها فقط نقيس التقدم والأهداف. بعد الموافقة سأفحص روابطكم وروابط المنافسين وأكتب استراتيجية مع تقدير زمني.",
+                "Вот фразы, которые вы выбрали для продвижения и измерения:\n{lines}\n{basis}\nТолько по ним измеряем прогресс и цели. После одобрения я проверю ваши ссылки и ссылки конкурентов и напишу стратегию с оценкой сроков."),
             "done": advanced,
             "done_message": lambda result, lang: result.get("text") or organic_plan.pick(organic_plan.TEXT["ready"], lang),
+            "then": "agree_quarter_goals",
             "refusals": refusals,
         },
     }

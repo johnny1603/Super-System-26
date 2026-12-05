@@ -3335,6 +3335,9 @@ def admin_google_ads_measurement(request: Request, client_id: int = 27):
 class IntakeResetRequest(BaseModel):
     confirm: str = ""
     include_lead: bool = False
+    mode: str = "full"              # "characterization" = the deep characterization only
+    include_goals: bool = False     # characterization mode: also the agreed goals
+    cold_start: bool = False        # characterization mode: figures written in the brief are asked again
 
 @app.get("/api/admin/intake-reset/{client_id}")
 def admin_intake_reset_plan(client_id: int, request: Request):
@@ -3351,7 +3354,9 @@ def admin_intake_reset_run(client_id: int, req: IntakeResetRequest, request: Req
     _require_admin(request)
     from core import intake_reset
     try:
-        return {"success": True, "data": intake_reset.run(client_id, req.confirm, include_lead=req.include_lead)}
+        return {"success": True, "data": intake_reset.run(client_id, req.confirm, include_lead=req.include_lead,
+                                                          mode=req.mode, include_goals=req.include_goals,
+                                                          cold_start=req.cold_start)}
     except intake_reset.ResetError as e:
         raise HTTPException(status_code=400, detail={"code": e.code, "message": e.detail})
 
@@ -7791,6 +7796,29 @@ def admin_seo_audit_hold(client_id: int, release: bool = False, note: str = ""):
     # quotes it) or lifts a hold he set. Nothing is deleted. scripts/seo_audit_hold.sh
     from core import seo_audit
     return {"success": True, "data": seo_audit.hold(client_id, note=note, release=release)}
+
+class CharacterizationResetRequest(BaseModel):
+    confirm: str = ""
+    include_goals: bool = False
+    cold_start: bool = False
+
+@app.get("/api/admin/characterization-reset/{client_id}", dependencies=_admin_only)
+def admin_characterization_reset_plan(client_id: int):
+    # READS ONLY: what a reset of the deep characterization would clear (core/intake_reset.plan).
+    # scripts/characterization_reset.sh
+    from core import intake_reset
+    return {"success": True, "data": intake_reset.plan(client_id)}
+
+@app.post("/api/admin/characterization-reset/{client_id}", dependencies=_admin_only)
+def admin_characterization_reset_run(client_id: int, req: CharacterizationResetRequest):
+    # The deep characterization ONLY: its answers and its conversation state. Never a connection, a key, a chosen
+    # property or the brief (core/intake_reset, mode "characterization"; compared before and after).
+    from core import intake_reset
+    try:
+        return {"success": True, "data": intake_reset.run(client_id, req.confirm, by="owner_script", mode="characterization",
+                                                          include_goals=req.include_goals, cold_start=req.cold_start)}
+    except intake_reset.ResetError as e:
+        raise HTTPException(status_code=400, detail={"code": e.code, "message": e.detail})
 
 @app.get("/api/admin/seo-audit/raw/{client_id}", dependencies=_admin_only)
 def admin_seo_audit_raw(client_id: int):

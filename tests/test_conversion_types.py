@@ -196,7 +196,9 @@ class SelectionCard(ActionTestCase):
         self.assertEqual(self.rows(), [])
 
     def test_prompts_ask_and_never_guess(self):
-        self.assertIn("HOW CUSTOMERS USUALLY REACH THEM", _src("agents", "interview_agent.py"))
+        src = _src("agents", "interview_agent.py")
+        self.assertIn("how customers usually reach them", src)
+        self.assertIn('only the words "store", "whatsapp", "phone", "form" for how he said customers reach him', src)
         self.assertIn("set_conversion_types with exactly what they said — never guess it", _src("agents", "support_agent.py"))
 
 

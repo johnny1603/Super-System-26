@@ -278,6 +278,7 @@ def record_site_answer(client_id: int, has_site: bool, address: str = "", by: st
 
 # ─── Item 2: the characterization is the gate ────────────────────────────────
 
+CONFIRMED_SOURCE = "characterization field, our finding which the owner confirmed"
 CHARACTERIZATION_SYSTEM = """You read the client file of ONE business and find where the OWNER stated six things. You are given numbered
 passages (each with its source). For each field return the passage number, a VERBATIM quote from that passage (copied
 character by character, at most 200 characters) and a short value in English. A field the owner did not state is left
@@ -305,6 +306,8 @@ def passages(inputs: dict) -> list:
         out.append((f"interview note: {key}", value))
     for key, value in (file.get("characterization") or {}).items():
         out.append((f"characterization field, the owner's own words: {key}", value))
+    for key, value in (file.get("characterization_confirmed") or {}).items():
+        out.append((f"{CONFIRMED_SOURCE}: {key}", value))
     for line in seo_method.stated_lines((inputs or {}).get("brand_brief")):
         out.append(("brand brief, stated by the owner", line))
     return [{"n": n, "source": source, "text": _text(text, 900)} for n, (source, text) in enumerate(out, 1) if _text(text, 900)]
@@ -327,7 +330,9 @@ def clean_characterization(raw: dict, given: list, competitors: list = None) -> 
         passage, quote = by_n.get(item.get("passage")), _text(item.get("quote"), 200)
         if not passage or len(quote) < 3 or _flat(quote) not in _flat(passage["text"]) or passage["source"].startswith("sales proposal summary"):
             continue
-        fields[name] = {"value": _text(item.get("value"), 200) or quote, "quote": quote, "source": passage["source"], "basis": "stated_by_owner"}
+        fields[name] = {"value": _text(item.get("value"), 200) or quote, "quote": quote, "source": passage["source"],
+                        # a finding of ours the owner confirmed counts as stated, and is marked for what it is
+                        "basis": "confirmed_by_owner" if passage["source"].startswith(CONFIRMED_SOURCE) else "stated_by_owner"}
     named = [{"name": _text(c.get("name"), 80), "domain": _text(c.get("domain"), 120)} for c in competitors or []
              if isinstance(c, dict) and (c.get("name") or c.get("domain"))]
     if named:

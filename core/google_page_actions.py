@@ -76,7 +76,7 @@ def build(aa) -> dict:
         from core import target_inputs
         now = target_inputs.state(client_id)
         if now["missing"]:
-            return {"clarify": target_inputs.missing_text(now, lang)}
+            return {"clarify": target_inputs.next_question_text(now, lang)}
         if not google_page.has_material(client_id):
             return {"refuse": _refusal(strategy_refusals, "nothing_to_plan", lang)}
         if rows:

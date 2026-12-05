@@ -86,7 +86,8 @@ class TheInterviewKeepsTheOwnersWords(unittest.TestCase):
         prompt = ia.INTERVIEW_SYSTEM
         for key in ia.BUSINESS_FIELDS:
             self.assertIn(key, prompt)
-        for phrase in ("ONE\n  question at a time", "never as a form", "CONCRETE EXAMPLE THEY CAN CORRECT", "never invent an example", "IN THEIR OWN\n  WORDS"):
+        for phrase in ("ONE question", "not a form", "FINDINGS ARE NOT HIS WORDS", "never invent anything", "HIS OWN WORDS",
+                       "two things in one message"):
             self.assertIn(phrase, prompt)
         for text in (mi.CHARACTERIZATION_RULE, mi.CHARACTERIZATION_OPENING_SYSTEM):
             self.assertIn("never a form", " ".join(text.split()))

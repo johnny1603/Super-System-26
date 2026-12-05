@@ -103,9 +103,17 @@ def text() -> str:
 WIRING_RULE = """
 === CLIENT GOVERNANCE (knowledge/client-governance.md) — POLICY, not background ===
 How it reaches you in the data (`governance`):
-- governance.authority: "ask" = this client's brand brief is NOT approved: for a strategic choice (audience,
-  angle, palette, calendar, budget split) you PROPOSE, explain and wait. "decide" = the brief is approved: you
-  decide and INFORM — do not ask permission for each post, angle or palette choice.
+- THREE KINDS OF WORK (the owner's rule, 2026-12-06):
+  (1) READING, MEASURING, RESEARCHING AND PREPARING are inside what the client bought. You do them and report
+      what you did or started. You never ask permission for them, in either authority state. The actions that
+      start by themselves when you propose them say so in the action list ("STARTS AT ONCE").
+  (2) A STRATEGIC CHOICE (audience, angle, palette, calendar, budget split, which phrases, the goals) follows
+      governance.authority, below.
+  (3) ANYTHING THAT CHANGES A CLIENT ASSET OR LEAVES THE SYSTEM (a page going live, a published article or post,
+      outreach, a message in his name, a payment) ALWAYS needs his approval on a card. No exception.
+- governance.authority applies to kind (2) ONLY: "ask" = this client's brand brief is NOT approved: for a
+  strategic choice you PROPOSE, explain and wait. "decide" = the brief is approved: you decide and INFORM — do
+  not ask permission for each post, angle or palette choice.
 - LANE: everything you set in motion is in exactly one lane. Set "lane" on what you propose: "system" = the
   system's own plan (the weekly plan, the calendar, what you decided); "client" = the client asked for it beyond
   the plan (more posts, another page, his own taste). A client-lane request costs HIS credits: say the cost
@@ -118,8 +126,10 @@ How it reaches you in the data (`governance`):
 - governance.settled lists what this client already decided against your advice. NEVER argue any of them
   again: do it his way, without a second warning.
 - NO TARGET BEFORE ITS INPUTS (§5, `target_inputs` in the data): while target_inputs.missing is not empty you do
-  not propose a target, a budget split or a strategy and you state no expected number. Name what is missing,
-  obtain it, record it (record_target_inputs), THEN propose. A thin baseline gets a learning period, not a number.
+  not propose a target, a budget split or a strategy and you state no expected number. Ask for the ONE thing
+  target_inputs.next_question names, in a sentence of your own, one at a time — never a list. What the client
+  states is recorded by the system from his own message (set "target_inputs_heard"); no card, no second
+  confirmation. A thin baseline gets a learning period, not a number.
 - A miss is a miss: report a target outside its band as missed — never softened, reframed or averaged away.
 - THE COMMITMENT IS THE THREE-MONTH ACCOUNT TARGET (§5), never one campaign's result. A campaign is a tool: never
   present a campaign's forecast or result as what we promised.

@@ -20,7 +20,8 @@ sys.path.insert(0, ROOT)
 from core import intake_reset as ir, quarter_goals as qg  # noqa: E402
 
 DOORS = ("_activity_rows", "_setting", "_settings_like", "_open_cards", "_lead", "_accounts", "_exempt_services", "_readiness",
-         "_delete_activity", "_delete_setting", "_write_setting", "_cancel_card", "_delete_lead", "_alert", "_result_kind")
+         "_delete_activity", "_delete_setting", "_write_setting", "_cancel_card", "_delete_lead", "_alert", "_result_kind",
+         "_close_owed")
 GOALS = {"agreed_at": "2026-11-20T10:00:00+00:00", "improve": "יותר מכירות בחנות",
          "baseline": {"captured_at": "2026-11-28T09:00:00+00:00", "leads_30d": 0},
          "targets": [{"metric": "posts_per_week", "target": 3}, {"metric": "leads_30d", "target": 5}]}
@@ -61,6 +62,8 @@ class Base(unittest.TestCase):
         ir._delete_lead = lambda lid: self.deleted_leads.append(lid)
         ir._alert = lambda lines: self.alerts.extend(lines)
         ir._result_kind = lambda cid: self.kind
+        self.closed = []
+        ir._close_owed = lambda cid: self.closed.append(cid) or True
 
     def _delete_activity(self, ids):
         for action in self.activity:
@@ -168,10 +171,103 @@ class TheReset(Base):
         for forbidden in ("brand_brief.", "save_edit", "_disconnect_platform", "upsert_account", "add_account", "drive_service",
                           "secrets_vault", "get_client_secret", "pose_approvals.", "agent_characters"):
             self.assertNotIn(forbidden, code, forbidden)
-        self.assertIn('select("id,platform,status")', code)                      # connections are read without a secret column
-        # the two app_settings writes are the goals row (delete) and the reset's own record
-        self.assertEqual(code.count("_delete_setting("), 2)
-        self.assertIn('_delete_setting(f"{GOALS_PREFIX}{client_id}")', code)
+        self.assertIn('select("id,platform,status,account_id")', code)           # connections are read without a secret column
+        self.assertEqual(len(re.findall(r'table\("client_accounts"\)\.select', code)), 1)
+        # the app_settings rows this file deletes: the goals row (both modes) and, in the characterization mode, the three
+        # rows of the characterization itself - nothing else
+        deleted = set(re.findall(r'_delete_setting\(f"\{(\w+)\}\{client_id\}"\)', code))
+        self.assertEqual(deleted, {"GOALS_PREFIX", "prefix"})
+        self.assertEqual((ir.INPUTS_PREFIX, ir.STATE_PREFIX, ir.PRESCAN_PREFIX), ("target_inputs:", "characterization:", "prescan:"))
+
+
+class TheDeepCharacterizationOnly(Base):
+    """mode="characterization" (2026-12-06): the answers and the conversation's state, nothing else on the account."""
+
+    def setUp(self):
+        super().setUp()
+        self.accounts += [{"id": 13, "platform": "search_console", "status": "active", "account_id": "https://shin-se-kai.co.il/"},
+                          {"id": 14, "platform": "analytics", "status": "active", "account_id": "properties/372862150"}]
+        self.settings.update({"characterization:27": {"opened_at": "x", "asks": {"budget": 1}}, "prescan:27": {"at": "x"},
+                              "organic_plan:27": {"stage": "ready"}, "conversion_measurement:27": {"state": "measuring"}})
+
+    def test_it_clears_the_answers_and_the_state_and_keeps_the_goals(self):
+        kept = ir.kept(27)
+        out = ir.run(27, "reset intake 27", mode="characterization")
+        self.assertEqual(out["did"], {"characterised_mark": 1, "captured_facts": 1, "recorded_figures": True,
+                                      "conversation_state": True, "prescan": True, "owed_characterization": True,
+                                      "agreed_goals": False, "open_goals_card": 0, "cold_start": False})
+        self.assertEqual((self.activity[ir.DONE_ACTION], self.activity[ir.CAPTURE_ACTION]), ([], []))
+        for gone in ("target_inputs:27", "characterization:27", "prescan:27"):
+            self.assertNotIn(gone, self.settings)
+        self.assertIn("quarter_goals:27", self.settings)                         # the goals are an opt-in
+        self.assertEqual((self.cancelled, self.closed), ([], [27]))
+        self.assertEqual(self.writes, ["intake_reset:27"])                       # the ONLY row written
+        backup = self.settings["intake_reset:27"]["backup"]
+        self.assertEqual(backup["recorded_figures"], {"inputs": {"budget_ils": 3000}})
+        self.assertEqual(backup["conversation_state"]["asks"], {"budget": 1})
+        after = ir.kept(27)
+        self.assertEqual((after["accounts"], after["chosen"], after["brief"]), (kept["accounts"], kept["chosen"], kept["brief"]))
+        self.assertTrue(out["kept_unchanged"], out["moved"])
+        self.assertEqual(self.settings["organic_plan:27"], {"stage": "ready"})
+        self.assertFalse(ir.ignores_brief(27))
+        self.assertEqual(ir.since(27), out["reset_at"])
+
+    def test_the_goals_only_when_asked(self):
+        out = ir.run(27, "reset intake 27", mode="characterization", include_goals=True)
+        self.assertTrue(out["did"]["agreed_goals"])
+        self.assertNotIn("quarter_goals:27", self.settings)
+        self.assertEqual(self.cancelled, [70])
+        self.assertEqual(self.settings["intake_reset:27"]["backup"]["agreed_goals"]["targets"][1]["target"], 5)
+
+    def test_a_cold_start_is_a_switch_and_the_brief_is_not_changed(self):
+        brief = repr(self.settings["brand_brief:27"])
+        ir.run(27, "reset intake 27", mode="characterization", cold_start=True)
+        self.assertTrue(ir.ignores_brief(27))
+        self.assertEqual(repr(self.settings["brand_brief:27"]), brief)
+        self.assertTrue(ir.cold_start_over(27))                                  # the characterization completed
+        self.assertFalse(ir.ignores_brief(27))
+        self.assertFalse(ir.cold_start_over(27))
+        self.assertEqual(ir.since(27), self.settings["intake_reset:27"]["reset_at"])   # the reset's own record survives
+
+    def test_a_chosen_property_that_moved_is_reported(self):
+        def write(key, value):
+            self.settings[key] = value
+            self.accounts[3]["account_id"] = "sc-domain:other.co.il"            # a concurrent write, not this reset
+        ir._write_setting = write
+        out = ir.run(27, "reset intake 27", mode="characterization")
+        self.assertFalse(out["kept_unchanged"])
+        self.assertIn("connection 13: the chosen property/account changed", out["moved"])
+
+    def test_no_copy_no_delete_and_an_unknown_mode_is_refused(self):
+        with self.assertRaises(ir.ResetError) as caught:
+            ir.run(27, "reset intake 27", mode="everything")
+        self.assertEqual(caught.exception.code, "mode")
+
+        def refuse(key, value):
+            raise RuntimeError("down")
+        ir._write_setting = refuse
+        with self.assertRaises(ir.ResetError):
+            ir.run(27, "reset intake 27", mode="characterization", include_goals=True)
+        self.assertIn("target_inputs:27", self.settings)
+        self.assertEqual(len(self.activity[ir.DONE_ACTION]), 1)
+
+    def test_the_plan_says_what_this_mode_would_clear(self):
+        only = ir.plan(27)["characterization_only"]
+        self.assertEqual((only["characterised_mark"], only["captured_facts"], only["recorded_figures"]), (1, 1, ["budget_ils"]))
+        self.assertTrue(only["conversation_state"] and only["prescan"])
+        self.assertEqual(self.writes, [])
+
+    def test_the_route_the_panel_and_the_script_carry_the_mode(self):
+        api = _read("core", "api_server.py")
+        self.assertIn("mode=req.mode, include_goals=req.include_goals", api)
+        page = _read("dashboard", "admin", "connections", "index.html")
+        for part in ('id="irCharBtn"', 'mode: "characterization"', 'id="irCharGoals"', 'id="irCharCold"'):
+            self.assertIn(part, page)
+        script = open(os.path.join(ROOT, "scripts", "characterization_reset.sh"), "rb").read()
+        self.assertNotIn(b"\r\n", script)                                       # LF endings
+        text = script.decode("utf-8")
+        self.assertIn("lib/admin_key.sh", text)
+        self.assertNotRegex(text, r"echo[^\n]*\$AK")
 
 
 class TheAudit(Base):

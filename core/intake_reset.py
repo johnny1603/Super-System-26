@@ -29,6 +29,25 @@ would end the new interview on its first turn.
 
 `audit()` — every client's agreed result target against what that client says a
 result is (a sales business with an enquiries target, or the reverse).
+
+## The deep characterization only (2026-12-06, `mode="characterization"`)
+
+Built so the owner can run the rebuilt deep characterization on client 27 from the
+start. It clears ONLY the characterization answers and the conversation's state
+(`CHARACTERIZATION_CLEARS`): the characterised mark, the captured facts, the figures
+the client gave for the goals (`target_inputs:<id>`), the conversation's own state
+(`characterization:<id>`), the stored pre-scan (`prescan:<id>`, read again at the
+next opening) and an open "characterization owed" item of the manager. Two opt-ins:
+- `include_goals`: also the agreed goals and an open goals card (so the goals
+  decision is taken again);
+- `cold_start`: a SWITCH, not a deletion - until that characterization completes,
+  the figures written in the brand brief are not read as already known
+  (`ignores_brief`, read by core/target_inputs), so the client is asked as a new
+  client would be. The brief itself is never changed; `cold_start_over` ends it.
+It never touches a connection, a stored key or a chosen property (Search Console,
+Analytics: `client_accounts`, compared before and after, the chosen property
+included), the brief, the organic plan, what counts as a result, the chat history,
+the 90-day stamp or the sales lead.
 """
 from datetime import datetime, timezone
 
@@ -42,6 +61,10 @@ GOALS_CARD = "agree_quarter_goals"
 OPEN_CARD_STATUSES = ("proposed", "awaiting_staff")
 
 DELETES = ("characterised_mark", "captured_facts", "agreed_goals", "open_goals_card", "sales_lead")
+MODES = ("full", "characterization")
+INPUTS_PREFIX, STATE_PREFIX, PRESCAN_PREFIX = "target_inputs:", "characterization:", "prescan:"
+CHARACTERIZATION_CLEARS = ("characterised_mark", "captured_facts", "recorded_figures", "conversation_state", "prescan",
+                           "owed_characterization")
 # app_settings rows that must be byte-for-byte the same after a reset (key prefix → what it is)
 KEEPS = {"brand_brief:": "brand brief (every version)", "brand_kit:": "brand kit", "drive_folders:": "connected Drive folders",
          "drive_assets:": "connected-folder index", "media_library:": "media library", "pose_approvals:": "approved poses",
@@ -104,9 +127,15 @@ def _lead(client_id: int) -> dict:
 
 
 def _accounts(client_id: int) -> list:
-    """Platform + status only — never a secret column."""
-    return (_db().table("client_accounts").select("id,platform,status").eq("client_id", int(client_id))
+    """Platform, status and the chosen property/account id — never a secret column."""
+    return (_db().table("client_accounts").select("id,platform,status,account_id").eq("client_id", int(client_id))
             .order("id").limit(200).execute().data or [])
+
+
+def _close_owed(client_id: int) -> bool:
+    """The manager's open "characterization owed" item is closed (his own module's function; a price promise stays)."""
+    from core import manager_initiative
+    return bool(manager_initiative.characterization_done(client_id))
 
 
 def _exempt_services(client_id: int) -> list:
@@ -167,7 +196,10 @@ def kept(client_id: int) -> dict:
     brief = _setting(f"brand_brief:{int(client_id)}") or {}
     versions = brief.get("versions") or []
     last = versions[-1] if versions else {}
-    return {"accounts": [f"{a.get('platform')}:{a.get('status')}:{a.get('id')}" for a in _accounts(client_id)],
+    accounts = _accounts(client_id)
+    return {"accounts": [f"{a.get('platform')}:{a.get('status')}:{a.get('id')}" for a in accounts],
+            # the property / account each connection points at (a Search Console site, an Analytics property...)
+            "chosen": {str(a.get("id")): _fingerprint(a.get("account_id") or "") for a in accounts},
             "settings": settings,
             "brief": {"versions": len(versions), "v": last.get("v"), "status": last.get("status"),
                       "chars": len(last.get("text") or "")}}
@@ -183,6 +215,32 @@ def since(client_id: int) -> str:
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: reset marker unreadable ({type(e).__name__})")
         return ""
+
+
+def ignores_brief(client_id: int) -> bool:
+    """True while a COLD-START characterization is under way: the figures written in the brand brief are not read
+    as already known, so the client is asked as a new client would be. The brief is never changed. Never raises."""
+    try:
+        return bool((_setting(f"{PREFIX}{int(client_id)}") or {}).get("cold_start"))
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: cold-start switch unreadable ({type(e).__name__})")
+        return False
+
+
+def cold_start_over(client_id: int) -> bool:
+    """The characterization completed: the cold-start switch is taken off. True when it was on. Never raises."""
+    try:
+        key = f"{PREFIX}{int(client_id)}"
+        value = _setting(key) or {}
+        if not value.get("cold_start"):
+            return False
+        value = {k: v for k, v in value.items() if k != "cold_start"}
+        value["cold_start_ended_at"] = _now()
+        _write_setting(key, value)
+        return True
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: cold-start switch not taken off ({type(e).__name__})")
+        return False
 
 
 # ─── The plan (reads only) ───────────────────────────────────────────────────
@@ -241,7 +299,18 @@ def plan(client_id: int) -> dict:
         "sales_lead": lead_view,
     }
     keep = kept(client_id)
-    return {"client_id": client_id, "delete": delete,
+    figures = (_setting(f"{INPUTS_PREFIX}{client_id}") or {}).get("inputs") or {}
+    only = {"characterised_mark": len(done), "captured_facts": len(facts), "recorded_figures": sorted(figures),
+            "conversation_state": _setting(f"{STATE_PREFIX}{client_id}") is not None,
+            "prescan": _setting(f"{PRESCAN_PREFIX}{client_id}") is not None,
+            "optional": {"include_goals": {"agreed_goals": delete["agreed_goals"], "open_goals_card": delete["open_goals_card"]},
+                         "cold_start": "a switch: figures written in the brand brief are asked again until the "
+                                       "characterization completes; the brief is not changed"},
+            "cold_start_on": bool((_setting(f"{PREFIX}{client_id}") or {}).get("cold_start")),
+            "never_touched": ["connections, stored keys and the chosen properties (Search Console, Analytics)", "the brand brief",
+                              "the organic plan", "what counts as a result", "chat history", "the 90-day clock stamp",
+                              "the sales lead"]}
+    return {"client_id": client_id, "delete": delete, "characterization_only": only,
             "keep": {"connections": keep["accounts"], "brand_brief": keep["brief"],
                      "stored": {key: KEEPS[key[:key.index(":") + 1]] for key in keep["settings"]},
                      "also": ["chat history (the new interview reads only what is said after the reset)",
@@ -253,13 +322,19 @@ def plan(client_id: int) -> dict:
 
 # ─── The reset ───────────────────────────────────────────────────────────────
 
-def run(client_id: int, confirm: str, include_lead: bool = False, by: str = "admin") -> dict:
+def run(client_id: int, confirm: str, include_lead: bool = False, by: str = "admin", mode: str = "full",
+        include_goals: bool = False, cold_start: bool = False) -> dict:
     """Delete exactly what `plan` listed, after a copy of each row is stored.
     Refuses without the typed phrase; ABORTS before deleting anything when the
-    copy cannot be stored; verifies afterwards that nothing kept has moved."""
+    copy cannot be stored; verifies afterwards that nothing kept has moved.
+    `mode="characterization"` = the deep characterization only (module docstring)."""
     client_id = int(client_id)
     if str(confirm or "").strip() != phrase(client_id):
         raise ResetError("confirm", f"type exactly: {phrase(client_id)}")
+    if mode not in MODES:
+        raise ResetError("mode", f"mode is one of: {', '.join(MODES)}")
+    if mode == "characterization":
+        return _run_characterization(client_id, bool(include_goals), bool(cold_start), by)
     before = kept(client_id)
     done, facts = _activity_rows(client_id, DONE_ACTION), _activity_rows(client_id, CAPTURE_ACTION)
     goals = _setting(f"{GOALS_PREFIX}{client_id}")
@@ -296,9 +371,7 @@ def run(client_id: int, confirm: str, include_lead: bool = False, by: str = "adm
         did["sales_lead"] = True
 
     after = kept(client_id)
-    moved = ([f"connections changed: {before['accounts']} -> {after['accounts']}"] if before["accounts"] != after["accounts"] else [])
-    moved += [f"{key} changed" for key in sorted(set(before["settings"]) | set(after["settings"]))
-              if before["settings"].get(key) != after["settings"].get(key)]
+    moved = _moved(before, after)
     left = bool(_activity_rows(client_id, DONE_ACTION)) or _setting(f"{GOALS_PREFIX}{client_id}") is not None
     line = (f"client {client_id}: intake reset by {by} — characterised mark {did['characterised_mark']}, captured facts "
             f"{did['captured_facts']}, agreed goals {'removed' if did['agreed_goals'] else 'none'}, open goals cards cancelled "
@@ -312,6 +385,81 @@ def run(client_id: int, confirm: str, include_lead: bool = False, by: str = "adm
         print(f"[{SERVICE_NAME}] client {client_id}: reset not alerted ({type(e).__name__})")
     return {"client_id": client_id, "reset_at": stamp, "did": did, "kept_unchanged": not moved, "moved": moved,
             "still_marked": left, "brand_brief": after["brief"], "intake_can_start": can_start(client_id)}
+
+
+def _moved(before: dict, after: dict, allowed: tuple = ()) -> list:
+    moved = ([f"connections changed: {before['accounts']} -> {after['accounts']}"] if before["accounts"] != after["accounts"] else [])
+    moved += [f"connection {key}: the chosen property/account changed"
+              for key in sorted(set(before.get("chosen") or {}) | set(after.get("chosen") or {}))
+              if (before.get("chosen") or {}).get(key) != (after.get("chosen") or {}).get(key)]
+    moved += [f"{key} changed" for key in sorted(set(before["settings"]) | set(after["settings"]))
+              if before["settings"].get(key) != after["settings"].get(key) and not key.startswith(allowed)]
+    return moved
+
+
+def _run_characterization(client_id: int, include_goals: bool, cold_start: bool, by: str) -> dict:
+    """The deep characterization only: its answers and its conversation state. Copy first, then clear."""
+    before = kept(client_id)
+    done, facts = _activity_rows(client_id, DONE_ACTION), _activity_rows(client_id, CAPTURE_ACTION)
+    figures = _setting(f"{INPUTS_PREFIX}{client_id}")
+    talk = _setting(f"{STATE_PREFIX}{client_id}")
+    scan = _setting(f"{PRESCAN_PREFIX}{client_id}")
+    goals = _setting(f"{GOALS_PREFIX}{client_id}") if include_goals else None
+    cards = _open_cards(client_id) if include_goals else []
+
+    stamp = _now()
+    previous = _setting(f"{PREFIX}{client_id}") or {}
+    record = {"reset_at": stamp, "by": str(by)[:40], "mode": "characterization",
+              "backup": {"characterised_mark": done, "captured_facts": facts, "recorded_figures": figures,
+                         "conversation_state": talk, "agreed_goals": goals, "open_goals_card": cards},
+              "earlier": ([{k: previous.get(k) for k in ("reset_at", "by", "backup")}] + list(previous.get("earlier") or []))[:5]
+              if previous.get("reset_at") else list(previous.get("earlier") or [])}
+    if cold_start:
+        record["cold_start"] = stamp
+    try:
+        _write_setting(f"{PREFIX}{client_id}", record)           # the copy FIRST: no copy, no delete
+    except Exception as e:
+        raise ResetError("backup_failed", f"nothing was deleted ({type(e).__name__})")
+
+    did = {"characterised_mark": 0, "captured_facts": 0, "recorded_figures": False, "conversation_state": False,
+           "prescan": False, "owed_characterization": False, "agreed_goals": False, "open_goals_card": 0,
+           "cold_start": bool(cold_start)}
+    if done:
+        _delete_activity([r["id"] for r in done])
+        did["characterised_mark"] = len(done)
+    if facts:
+        _delete_activity([r["id"] for r in facts])
+        did["captured_facts"] = len(facts)
+    for name, prefix, value in (("recorded_figures", INPUTS_PREFIX, figures), ("conversation_state", STATE_PREFIX, talk),
+                                ("prescan", PRESCAN_PREFIX, scan)):
+        if value is not None:
+            _delete_setting(f"{prefix}{client_id}")
+            did[name] = True
+    try:
+        did["owed_characterization"] = _close_owed(client_id)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: the manager's open characterization item was not closed ({type(e).__name__})")
+    if include_goals:
+        if goals is not None:
+            _delete_setting(f"{GOALS_PREFIX}{client_id}")
+            did["agreed_goals"] = True
+        did["open_goals_card"] = sum(1 for c in cards if _cancel_card(c["id"]))
+
+    after = kept(client_id)
+    moved = _moved(before, after, allowed=(INPUTS_PREFIX,))      # the recorded figures are cleared on purpose here
+    line = (f"client {client_id}: deep characterization reset by {by} — characterised mark {did['characterised_mark']}, captured "
+            f"facts {did['captured_facts']}, recorded figures {'cleared' if did['recorded_figures'] else 'none'}, goals "
+            f"{'removed' if did['agreed_goals'] else 'kept'}, cold start {'ON' if cold_start else 'off'}. Connections, chosen "
+            f"properties and the brief were not written to. A copy of every removed row is in app_settings {PREFIX}{client_id}.")
+    if moved:
+        line += " SOMETHING THAT MUST NOT MOVE DID (a concurrent write, not this reset — it writes to none of them): " + "; ".join(moved)
+    try:
+        _alert([line])
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: reset not alerted ({type(e).__name__})")
+    return {"client_id": client_id, "reset_at": stamp, "mode": "characterization", "did": did, "kept_unchanged": not moved,
+            "moved": moved, "still_marked": bool(_activity_rows(client_id, DONE_ACTION)), "brand_brief": after["brief"],
+            "intake_can_start": can_start(client_id)}
 
 
 # ─── Targets that contradict the client's own result definition ──────────────

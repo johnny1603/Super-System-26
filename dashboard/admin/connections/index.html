@@ -132,6 +132,13 @@ button { font-family:inherit; font-size:13px; background:var(--panel-2); color:v
       <label class="muted" id="irLeadWrap" style="margin:0;display:none;"><input type="checkbox" id="irLead"> למחוק גם את ליד המכירה מהריצה הקודמת</label>
       <button id="irRunBtn">לאפס עכשיו</button>
     </div>
+    <!-- The deep characterization ONLY (mode "characterization"): its answers and its conversation state. -->
+    <div class="row" id="irCharRow" style="display:none;">
+      <span class="muted"><b>או: איפיון עמוק בלבד</b> (תשובות האיפיון ומצב השיחה; חיבורים, נכסים שנבחרו ותדריך המותג לא נוגעים בהם)</span>
+      <label class="muted" style="margin:0;"><input type="checkbox" id="irCharGoals"> לאפס גם את היעדים</label>
+      <label class="muted" style="margin:0;"><input type="checkbox" id="irCharCold"> התחלה קרה: לשאול גם מה שכתוב בתדריך (התדריך לא משתנה)</label>
+      <button id="irCharBtn">לאפס איפיון עמוק בלבד</button>
+    </div>
   </div>
   <!-- The domain layer (core/domain_file): the trade-and-place key of a client, and the SHARED file of that trade.
        Every line shows its source and the rule that let it into the shared file. -->
@@ -542,6 +549,13 @@ async function irPlan() {
       + (d.contradiction && d.contradiction.counted ? `<div>${irContra(d.contradiction)}</div>` : "")
       + `<div style="margin-top:6px;">${irStart(d.intake_can_start)}</div>`
       + (d.nothing_to_reset ? "<div>אין מה לאפס אצל הלקוח הזה.</div>" : "");
+    const co = d.characterization_only || {};
+    out.insertAdjacentHTML("beforeend", `<div style="margin-top:6px;"><b>איפיון עמוק בלבד</b> ינקה: סימון ״מאופיין״ (${esc(co.characterised_mark || 0)}), מה שנאסף (${esc(co.captured_facts || 0)}), נתונים שנרשמו ליעדים (${esc((co.recorded_figures || []).join(", ") || "אין")}), מצב השיחה והסריקה המוקדמת.${co.cold_start_on ? " <b>התחלה קרה פעילה כרגע.</b>" : ""}</div>`);
+    document.getElementById("irPhrase").textContent = d.confirm_phrase;
+    document.getElementById("irCharGoals").checked = false; document.getElementById("irCharCold").checked = false;
+    document.getElementById("irCharRow").style.display = "";
+    if (d.nothing_to_reset) { document.getElementById("irConfirm").value = ""; document.getElementById("irRunRow").style.display = ""; document.getElementById("irRunBtn").style.display = "none"; }
+    else document.getElementById("irRunBtn").style.display = "";
     if (!d.nothing_to_reset) {
       document.getElementById("irPhrase").textContent = d.confirm_phrase;
       document.getElementById("irConfirm").value = ""; document.getElementById("irLead").checked = false;
@@ -565,6 +579,21 @@ async function irRun() {
       <div style="margin-top:6px;">${irStart(d.intake_can_start)}</div>`;
   } catch (e) { if (e.message !== "auth") out.insertAdjacentHTML("beforeend", "<div>האיפוס נכשל — לא ידוע מה בוצע; ללחוץ שוב על ״מה יימחק ומה יישמר״.</div>"); }
 }
+async function irCharRun() {
+  const out = document.getElementById("irOut"), cid = parseInt(document.getElementById("irClient").value, 10);
+  const confirm = document.getElementById("irConfirm").value.trim();
+  if (confirm !== document.getElementById("irPhrase").textContent) { out.insertAdjacentHTML("beforeend", "<div>המשפט שהוקלד לא תואם — לא בוצע דבר.</div>"); return; }
+  try {
+    const d = await api("/api/admin/intake-reset/" + cid, { confirm, mode: "characterization",
+      include_goals: document.getElementById("irCharGoals").checked, cold_start: document.getElementById("irCharCold").checked });
+    document.getElementById("irRunRow").style.display = "none"; document.getElementById("irCharRow").style.display = "none";
+    out.innerHTML = `<div><b>האיפיון העמוק אופס.</b> סימון ״מאופיין״: ${esc(d.did.characterised_mark)} · נאסף: ${esc(d.did.captured_facts)} · נתונים ליעדים: ${d.did.recorded_figures ? "נוקו" : "לא היו"} · יעדים: ${d.did.agreed_goals ? "נמחקו" : "נשמרו"} · התחלה קרה: ${d.did.cold_start ? "פעילה" : "לא"}</div>
+      <div>${d.kept_unchanged ? "חיבורים, הנכסים שנבחרו, תדריך המותג וכל השאר נבדקו אחרי האיפוס: לא השתנו." : "<b>משהו שלא אמור להשתנות השתנה בזמן האיפוס:</b> " + esc(d.moved.join("; "))}</div>
+      ${d.still_marked ? "<div><b>הלקוח עדיין מסומן — האיפוס לא הושלם.</b></div>" : ""}
+      <div style="margin-top:6px;">${irStart(d.intake_can_start)}</div>`;
+  } catch (e) { if (e.message !== "auth") out.insertAdjacentHTML("beforeend", "<div>האיפוס נכשל — לא ידוע מה בוצע; ללחוץ שוב על ״מה יימחק ומה יישמר״.</div>"); }
+}
+document.getElementById("irCharBtn").addEventListener("click", irCharRun);
 async function irAudit() {
   const out = document.getElementById("irOut");
   document.getElementById("irRunRow").style.display = "none";

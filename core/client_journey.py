@@ -323,6 +323,12 @@ def note_connections_complete(client_id: int) -> dict:
     from agents.client_agent import log_activity
     log_activity(client_id, SERVICE_NAME, CONNECTIONS_COMPLETE_ACTION,
                  {"steps": status["expected"]}, {})
+    try:
+        # Everything is connected: we LOOK before the manager asks anything (core/prescan, behind the page)
+        from core import prescan
+        prescan.start(client_id)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: the pre-scan was not started ({type(e).__name__})")
     return {"newly_completed": True, "at": connections_completed_at(client_id)}
 
 

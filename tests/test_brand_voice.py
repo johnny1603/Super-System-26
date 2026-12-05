@@ -188,10 +188,11 @@ class TheToneIsTheSystems(Base):
 class AskedOnceInOnboarding(Base):
     def test_the_interview_asks_it_once_and_keeps_the_clients_own_words(self):
         src = _src("agents", "interview_agent.py")
-        self.assertIn('"יש משהו שאסור לנו להגיד עליכם?"', src)
-        self.assertIn("captured.never_say IN THEIR OWN", src)
-        self.assertIn("NEVER ask again", src)
-        self.assertIn('"never_say_set": _never_say_set(client_id)', src)
+        self.assertIn("יש משהו שאסור לנו להגיד עליכם?", src)
+        self.assertIn('"never_say": his answer to what may never be said about them, in his own words', src)
+        # asked ONCE: only while nothing is on record, and an answer ("nothing" included) closes it
+        self.assertIn("if not _never_say_set(client_id):\n        out.add(\"never_say\")", src)
+        self.assertIn('if "never_say" in answered:\n        let_go.add("never_say")', src)
         self.assertIn('"never_say": "",', src)
         body = src[src.index("def _store_never_say"):src.index("def _store_captured")]
         self.assertIn('brand_voice.save(client_id, text, "onboarding")', body)

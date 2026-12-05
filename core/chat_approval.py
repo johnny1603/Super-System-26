@@ -127,9 +127,12 @@ CAN_UNDO = _five("אם תתחרטו, אפשר לבטל את זה אחר כך: פ
                  "Si vous changez d'avis, on peut l'annuler ensuite : dites-le-moi.",
                  "إن غيّرتم رأيكم يمكن التراجع عنه لاحقًا: فقط أخبروني.",
                  "Если передумаете, это можно отменить потом: просто напишите мне.")
-CANNOT_UNDO = _five("את זה אי אפשר לבטל אחרי שזה רץ.", "This can't be undone once it has run.",
-                    "Cela ne peut pas être annulé une fois lancé.", "لا يمكن التراجع عن هذا بعد تنفيذه.",
-                    "Это нельзя отменить после выполнения.")
+# Said ONLY where it is true of the client's own asset or money (IRREVERSIBLE): a sent e-mail, a deleted page, a
+# paid render. Never on research or a report (2026-12-06, client 27: it stood on the keyword-research card, where
+# there is nothing to take back and nothing the client should be worried about).
+CANNOT_UNDO = _five("אחרי האישור אי אפשר להחזיר את זה.", "Once approved, this can't be taken back.",
+                    "Une fois validé, on ne peut plus revenir en arrière.", "بعد الموافقة لا يمكن التراجع عن ذلك.",
+                    "После подтверждения это уже нельзя вернуть.")
 STOP_HINT = _five("אפשר לעצור בכל שלב: כפתור \"עצור\" בכרטיס, או לכתוב לי \"עצור\".",
                   "You can stop it at any stage: the \"Stop\" button on the card, or just write \"stop\".",
                   "Vous pouvez l'arrêter à tout moment : le bouton « Arrêter » sur la carte, ou écrivez « stop ».",
@@ -143,13 +146,14 @@ def heavy(spec: dict) -> bool:
 
 
 def undo_note(action: str, spec: dict, lang: str) -> str:
-    """The card's line on whether it can be undone — for heavy, paid or
-    irreversible actions only ('' for the light ones)."""
+    """The card's line on whether it can be undone. "Can't be taken back" is
+    said only of an action that really is IRREVERSIBLE; a slow action that
+    only reads, researches or writes a draft carries no such line."""
     if action in UNDO:
         return pick(CAN_UNDO, lang)
     if action in UNDO_BY_HAND:
         return pick(UNDO_BY_HAND[action], lang)
-    if action in IRREVERSIBLE or action in COST or heavy(spec):
+    if action in IRREVERSIBLE:
         return pick(CANNOT_UNDO, lang)
     return ""
 

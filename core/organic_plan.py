@@ -526,11 +526,11 @@ TEXT = {
                            "Ensuite : la stratégie — quoi faire, dans quel ordre et pourquoi, avec une estimation de durée.",
                            "التالي: الاستراتيجية — ماذا نفعل وبأي ترتيب ولماذا، مع تقدير زمني.",
                            "Дальше: стратегия — что делаем, в каком порядке и почему, с оценкой сроков."),
-    "ready": _five("התוכנית האורגנית מוכנה. אפשר לסכם את היעדים ל-3 החודשים.",
-                   "The organic plan is ready. We can agree the 3-month goals.",
-                   "Le plan organique est prêt. Nous pouvons convenir des objectifs à 3 mois.",
-                   "الخطة العضوية جاهزة. يمكننا الاتفاق على أهداف الأشهر الثلاثة.",
-                   "Органический план готов. Можно согласовать цели на 3 месяца."),
+    "ready": _five("התוכנית האורגנית מוכנה. נשארה החלטה אחת: היעדים.",
+                   "The organic plan is ready. One decision is left: the goals.",
+                   "Le plan organique est prêt. Il reste une décision : les objectifs.",
+                   "الخطة العضوية جاهزة. بقي قرار واحد: الأهداف.",
+                   "Органический план готов. Осталось одно решение: цели."),
     # Only the COMMITTED estimate reaches the client; the internal one (and the
     # 15% buffer between them) never does (2026-11-19).
     "estimate_line": _five("הערכה: תזוזה ברורה בביטויים האלה תוך כ-{c} חודשים.",

@@ -1,8 +1,10 @@
 """The 3-month goals card (core/quarter_goals) — registered into
 agent_actions.ACTIONS.
 
-- `agree_quarter_goals`  the manager proposes it after the deep
-                         characterisation: ONE card with the three tracks
+- `agree_quarter_goals`  the LAST ACT of the deep characterization (2026-12-06):
+                         CODE offers it the moment it can be offered (`offer`),
+                         the client never has to ask for it or type a word. ONE
+                         card with the three tracks
                          (posts a week run by מאיה, the organic keywords, what
                          must improve). The client's click stores them; a new
                          card replaces the old goals. Nothing runs, nothing is
@@ -65,6 +67,40 @@ def set_ads_goal(client_id: int) -> dict:
     return out
 
 
+GOALS_OFFER = {
+    "he": "נשארה החלטה אחת: היעדים. הנה ההצעה שלי.",
+    "en": "One decision is left: the goals. Here is what I propose.",
+    "fr": "Il reste une décision : les objectifs. Voici ma proposition.",
+    "ar": "بقي قرار واحد: الأهداف. هذا ما أقترحه.",
+    "ru": "Осталось одно решение: цели. Вот моё предложение.",
+}
+
+
+def offer(client_id: int, lang: str = None, persona: str = "general") -> dict:
+    """THE NEXT STEP TOWARD THE AGREED GOALS, TAKEN BY CODE: {"card", "text"} (either may be empty), {} when the
+    goals are already agreed or nothing could be done. What comes back is exactly what happened:
+    - the research is still due  → it was STARTED (an in-package run, no approval) and `text` says so;
+    - the client's choice of phrases is due → `text` is that question;
+    - an input is missing        → `text` is ONE question;
+    - everything is there        → the goals card, with one line before it.
+    Never raises."""
+    try:
+        from core import agent_actions as aa, client_language
+        lang = client_language.resolve(client_id, lang)
+        if quarter_goals.agreed(client_id):
+            return {}
+        out = aa.propose(client_id, "client_chat", persona, {"name": "agree_quarter_goals", "params": {}},
+                         by_code=True, context={"language": lang})
+    except Exception as e:
+        print(f"[quarter_goals_actions] client {client_id}: the next step toward the goals was not taken ({type(e).__name__}: {str(e)[:160]})")
+        return {}
+    card = out.get("card")
+    text = out.get("notice") or out.get("clarify") or out.get("refuse") or ""
+    if card and not text and card.get("action") == "agree_quarter_goals":
+        text = GOALS_OFFER.get(lang) or GOALS_OFFER["he"]
+    return {"card": card, "text": text} if (card or text) else {}
+
+
 def build(aa) -> dict:
     _txt = aa._txt
 
@@ -83,14 +119,14 @@ def build(aa) -> dict:
         # input is missing there is no card at all — the client reads what is missing.
         now = target_inputs.state(client_id)
         if now["missing"]:
-            return {"clarify": target_inputs.missing_text(now, lang)}
+            return {"clarify": target_inputs.next_question_text(now, lang)}     # ONE question, never a list
         clean = {k: v for k, v in (params or {}).items() if k in ("posts_per_week", "improve")}
         if organic_covered(client_id):
             value = organic_plan.current(client_id)
             step = organic_plan.stage(value)
             if step in ("state", "keywords"):
-                return {"switch_to": "advance_organic_plan", "switch_params": {},
-                        "notice": organic_plan.next_line(client_id, lang)}
+                # the research is inside the package: it STARTS here, and the client reads that it started
+                return {"switch_to": "advance_organic_plan", "switch_params": {}}
             if step == "approve":
                 return {"clarify": organic_plan.next_line(client_id, lang)}
             if step != "ready":
@@ -113,8 +149,12 @@ def build(aa) -> dict:
             # The RESULT target is in what THIS client counts: sales for a store, enquiries otherwise.
             # An aim in the other unit is dropped (a store client gets no enquiries target).
             key = "sales" if now.get("kind") == "sales" else "leads"
+            basis = target_inputs.history_basis(now)
+            if (params or {}).get(f"{key}_aim") in (None, "") and basis and (context or {}).get("by_code"):
+                # The card is offered by CODE (no model aim): the aim is what the client's own history supports at
+                # the recorded budget - the very sentence the card prints under the number. Never more.
+                params = {**(params or {}), f"{key}_aim": target_inputs.history_ceiling(basis)}
             if (params or {}).get(f"{key}_aim") not in (None, ""):
-                basis = target_inputs.history_basis(now)
                 aim = min(int(float(params[f"{key}_aim"])), target_inputs.history_ceiling(basis)) if basis else 0
                 if aim >= 1:                      # never above what the client's own history supports
                     clean[f"{key}_aim"], clean[f"{key}_basis"] = aim, basis
@@ -255,13 +295,6 @@ def build(aa) -> dict:
     }
     inputs_done = _txt(
         "נרשם ✓", "Recorded ✓", "Enregistré ✓", "تم التسجيل ✓", "Записано ✓")
-    inputs_ready = _txt(
-        "עכשיו יש לי את מה שצריך כדי להציע יעדים. כתבו לי \"יעדים\" ואציע.",
-        "I now have what it takes to propose targets. Write \"goals\" and I will propose them.",
-        "J'ai maintenant ce qu'il faut pour proposer des objectifs. Écrivez « objectifs » et je les propose.",
-        "لديّ الآن ما يلزم لاقتراح الأهداف. اكتبوا \"الأهداف\" وسأقترحها.",
-        "Теперь у меня есть всё, чтобы предложить цели. Напишите «цели» — и я предложу.")
-    inputs_still = _txt("עדיין חסר:", "Still missing:", "Il manque encore :", "ما زال ينقص:", "Ещё не хватает:")
 
     def v_input_text(limit):
         return lambda value, client_id: aa._v_short_text(value, limit)
@@ -281,8 +314,8 @@ def build(aa) -> dict:
     def prepare_inputs(client_id, params, context, rows):
         lang = (context or {}).get("language") or "he"
         clean = target_inputs.clean(params)
-        if not clean:                      # nothing to record: say what is missing, in words
-            return {"clarify": target_inputs.missing_text(target_inputs.state(client_id), lang)}
+        if not clean:                      # nothing to record: ONE question about what is still needed
+            return {"clarify": target_inputs.next_question_text(target_inputs.state(client_id), lang)}
         if rows:
             return {"params": clean, "supersedes": rows[0].get("id")}
         return {"params": clean}
@@ -315,14 +348,16 @@ def build(aa) -> dict:
             # the internal 90-day target, set after the click. It refuses by name while an input is
             # missing or the account is not measuring — see set_ads_goal.
             background_tasks.add_task(set_ads_goal, client_id)
-        return {"missing": target_inputs.missing(client_id)}
+        # What comes next is taken by code, never asked for with a magic word: the next ONE question, or the
+        # goals card itself (`offer`)
+        nxt = offer(client_id, aa._lang(client_id))
+        out = {"next": nxt.get("text", "")}
+        if nxt.get("card"):
+            out["next_card"] = nxt["card"]
+        return out
 
     def inputs_done_message(result, lang):
-        gaps = result.get("missing") or []
-        if not gaps:
-            return aa._pick(inputs_done, lang) + " " + aa._pick(inputs_ready, lang)
-        return "\n".join([aa._pick(inputs_done, lang) + " " + aa._pick(inputs_still, lang)]
-                         + [f"• {target_inputs._pick(target_inputs.NAMES[k], lang)}" for k in gaps if k in target_inputs.NAMES])
+        return " ".join(t for t in (aa._pick(inputs_done, lang), result.get("next") or "") if t)
 
     done = _txt(
         "סוכם ✓ היעדים מופיעים עכשיו במסך הבית, עם איפה כל אחד עומד והצעד הבא. נעדכן אותם יחד בכל רגע.",
@@ -334,7 +369,9 @@ def build(aa) -> dict:
     return {
         "agree_quarter_goals": {
             "approver": "client", "client_requestable": True, "internal_only": False, "kind": "execute",
-            "does": "THE 3-MONTH GOALS: after the deep characterisation, ONE card with the client's goals for the next "
+            "does": "THE GOALS (the last act of the deep characterization). THE SYSTEM OFFERS THIS CARD BY ITSELF the moment "
+                    "it can - after the characterization, after the client chose his phrases, after a missing figure was "
+                    "given - so you propose it only when the client asks to see or change the goals. ONE card with the client's goals for the next "
                     "3 months, EVERY goal a NUMBER (terms §6: 90% of a numeric target counts as met, else the 3 months' "
                     "management fees are refunded) — a steady social presence (posts a week, run by מאיה), organic growth focused ONLY on "
                     "the keywords the client APPROVED in the organic plan, and what must improve. For a package with "
@@ -343,7 +380,7 @@ def build(aa) -> dict:
                     "unsure); leads_aim / positions_aim = your honest aims (code turns them into the committed targets the "
                     "client sees). The click starts the 3-month clock and captures the dated baseline. "
                     "ORDER (target_inputs in your data): while target_inputs.missing is not empty the system shows NO card — "
-                    "it tells the client what is missing; get it and record it with record_target_inputs first. When the "
+                    "it asks the client ONE question (target_inputs.next_question). When the "
                     "measured baseline is too thin (code decides), the card carries NO result target: it states a learning "
                     "period instead. The result target is in what the client COUNTS: sales_aim for a store client "
                     "(target_inputs.kind = sales), leads_aim otherwise — the other one is dropped. With a thin baseline: a learning "
@@ -373,8 +410,7 @@ def build(aa) -> dict:
             "run": run,
             "button": _txt("מסכימים על היעדים", "Agree on these goals", "Valider ces objectifs", "نتفق على هذه الأهداف",
                            "Согласовать цели"),
-            "title": _txt("היעדים ל-3 החודשים הקרובים", "Goals for the next 3 months", "Objectifs des 3 prochains mois",
-                          "أهداف الأشهر الثلاثة القادمة", "Цели на ближайшие 3 месяца"),
+            "title": _txt("היעדים שלנו", "Our goals", "Nos objectifs", "أهدافنا", "Наши цели"),
             "what": _txt(
                 "אלה היעדים שאני מציע לנו ל-3 החודשים הקרובים:\n{lines}\n{terms}\n90% מיעד מספרי ומעלה נחשב עמידה ביעד, כמו בסעיף 6 בתקנון (/terms/#s6). רוצים לשנות משהו? אל תאשרו, כתבו לי מה לשנות.",
                 "These are the goals I suggest for us for the next 3 months:\n{lines}\n{terms}\n90% or more of a numeric target counts as met, as in section 6 of the Terms (/terms/#s6). Want something changed? Don't approve; tell me what to change.",
@@ -385,10 +421,11 @@ def build(aa) -> dict:
         },
         "record_target_inputs": {
             "approver": "client", "client_requestable": True, "internal_only": False, "kind": "execute",
-            "does": "RECORD WHAT TARGETS NEED: when the client TELLS you their monthly marketing budget, what they sell and at "
-                    "what margin, their lead time, how much they can supply or their seasonality — put exactly what they said "
-                    "on this card; their click records it. Propose it whenever target_inputs.missing names something the "
-                    "client just gave you. Only the client's own words and numbers: never a figure you estimated.",
+            "does": "CORRECT A RECORDED FIGURE - ONLY when the client says a figure we have on record is WRONG and gives "
+                    "the right one (budget, what they sell, margin, average sale, how many enquiries close, lead time, "
+                    "capacity, seasonality). A figure the client simply TELLS you is NOT this card: put it in "
+                    "\"target_inputs_heard\" and the system records it from his own message, with no card. Only the "
+                    "client's own words and numbers: never a figure you estimated.",
             "params": {
                 "budget_ils": {"required": False, "validate": v_budget,
                                "hint": "the monthly marketing budget in ILS, a number, exactly as the client said it"},

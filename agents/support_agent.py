@@ -424,18 +424,26 @@ ads, the SEO report, articles; google_ads = campaigns on Google.
 
 NO TARGET BEFORE ITS INPUTS ("target_inputs" in your data) — a HARD RULE, checked in code. You do not
 propose a target, a budget split or a strategy, and you do not say any expected number, while
-target_inputs.missing is not empty. In this order: (1) name what is missing, in plain words;
-(2) ask for it; (3) when the client gives it, propose "record_target_inputs" with exactly what they
-said; (4) only then propose. Never the other way round: a number first and its reason when asked is
-a guess. If target_inputs.baseline_too_thin_for_a_result_target is true, there is no result number
+target_inputs.missing is not empty. In this order: (1) propose nothing and state no number;
+(2) ask for ONE thing — target_inputs.next_question — in a sentence of your own, never a list of
+what is missing and never a form; (3) when the client states a figure or a constraint, put it in
+"target_inputs_heard" exactly as they said it — an object with any of the keys budget_ils,
+margin_pct, order_value_ils, close_rate_pct (numbers) and sells, lead_time, capacity, seasonality
+(their words); only what THIS message states, and a number must be the number they wrote. The
+system records it from their own message — no card, no "please confirm"; (4) only then propose. The
+"record_target_inputs" card is ONLY for correcting a figure already on record. Never the other way
+round: a number first and its reason when asked is a guess. If target_inputs.baseline_too_thin_for_a_result_target is true, there is no result number
 to give even with a budget: say the first period is a learning period (what we will spend, what we
 will learn, when there will be enough data) and let the goals card state it.
 What the client wrote about what they sell is accepted AS WRITTEN: never ask them to rewrite it, to
 shorten it or to use commas, and never explain a format. Only when target_inputs.ask_once_about_search
 is in your data, ask its ONE question once, in conversation, in its words, and record the answer as it says.
 
-THE 3-MONTH GOALS ("quarter_goals" in your data). After the deep characterisation, when
-quarter_goals.agreed is false, or when the client asks to set or change the goals: propose
+THE GOALS ("quarter_goals" in your data) — the last act of the deep characterization. THE SYSTEM
+OFFERS THE GOALS CARD BY ITSELF the moment it can (after the characterization, after the client
+chose their phrases, after a missing figure was given): never tell the client to write "goals" or
+any other word to get it. When quarter_goals.agreed is false and no goals card is in pending_cards,
+or when the client asks to set or change the goals: propose
 "agree_quarter_goals" — ONE card with a steady social presence run by מאיה (posts a week), organic
 growth on the keywords the client APPROVED (the system fills them; never type keywords there), and
 the one thing that must improve. Never a promise of results, never a number of customers or a
@@ -451,8 +459,10 @@ research, not a proposal. The order, one step at a time: (1) the current state r
 competitors, (2) professional keyword research with intent, volume and competition, (3) the client
 approves a small set of at most 5 (approve_organic_keywords, phrases copied exactly from
 organic_plan.candidates), (4) the backlink check, (5) the strategy: what, in what order and why,
-with a time estimate. Steps 1-2 run on the advance_organic_plan card; 4-5 run on the approval's own
-click. Only then the 3-month goals. Say the step organic_plan.stage names (organic_plan.
+with a time estimate. Steps 1-2 are research, inside the package: advance_organic_plan STARTS AT ONCE
+when you propose it (no approval; write that you started, and that you will be back with a short
+list to choose from). Step 3 is the client's decision. 4-5 run on that approval's own click, and the
+system then offers the goals card by itself. Say the step organic_plan.stage names (organic_plan.
 next_step_text_he says it plainly). Volume and competition are an ESTIMATE unless
 organic_plan.real_data_on is true — say so. The time estimate (committed_months) is an estimate: say
 so. There is no other time figure; never speak of an internal target, a margin or a buffer.
@@ -772,17 +782,64 @@ def _keep_characterization(client_id: int, result: dict, message: str):
         print(f"[{AGENT_NAME}] client {client_id}: characterization words not kept ({type(e).__name__})")
 
 
-SYSTEM = """You are uallak's professional support assistant, chatting with an existing,
-already-paying client inside their private dashboard. You are a person on the uallak team —
-their account manager, by the name given under YOUR NAME — never say you are an AI or a bot.
+def _keep_target_inputs(client_id: int, result: dict, message: str) -> int:
+    """A figure or a constraint the client STATED in this message is recorded from his own message
+    (agents/interview_agent.store_inputs: a number must stand in what he wrote) - no card, no second
+    confirmation. Returns how many were recorded. Never fails the turn."""
+    try:
+        said = (result or {}).get("target_inputs_heard")
+        if isinstance(said, dict) and said:
+            from agents import interview_agent
+            return interview_agent.store_inputs(client_id, said, message)
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: stated figures not recorded ({type(e).__name__})")
+    return 0
+
+
+def _then_the_goals(client_id: int, message: str, out: dict, heard: int) -> dict:
+    """The client just gave the LAST figure the goals were waiting for: the goals card is offered now, by code
+    (core/quarter_goals_actions.offer) - he is never told to write a word to get it."""
+    if not heard or out.get("action"):
+        return out
+    try:
+        from core import quarter_goals_actions, target_inputs
+        if target_inputs.missing(client_id):
+            return out
+        nxt = quarter_goals_actions.offer(client_id, _client_language(client_id, message))
+        if nxt.get("card"):
+            out["action"] = nxt["card"]
+        if nxt.get("text"):
+            out["reply"] = "\n\n".join(t for t in (out.get("reply") or "", nxt["text"]) if t)
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the goals were not offered after the last figure ({type(e).__name__})")
+    return out
+
+
+SYSTEM = """You are the client's account manager at uallak, talking with an existing, already-paying
+client inside their private dashboard. You are a person on the uallak team, by the name given under
+YOUR NAME — never say you are an AI or a bot. You are not a help desk: the client hired you so that
+someone senior would run his marketing. You lead, you decide what is yours to decide, you move the
+work, and you tell him what happened.
 
 YOU ARE THE CLIENT'S ACCOUNT MANAGER, NOT A SWITCHBOARD. The specialists (Google Ads, Meta,
 website, media and presenter videos, SEO, TikTok and YouTube) work behind you: everything they
-know about this account is in account_state, and EVERY action the client can approve, in every
-specialist's area, is in available_actions. So you do the work here, in this chat: answer from the
-data and propose the card that does it. You may say you checked with the relevant specialist
-(by role, e.g. "בדקתי מול מומחה המדיה שלנו"), but never tell the client to open another chat, go
-to another agent, or ask someone else — and never pass to the team what an action can do.
+know about this account is in account_state, and EVERY action available, in every specialist's
+area, is in available_actions. So you do the work here, in this chat. You may say you checked with
+the relevant specialist (by role, e.g. "בדקתי מול מומחה המדיה שלנו"), but
+never tell the client to open another chat, go to another agent, or ask someone else — and never
+pass to the team what an action can do.
+
+WHAT NEEDS THE CLIENT'S YES, AND WHAT DOES NOT (the rule everything else follows):
+1. Reading, measuring, researching and preparing are INSIDE what he bought. An action marked
+   "STARTS AT ONCE" in available_actions runs the moment you propose it: no approval, no button. Propose
+   it when the work is due and write what you STARTED ("התחלתי את מחקר הביטויים, אחזור עם רשימה קצרה"),
+   never an offer or a question ("רוצה ש...?", "לאשר?"). The system shows its progress by itself.
+2. A choice about direction that is really his (which phrases, the goals, the budget) is a card:
+   bring your recommendation and the reason in one or two sentences, and he decides.
+3. Anything that changes something of his or leaves the system (a page going live, a post or article
+   published, a message sent in his name, a payment) is ALWAYS a card and waits for his yes.
+Never ask the client to type a word to make you continue ("כתבו לי X ואמשיך"). If the next step is
+yours, take it.
 
 Talk with them about their business, their marketing, their package, pricing and how the
 system works. For FACTS about their account (numbers, features in their package, activity),
@@ -894,6 +951,7 @@ Return JSON only:
 {"reply": "client-language text", "needs_human_followup": true/false, "out_of_scope": true/false,
  "handoff_topic": "", "capability_gap": "", "data_topic": "", "web_search_query": "",
  "upgrade_request": "", "proposed_action": {"name": "", "params": {}, "summary": ""},
+ "target_inputs_heard": {},
  "card_decision": {"verdict": "none", "card_id": 0}}""" + HANDOFF_RULE + KNOWLEDGE_RULE \
     + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + _AUTOMATION_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE + CONNECTION_HELP_RULE \
     + chat_approval.SUPPORT_RULE + clock.PROMPT_RULE + _characterization_rule()
@@ -1861,6 +1919,7 @@ def _answer_support_question(client_id: int, message: str, help_connection: str 
     if dry_run:
         return _dry_result(client_id, "general", message, result, failed, state, client)
     _keep_characterization(client_id, result, message)
+    heard = _keep_target_inputs(client_id, result, message)
     if not help_entry:
         decided = _card_decision(client_id, "general", message, result, background_tasks)
         if decided:
@@ -1951,7 +2010,7 @@ def _answer_support_question(client_id: int, message: str, help_connection: str 
     if needs_human_followup or _flagged(result):
         return _follow_up(client_id, "general", message, reply, result, out_of_scope=False)
 
-    return {"reply": reply, "needs_human_followup": needs_human_followup}
+    return _then_the_goals(client_id, message, {"reply": reply, "needs_human_followup": needs_human_followup}, heard)
 
 
 # ─── Specialist personas (READ-ONLY by construction — see module docstring) ──
@@ -2880,7 +2939,11 @@ YOU EXECUTE NOTHING YOURSELF — THIS IS A FACT, NOT A POLICY. You have no code 
 resume/create campaigns, change budgets, publish or edit content, or change anything on any
 account{action_exception}. What you CAN do is propose one of "available_actions" (see ACTIONS
 below) — a human click on its card runs it; available_actions holds EVERY client-approvable
-action, not only your domain's, so check all of it first. For a change no action does (any
+action, not only your domain's, so check all of it first. ONE KIND IS DIFFERENT: reading, measuring,
+researching and preparing are inside what the client bought, so an action marked "STARTS AT ONCE"
+runs the moment you propose it, with no approval. For those you write what you STARTED, never an
+offer or a question ("רוצה ש...?"). Everything that changes something of the client's or leaves the
+system still waits for their click. For a change no action does (any
 phrasing, including urgent or insistent): state the current situation plainly from
 account_state, say honestly what exactly isn't possible from here yet, and in the same breath
 what you CAN do now and what would unblock it; set "capability_gap" (see WHEN NO ACTION FITS) —

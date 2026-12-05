@@ -24,9 +24,14 @@ row or a derivation of one.
   client chats must never get failure context (HANDOFF-chat-data-availability).
 - **Not live metrics.** Campaign/site numbers stay in the live platform fields
   the chats already have; this is slower-changing business background.
-- **What stays out:** the client's financial answers (profit/loss status,
-  revenue trend, recent revenue — a tone risk in a chat with little upside),
-  contact details, google_ads_agent's internal 90-day goal (`ads_goal_set` is
+- **The figures the client gave us are KNOWN, and kept apart (2026-12-06).** Until
+  this date the financial answers of the sales chat (average sale, margin, recent
+  revenue, its trend, profit/loss status) were dropped here - so the manager asked
+  a paying client again for what he had already told us. They are now under
+  `figures_they_gave_us_in_the_sales_chat`, with the rule of their use: never ask
+  for them again, use them, never recite them back and never comment on how the
+  business is doing (the tone risk that had them removed).
+- **What stays out:** contact details, google_ads_agent's internal 90-day goal (`ads_goal_set` is
   "uallak's own target, not a promise made to the client"), and seo_agent's
   strategy (it routes to Johnny, never the client).
 - **Dated.** Research carries its date and is labelled as dated background,
@@ -60,6 +65,12 @@ SALES_ANSWER_FIELDS = (
 _EXCLUDED_ANSWER_KEYS = {"financial_status", "revenue_trend", "recent_revenue",
                          "name", "phone", "email", "address", "business_tax_id",
                          "organic_budget"}
+# The figures the client gave in the sales chat (dashboard/onboarding ids): known, kept in their own block
+FIGURE_FIELDS = ("average_order_value", "margin_pct", "recent_revenue", "revenue_trend", "financial_status")
+_CONTACT_KEYS = {"name", "phone", "email", "address", "business_tax_id"}
+MAX_FIGURE_ANSWERS = 8
+FIGURES_NOTE = ("the client's own answers before they bought. They are KNOWN: never ask for any of them again. Use them in your "
+                "thinking; do not recite them back, and never comment on how the business is doing financially.")
 _FINANCIAL_KEY = re.compile(r"revenue|profit|financ|income|loss|debt|turnover|margin|salary|cash",
                             re.IGNORECASE)
 MAX_EXTRA_ANSWERS = 8
@@ -130,10 +141,23 @@ def _business(client: dict, lead: dict, package: dict) -> dict:
         told_us[key] = _clip(value, MAX_ANSWER_CHARS)
         extra += 1
 
+    figures = {}
+    for key in FIGURE_FIELDS:
+        if answers.get(key):
+            figures[key] = _clip(answers[key], MAX_ANSWER_CHARS)
+    for key, value in answers.items():
+        if (len(figures) >= MAX_FIGURE_ANSWERS or key in figures or key in told_us or key.startswith("_") or not value
+                or key in _CONTACT_KEYS or key == "organic_budget" or not _FINANCIAL_KEY.search(key)):
+            continue
+        figures[key] = _clip(value, MAX_ANSWER_CHARS)
+    if figures:
+        figures["note"] = FIGURES_NOTE
+
     business = {
         "business_name": client.get("business_name") or "",
         "summary": _clip(proposal.get("business_summary") or "", MAX_INTRO_CHARS),
         "what_they_told_us_in_the_sales_chat": told_us,
+        "figures_they_gave_us_in_the_sales_chat": figures,
     }
     if package:
         business["purchased_package"] = {
@@ -295,7 +319,11 @@ def profile(client_id: int, persona_id: str = "general") -> dict:
         "in_their_words": {k: _clip(v, MAX_NOTE_CHARS)
                            for k, v in (facts.get("notes") or {}).items()},
         # the characterization, each field in the OWNER'S OWN WORDS (agents/interview_agent.BUSINESS_FIELDS)
-        "characterization": {k: _clip(v.get("words"), MAX_NOTE_CHARS) for k, v in (facts.get("fields") or {}).items()},
+        "characterization": {k: _clip(v.get("words"), MAX_NOTE_CHARS) for k, v in (facts.get("fields") or {}).items()
+                             if v.get("basis") != "confirmed_by_owner"},
+        # OUR finding, which the owner confirmed in conversation: true of the business, but not his wording
+        "characterization_confirmed": {k: _clip(v.get("words"), MAX_NOTE_CHARS) for k, v in (facts.get("fields") or {}).items()
+                                       if v.get("basis") == "confirmed_by_owner"},
         "competitors": _competitors(facts, tool_domains),
         "market": _attempt(lambda: _market(client_id, proposal, persona_id), {}),
         "plan": _attempt(lambda: _plan(client_id, proposal), {}),

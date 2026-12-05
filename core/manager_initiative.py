@@ -301,13 +301,14 @@ client did not write to you. A specialist on your team ("asked_of") is about to 
 to understand the business first. He promised the client that you would come by. You are keeping that promise now.
 
 Your data: "ask_about" (the ONE thing to ask now), "client_knowledge" (what we already know about their business; may
-be empty), "reply_language".
+be empty), "found" (what we read from their own site, store and data; may be absent), "reply_language".
 
-Write "opening": 2 or 3 short sentences in reply_language.
-1. Say that asked_of is starting his research and that you want to understand the business better for it.
-2. Ask ONE question, about ask_about only. When client_knowledge holds something concrete about it, put it as an
-   example they can correct ("from what you told us you mostly sell X - is that still right?"). When it holds nothing,
-   ask plainly. NEVER invent an example.
+Write "opening": 2 or 3 short sentences in reply_language, the way a person who likes this business would write.
+1. Say that asked_of is on the research, and that there is one thing no site and no report could tell you.
+2. Ask ONE question, about ask_about only. When "found" or client_knowledge holds something concrete about it, lead
+   with it as what YOU saw, for them to confirm or correct ("from the site it looks like you mostly sell X - did I get
+   that right?"). When they hold nothing, ask plainly. NEVER invent an example, and never state a number that is not
+   in "found".
 ask_about is one of: what_is_sold (what they sell or provide), to_whom (who buys from them), area_served (the areas
 they serve or ship to; "the whole country" is a full answer), price_range (the range of their prices), different (what
 sets them apart), competitors_named (the competitors they feel most: a name or a link).
@@ -322,9 +323,9 @@ CHARACTERIZATION_RULE = """
 
 CHARACTERIZATION (only when the data holds "characterization_missing"): our research of this client's market is waiting
 for things only they know. First answer what they wrote, fully. Then, when the moment allows it (never when they are
-upset, in the middle of a task, or just said goodbye), ask ONE of the missing items - one question, with a concrete
-example from client_knowledge that they can correct when you have one, never an invented example, never a list, never
-a form. The items: what_is_sold (what they sell or provide), to_whom (who buys), area_served (the areas they serve or
+upset, in the middle of a task, or just said goodbye), ask ONE of the missing items - one short question, led by what
+you already saw ("found" or client_knowledge) for them to confirm or correct when you have it, never an invented
+example, never a list, never a form. Never ask for anything that client_knowledge already holds. The items: what_is_sold (what they sell or provide), to_whom (who buys), area_served (the areas they serve or
 ship to; "the whole country" is a full answer), price_range, different (what sets them apart), competitors_named.
 Whenever the client's message states one of these six, add to your JSON
 "captured_business": {"<item>": "<their own words, copied from their message, not summarised, not translated>"}.
@@ -404,6 +405,15 @@ def characterization_done(client_id: int, now: datetime = None) -> bool:
     return closed
 
 
+def _found(client_id: int) -> dict:
+    """What we already read from the client's own site, store and data (core/prescan, the STORED scan only)."""
+    try:
+        from core import prescan
+        return prescan.for_prompt(prescan.stored(client_id))
+    except Exception:
+        return {}
+
+
 def _characterization_opening(client_id: int, client: dict, item: dict, lang: str) -> str:
     """The manager's opening of a characterization: his own turn, or the fixed question when the turn fails or names a
     price. ONE question, about the first thing missing."""
@@ -414,7 +424,8 @@ def _characterization_opening(client_id: int, client: dict, item: dict, lang: st
         import json
         from core import claude_json, manager_identity
         system = CHARACTERIZATION_OPENING_SYSTEM + manager_identity.prompt_line(manager_identity.for_client(client or {}, lang))
-        payload = {"asked_of": who, "ask_about": ask, "client_knowledge": _knowledge(client_id), "reply_language": lang}
+        payload = {"asked_of": who, "ask_about": ask, "client_knowledge": _knowledge(client_id), "found": _found(client_id),
+                   "reply_language": lang}
         result = claude_json.safe_claude_json_call(
             claude_json.cached_system(system), json.dumps(payload, ensure_ascii=False, default=str),
             max_tokens=claude_json.CHAT_TURN_MAX_TOKENS, model=claude_json.CHAT_TURN_MODEL,
@@ -423,7 +434,14 @@ def _characterization_opening(client_id: int, client: dict, item: dict, lang: st
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: the characterization opening failed ({type(e).__name__}) - fixed question used")
         return fallback
-    if not text or len(text) > OPENING_MAX_CHARS or text.count("?") + text.count("؟") > 1 or any(s in text for s in ("₪", "$", "€")):
+    unread = []
+    try:
+        from core import prescan
+        unread = prescan.unsupported_numbers(text, prescan.stored(client_id), also=payload["client_knowledge"])
+    except Exception:
+        pass
+    if (not text or len(text) > OPENING_MAX_CHARS or text.count("?") + text.count("؟") > 1 or unread
+            or any(s in text for s in ("₪", "$", "€"))):
         print(f"[{SERVICE_NAME}] client {client_id}: the characterization opening was unusable - fixed question used")
         return fallback
     return text

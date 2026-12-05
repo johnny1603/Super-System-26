@@ -1,68 +1,55 @@
-"""First-login interview — a real conversation, not a slideshow.
+"""The deep characterization ("איפיון עמוק") - the manager's first real conversation with a client.
 
-## What it replaces
+## What it is now (rebuilt 2026-12-06, after the owner ran it as client 27)
 
-The dashboard opened on a static 5-step `welcome-modal` tour: correct
-information, zero listening. It told the client what uallak does and learned
-nothing back, while the four agents that could most use business specifics
-(SEO, Media, Ads, Website) were left inferring everything from a sales chat
-that happened before the client had ever seen the product.
+It happens AFTER the client paid, and it is inside what he bought. Three rules shape it:
 
-This is that same first-login moment, run as a conversation. The tour markup
-stays for the "?" replay button — a client who wants the guided tour again can
-still have it; it just isn't the first thing that happens.
+1. WE LOOK BEFORE WE ASK. Before the manager asks anything, the system reads what it already has access to
+   (core/prescan: the store and its products, the site and its pages, the Search Console queries, the Analytics
+   traffic, the advertising spend, the connections, and a web search of the market). The manager OPENS with a
+   few human sentences of what he found. Every number in that opening must stand in the scan
+   (`prescan.unsupported_numbers`) or the opening is replaced by a fixed one.
+2. HE ASKS ONLY WHAT NO TOOL CAN TELL HIM, one short question at a time: who buys, where they ship or serve, what
+   makes them different, how they place their prices, the marketing budget, the margin, one practical limit.
+   WHAT TO ASK IS DECIDED IN CODE (`open_questions`), from what is on file: the sales chat (imported once,
+   `import_sales_chat`), what was already captured, the recorded figures. A thing on file is never asked again.
+3. IT ENDS ON CONTENT, NOT ON A COUNT. The characterization is complete when `open_questions` is empty - never
+   because a number of turns passed (MAX_TURNS is only how much of the thread the model is shown). A client who
+   asks to stop is paused, not marked characterized.
 
-## The two jobs it holds at once
+## Whose words a field holds (the owner's condition)
 
-1. **Explain**, answering whatever the client actually asks — free-form. A
-   client who asks "what is a pixel" mid-interview gets a real answer, then
-   the thread resumes. It is NOT a form wearing a chat costume.
-   **What it knows about the product comes from `core/feature_catalog.py`**,
-   filtered to the client's own package — it is not written into this prompt.
-   For a long time the prompt said "answer whatever they ask about the
-   platform" while supplying no facts about the platform at all, so the model
-   answered from generic knowledge. A new capability is one entry in that
-   catalogue; do not describe features here.
-2. **Gather what only the client knows**: competitor names and links above
-   all, plus whatever else the domain agents can use. The sales chat already
-   asked for competitors ("a name or two is gold"), but the client had no
-   reason to be thorough while being sold to; asking again, from inside the
-   product, is a genuinely different conversation.
+  stated      the OWNER'S OWN WORDS, standing in his own message (`owner_words`).
+  confirmed   OUR finding, which the owner CONFIRMED in the conversation: the sentence stands, verbatim, in the
+              manager's previous message, and the client's message agreed to it (`confirmed_words`).
+  sales_chat  his own answer to the same question before he bought.
+A finding the client has not confirmed is NEVER stored and never treated as his words. An owner-stated field
+always wins over a confirmed one (`captured_facts`).
 
-## Where the answers go — the ONE rule that matters
+## One confirmation only
 
-Captured facts land in `client_activity` and are read back by
-`core/competitor_research.py`, which is already the single place the media,
-website and ads agents get market context from (and which already folds in
-the paid SEO tool's competitor domains). **No new table, no new silo.** The
-client chats read them (competitors AND notes) through
-`core/client_knowledge.py`; a future reader should use one of those two
-modules rather than reading these rows directly.
+A figure or a constraint the client states (budget, margin, lead time...) is recorded from his own message
+(`store_inputs`: a number must stand in what he wrote). No card per answer. The ONE approval is the goals card at
+the end (core/quarter_goals_actions.offer, offered by code) - and, later, the brief he approves.
 
-## Persona routing
+## What happens when it ends
 
-Domain questions are answered in the voice of the specialist who owns them —
-reusing `support_agent.PERSONAS` rather than defining a second cast. The
-interview names which specialist is speaking on each turn, so the client
-learns the team while being interviewed by it. The specialists themselves stay
-READ-ONLY (support_agent's invariant): this agent writes the captured facts,
-personas never do.
+Code takes the next step itself and says what happened (`_what_happens_next`): the organic research STARTS (an
+in-package run, core/agent_actions.IN_PACKAGE - no approval), or the goals card is offered. The client is never
+told to write a word to continue.
 
-## Two phases, and the gate between them (revised 2026-08-02)
+## Where the answers go
 
-1. `connection_nudge()` — the FIRST-login message, sent while integrations are
-   still missing. Names the ONE real next step and says honestly why finishing
-   today matters: the 90-day plan and this interview both start only once
-   everything is connected. Deduped to once a day.
-2. `start_or_continue()` — the DEEP interview, gated by `readiness()` on every
-   required connection for the client's PURCHASED package being live
-   (`core/client_journey.connection_status`).
+Captured facts land in `client_activity` (no new table) and are read back through `core/client_knowledge.py` and
+`core/competitor_research.py`. The conversation's own small state (what was opened, what was declined, the
+sales-chat import) is ONE app_settings row, `characterization:<client_id>`, cleared by a characterization reset
+(core/intake_reset).
 
-The gate is what makes the urgency honest rather than a sales line: the
-conversation genuinely does wait. It also makes the interview better — it can
-ask about platforms it can actually see. It fails CLOSED on a package it
-cannot resolve, and it blocks only the OPENING turn, so an interview already
-under way is never dead-ended mid-sentence by a disconnect.
+## The gate
+
+`connection_nudge()` is the first-login message while integrations are missing; `start_or_continue()` opens only
+once every required connection of the PURCHASED package is live (`readiness`). It blocks only the OPENING turn.
+The opening is written ONCE: a dashboard that loads again finds it in the thread and adds nothing.
 """
 from core import vendor_names
 import json
@@ -77,31 +64,111 @@ from core.claude_json import (CHAT_TURN_EFFORT, CHAT_TURN_MAX_TOKENS, CHAT_TURN_
 
 AGENT_NAME = "interview_agent"
 
-# The interview is done when the client says so or when we have enough. Kept
-# short on purpose: this is someone's first minute in the product, and an
-# interview that outstays its welcome costs more than the last two answers are
-# worth.
+# How much of the thread the model is shown. NOT a limit on the conversation: the characterization ends when
+# nothing is left to ask (`open_questions`), never because this many turns passed.
 MAX_TURNS = 12
 
 CAPTURE_ACTION = "client_facts_captured"
 # THE CHARACTERIZATION (the owner, 2026-12-05): what the organic research of a business needs from its owner. Each is
-# stored as a field holding THE OWNER'S OWN WORDS (a field whose words do not stand in the client's message is not
-# stored). The sixth item, the competitors they named, is `competitors`.
+# stored as a field holding THE OWNER'S OWN WORDS - or a finding of ours that the owner confirmed (BASES). The sixth
+# item, the competitors they named, is `competitors`.
 BUSINESS_FIELDS = ("what_is_sold", "to_whom", "area_served", "price_range", "different")
+STATED, CONFIRMED, SALES_CHAT = "stated_by_owner", "confirmed_by_owner", "sales_chat"
+BASES = (STATED, SALES_CHAT, CONFIRMED)          # strongest first: what the owner said beats what he only confirmed
 INTERVIEW_DONE_ACTION = "first_login_interview_completed"
 NUDGE_ACTION = "connection_nudge_sent"
+STATE_PREFIX = "characterization:"               # app_settings: this conversation's own small state
+# The figures a goal needs, asked here in talk and recorded from the client's own message (core/target_inputs)
+INPUT_NUMBERS = ("budget_ils", "margin_pct", "order_value_ils", "close_rate_pct")
+INPUT_TEXTS = ("sells", "lead_time", "capacity", "seasonality")
+# What is asked, in this order, when it is not on file. The first five are BUSINESS_FIELDS; the next three are
+# core/target_inputs' questions; the last two only when they apply.
+QUESTION_ORDER = ("what_is_sold", "to_whom", "area_served", "different", "price_range", "budget", "margin",
+                  "constraints", "contact_channels", "never_say")
+MAX_ASKS = 2                                     # a question that got no usable answer twice is let go, never a third time
 
 _db_instance = None
 
 
-# A first-login dead end is worse than an imperfect reply — in the client's language
+# A first-login dead end is worse than an imperfect reply — in the client's language. It asks for nothing.
 _FIRST_LOGIN_FALLBACK = {
-    "he": "שמחים שאתם כאן! 🙂 אני כאן לכל שאלה — ובינתיים, אם יש לכם שמות של מתחרים שכדאי שנכיר, כתבו לי אותם כאן.",
-    "en": "Glad you're here 🙂 I'm here for any question — and meanwhile, if there are competitors we should know about, write their names to me here.",
-    "fr": "Ravis de vous voir ici 🙂 Je suis là pour toute question — et en attendant, s'il y a des concurrents que nous devrions connaître, écrivez-moi leurs noms ici.",
-    "ar": "سعداء بوجودكم 🙂 أنا هنا لأي سؤال — وفي الأثناء، إن كان هناك منافسون يجدر بنا معرفتهم، اكتبوا لي أسماءهم هنا.",
-    "ru": "Рады, что вы здесь 🙂 Я отвечу на любой вопрос — а пока, если есть конкуренты, о которых нам стоит знать, напишите мне их названия здесь.",
+    "he": "אני כאן 🙂 משהו נתקע אצלי לרגע בצד הטכני. כתבו לי שוב בעוד דקה ונמשיך מאיפה שעצרנו.",
+    "en": "I'm here 🙂 Something on my side got stuck for a moment. Write to me again in a minute and we'll pick up where we stopped.",
+    "fr": "Je suis là 🙂 Quelque chose s'est bloqué un instant de mon côté. Réécrivez-moi dans une minute et nous reprenons où nous en étions.",
+    "ar": "أنا هنا 🙂 تعطّل شيء لديّ للحظة. اكتبوا لي مجددًا بعد دقيقة ونكمل من حيث توقفنا.",
+    "ru": "Я здесь 🙂 У меня на минуту что-то зависло. Напишите мне ещё раз через минуту — продолжим с того же места.",
 }
+
+
+def _five(he, en, fr, ar, ru):
+    return {"he": he, "en": en, "fr": fr, "ar": ar, "ru": ru}
+
+
+# What the client reads when CODE has to ask in the manager's place (his own turn failed, or said a number that
+# was never read). `found` = the same question when the scan holds something to lead with.
+QUESTIONS = {
+    "what_is_sold": _five("ספרו לי במשפט או שניים: מה בדיוק אתם מוכרים?", "Tell me in a sentence or two: what exactly do you sell?",
+                          "Dites-moi en une phrase ou deux : que vendez-vous exactement ?", "أخبروني بجملة أو جملتين: ماذا تبيعون بالضبط؟",
+                          "Расскажите в одном-двух предложениях: что именно вы продаёте?"),
+    "to_whom": _five("מי קונה מכם בדרך כלל? תארו לי את הלקוח הטיפוסי.", "Who usually buys from you? Describe your typical customer.",
+                     "Qui achète chez vous d'habitude ? Décrivez-moi votre client type.", "من يشتري منكم عادةً؟ صِفوا لي زبونكم المعتاد.",
+                     "Кто обычно у вас покупает? Опишите типичного клиента."),
+    "area_served": _five("עברתי על האתר, ודבר אחד לא מצאתי שם: לאן אתם שולחים או נותנים שירות?",
+                         "I went over the site, and one thing I didn't find there: where do you ship or serve?",
+                         "J'ai parcouru le site, et il y a une chose que je n'y ai pas trouvée : où livrez-vous ou intervenez-vous ?",
+                         "راجعت الموقع، وهناك شيء واحد لم أجده: إلى أين ترسلون أو أين تقدّمون الخدمة؟",
+                         "Я прошёлся по сайту и одного там не нашёл: куда вы доставляете или где работаете?"),
+    "different": _five("מה גורם ללקוח לבחור דווקא בכם ולא במתחרה?", "What makes a customer choose you and not a competitor?",
+                       "Qu'est-ce qui fait qu'un client vous choisit, vous, plutôt qu'un concurrent ?",
+                       "ما الذي يجعل الزبون يختاركم أنتم لا منافسًا؟", "Что заставляет клиента выбрать именно вас, а не конкурента?"),
+    "price_range": _five("איך אתם ממקמים את עצמכם במחיר: זולים, באמצע או פרימיום?",
+                         "How do you place yourselves on price: budget, mid-range or premium?",
+                         "Comment vous situez-vous en prix : accessible, milieu de gamme ou premium ?",
+                         "كيف تضعون أنفسكم سعريًا: اقتصادي، متوسط أم فاخر؟",
+                         "Как вы позиционируете себя по цене: недорого, средний сегмент или премиум?"),
+    "contact_channels": _five("איך לקוחות מגיעים אליכם בדרך כלל: קנייה באתר, וואטסאפ, טלפון או טופס?",
+                              "How do customers usually reach you: a purchase on the site, WhatsApp, a phone call or a form?",
+                              "Comment vos clients vous contactent-ils en général : achat sur le site, WhatsApp, téléphone ou formulaire ?",
+                              "كيف يصل إليكم الزبائن عادةً: شراء من الموقع، واتساب، هاتف أم نموذج؟",
+                              "Как клиенты обычно приходят к вам: покупка на сайте, WhatsApp, звонок или форма?"),
+    "never_say": _five("ושאלה אחרונה: יש משהו שאסור לנו להגיד עליכם?", "And one last question: is there anything we must never say about you?",
+                       "Et une dernière question : y a-t-il quelque chose que nous ne devons jamais dire à votre sujet ?",
+                       "وسؤال أخير: هل هناك ما لا يجوز أن نقوله عنكم؟", "И последний вопрос: есть ли что-то, чего нам нельзя о вас говорить?"),
+}
+# What the manager is told each question is about (never shown to a client)
+ASK_ABOUT = {
+    "what_is_sold": "what exactly they sell. When `found` shows it (products, categories, the homepage), do NOT ask it open: say in "
+                    "one sentence what you saw they sell and ask if you got it right",
+    "to_whom": "who buys from them: the typical customer, in their words",
+    "area_served": "where they ship or serve ('the whole country' is a full answer)",
+    "different": "why a customer picks them over a competitor",
+    "price_range": "how they place themselves on price (budget / mid-range / premium). When `found` holds the price range of "
+                   "their products, say that range as what you saw and ask where they place themselves",
+    "budget": "the monthly amount they can put into marketing (advertising money, not our fee). A rough number is enough",
+    "margin": "roughly what share of a sale is left to them after costs (a percentage; 'about a third' is an answer)",
+    "constraints": "ONE practical limit: how long an order takes to deliver, how many they can handle, or their strong and weak months",
+    "contact_channels": "how customers usually reach them: buying on the site, WhatsApp, a phone call or a form",
+    "never_say": "whether there is anything we must never say about them (a competitor's phrase, a word that lands badly in their "
+                 "field, something that went wrong once) - not style preferences. Ask it in these words: \"יש משהו שאסור לנו להגיד עליכם?\"",
+}
+OPENING_LEAD = _five("עברתי על האתר והנתונים שלכם לפני שפניתי אליכם, כדי לא לשאול מה שכבר אפשר לראות.",
+                     "I went over your site and your data before coming to you, so I wouldn't ask what can already be seen.",
+                     "J'ai parcouru votre site et vos données avant de vous écrire, pour ne pas demander ce qui se voit déjà.",
+                     "راجعت موقعكم وبياناتكم قبل أن أتوجه إليكم، كي لا أسأل عمّا يمكن رؤيته أصلًا.",
+                     "Я прошёлся по вашему сайту и данным, прежде чем писать, чтобы не спрашивать то, что и так видно.")
+OPENING_PLAIN = _five("נעים מאוד 🙂 אני רוצה להכיר את העסק שלכם כמו שצריך, בכמה שאלות קצרות.",
+                      "Good to meet you 🙂 I want to get to know your business properly, with a few short questions.",
+                      "Enchanté 🙂 Je veux connaître votre entreprise comme il faut, en quelques questions courtes.",
+                      "تشرفت 🙂 أريد أن أتعرّف على نشاطكم كما يجب، ببضعة أسئلة قصيرة.",
+                      "Рад знакомству 🙂 Хочу как следует узнать ваш бизнес — несколько коротких вопросов.")
+CLOSING = _five("יש לי את מה שהייתי צריך מכם. תודה, זה היה קצר ולעניין.", "I have what I needed from you. Thank you, that was short and to the point.",
+                "J'ai ce qu'il me fallait. Merci, c'était court et précis.", "لديّ الآن ما كنت أحتاجه منكم. شكرًا، كان ذلك قصيرًا وفي الصميم.",
+                "У меня есть всё, что было нужно. Спасибо, коротко и по делу.")
+PAUSED = _five("אין בעיה, עוצרים כאן. מה שסיפרתם נשמר, ונמשיך מאותה נקודה כשיהיה לכם נוח.",
+               "No problem, we stop here. What you told me is kept, and we continue from the same point whenever it suits you.",
+               "Aucun souci, on s'arrête là. Ce que vous m'avez dit est conservé, et nous reprendrons au même point quand vous voudrez.",
+               "لا مشكلة، نتوقف هنا. ما أخبرتموني به محفوظ، ونكمل من النقطة نفسها متى ناسبكم.",
+               "Без проблем, остановимся здесь. Всё, что вы рассказали, сохранено — продолжим с того же места, когда вам будет удобно.")
 
 
 def _db():
@@ -128,12 +195,13 @@ def is_completed(client_id: int) -> bool:
 
 
 def captured_facts(client_id: int) -> dict:
-    """Everything gathered so far, newest-wins per field. Read by
-    core/competitor_research.py — see the module docstring."""
+    """Everything gathered so far. Read by core/competitor_research.py and core/client_knowledge.py.
+    A field is {"words", "at", "basis"}. Newest wins among rows of the same basis, and a STRONGER basis always
+    wins: what the owner stated himself is never replaced by a finding he only confirmed (BASES)."""
     rows = (_db().table("client_activity").select("details,created_at")
             .eq("client_id", client_id).eq("agent_name", AGENT_NAME)
             .eq("action_type", CAPTURE_ACTION)
-            .order("created_at", desc=True).limit(20).execute().data or [])
+            .order("created_at", desc=True).limit(60).execute().data or [])
     facts = {"competitors": [], "notes": {}, "fields": {}}
     seen = set()
     for row in rows:  # newest first
@@ -145,10 +213,43 @@ def captured_facts(client_id: int) -> dict:
                 facts["competitors"].append(competitor)
         for key, value in (details.get("notes") or {}).items():
             facts["notes"].setdefault(key, value)
+        bases = details.get("basis") if isinstance(details.get("basis"), dict) else {}
         for key, words in (details.get("fields") or {}).items():
-            if key in BUSINESS_FIELDS and words:
-                facts["fields"].setdefault(key, {"words": words, "at": details.get("at") or row.get("created_at") or ""})
+            if key not in BUSINESS_FIELDS or not words:
+                continue
+            basis = bases.get(key) if bases.get(key) in BASES else STATED
+            held = facts["fields"].get(key)
+            if held is None or BASES.index(basis) < BASES.index(held["basis"]):
+                facts["fields"][key] = {"words": words, "at": details.get("at") or row.get("created_at") or "", "basis": basis}
     return facts
+
+
+def _setting_read(key: str):
+    rows = _db().table("app_settings").select("value").eq("key", key).limit(1).execute().data or []
+    return rows[0].get("value") if rows else None
+
+
+def _setting_write(key: str, value: dict):
+    _db().table("app_settings").upsert({"key": key, "value": value, "updated_at": datetime.now(timezone.utc).isoformat()},
+                                       on_conflict="key").execute()
+
+
+def state(client_id: int) -> dict:
+    """This conversation's own small state: {"opened_at", "asks": {key: n}, "let_go": [...], "paused",
+    "sales_chat_imported"}. {} when none or unreadable. Never raises."""
+    try:
+        value = _setting_read(f"{STATE_PREFIX}{int(client_id)}")
+        return value if isinstance(value, dict) else {}
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the conversation's state was not read ({type(e).__name__})")
+        return {}
+
+
+def _save_state(client_id: int, value: dict):
+    try:
+        _setting_write(f"{STATE_PREFIX}{int(client_id)}", value)
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the conversation's state was not stored ({type(e).__name__})")
 
 
 def _transcript(client_id: int) -> list:
@@ -161,7 +262,7 @@ def _transcript(client_id: int) -> list:
     # (client_communications) — not `message`.
     rows = get_communications(client_id, limit=40, channel="dashboard_chat") or []
     # A characterisation run again (core/intake_reset) reads only what was said SINCE the reset:
-    # an existing client's chat history would otherwise fill the turn limit and end it at once.
+    # the earlier run's talk is not this conversation.
     since = _reset_since(client_id)
     if since:
         rows = [row for row in rows if str(row.get("created_at") or "") >= since]
@@ -188,94 +289,162 @@ def _brief_is_settled(client_id: int) -> bool:
     return (brand_brief.current(client_id) or {}).get("status") == "approved"
 
 
+# ─── Doors (each one is replaced in the tests) ───────────────────────────────
+
+def _inputs_state(client_id: int) -> dict:
+    from core import target_inputs
+    return target_inputs.state(client_id)
+
+
+def _scan_now(client_id: int) -> dict:
+    """The pre-scan the manager opens from: the stored one while fresh, else a quick read now. The full scan
+    (with the web search of the market) is started behind the page for the turns that follow."""
+    from core import prescan
+    scan = prescan.get(client_id)
+    prescan.start(client_id)
+    return scan
+
+
+def _scan_stored(client_id: int) -> dict:
+    from core import prescan
+    return prescan.stored(client_id)
+
+
+def _knowledge(client_id: int) -> dict:
+    from core import client_knowledge
+    return (client_knowledge.profile(client_id) or {}).get("business") or {}
+
+
+def _sales_answers(client_id: int) -> dict:
+    from core import target_inputs
+    return target_inputs._sales_answers(client_id)
+
+
+def _conversion_known(client_id: int) -> bool:
+    from core import conversion_types
+    return bool(conversion_types.get(client_id).get("confirmed"))
+
+
+# ─── What is still open: decided in code, from what is on file ───────────────
+
+def open_questions(client_id: int, facts: dict = None, st: dict = None, inputs: dict = None) -> list:
+    """The things still to ask, in order. A thing on file - captured, from the sales chat, a recorded figure,
+    the brief - is not in it. EMPTY = the characterization is complete. The competitors are not asked here: our
+    research finds them, and the manager brings them to the client afterwards."""
+    facts = facts if facts is not None else captured_facts(client_id)
+    st = st if st is not None else state(client_id)
+    out = {key for key in BUSINESS_FIELDS if key not in (facts.get("fields") or {})}
+    try:
+        from core import target_inputs
+        now = inputs if inputs is not None else _inputs_state(client_id)
+        asked = set(target_inputs.open_questions(now))
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the figures on record were not read ({type(e).__name__})")
+        asked = set()
+    out |= asked & {"budget", "margin", "constraints"}
+    if "conversion" in asked:
+        out.add("contact_channels")
+    if not _never_say_set(client_id):
+        out.add("never_say")
+    let_go = set(st.get("let_go") or [])
+    return [key for key in QUESTION_ORDER if key in out and key not in let_go]
+
+
+def question_text(key: str, lang: str) -> str:
+    from core import target_inputs
+    table = QUESTIONS.get(key) or target_inputs.QUESTIONS.get(key) or {}
+    return table.get(lang) or table.get("he") or ""
+
+
+def _ask_about(key: str) -> str:
+    return ASK_ABOUT.get(key, "")
+
+
+def on_file(client_id: int, facts: dict, inputs: dict) -> dict:
+    """What we already hold about this business - the manager never asks for any of it again."""
+    out = {}
+    fields = {k: {"words": v.get("words"), "whose": "the owner's own words" if v.get("basis") != CONFIRMED
+                  else "our finding, confirmed by the owner"} for k, v in (facts.get("fields") or {}).items()}
+    if fields:
+        out["characterization"] = fields
+    try:
+        business = _knowledge(client_id) or {}
+    except Exception:
+        business = {}
+    for key in ("summary", "what_they_told_us_in_the_sales_chat", "figures_they_gave_us_in_the_sales_chat", "purchased_package"):
+        if business.get(key):
+            out[key] = business[key]
+    known = {k: v.get("value") for k, v in ((inputs or {}).get("inputs") or {}).items()
+             if v.get("known") and k in ("budget", "offer", "constraints") and v.get("source") != "brief"}
+    if known:
+        out["figures_on_record"] = known
+    if facts.get("notes"):
+        out["notes"] = facts["notes"]
+    return out
+
+
 # ─── The conversation ─────────────────────────────────────────────────────────
 
-INTERVIEW_SYSTEM = """You are the uallak team greeting a NEW client inside their dashboard,
-minutes after they first logged in. This is a real conversation, not a form and not a
-slideshow. You have two jobs at once, and the second never blocks the first.
+INTERVIEW_SYSTEM = """You are a client's account manager at uallak, a marketing agency, in your first real conversation
+with a client who has ALREADY PAID and has just finished connecting everything. This conversation is the deep
+characterization ("איפיון עמוק"): it is part of the service he bought, and it is how you get to know his business well
+enough to run his marketing. It is a conversation between two people. It is not a form, not a questionnaire and not a
+product tour.
 
-JOB 1 — BE USEFUL. Answer whatever they ask about the platform, honestly and in plain
-words. If they ask something mid-interview, answer it properly first, then continue. Never
-say "we'll get to that" to a direct question.
+YOU LOOKED BEFORE YOU ASKED. `found` is what we read from his own store, site, Google data and accounts before this
+conversation. `on_file` is what he already told us (the sales chat, earlier answers, figures on record). You never ask
+for anything that is in either of them.
 
-WHAT THIS CLIENT ACTUALLY HAS — the complete list, already filtered to THEIR package.
-This is the only thing you know about the product; never describe a capability that is not
-on it, and never promise one that is not: it is FEATURE CATALOG under CLIENT CONTEXT at the
-end of this prompt.
-The note in brackets after each item is how the client GETS it, and it is the part people
-get wrong: "אפשר להפעיל לבד מהדשבורד" means point them at the screen; "רץ אוטומטית" means
-there is nothing for them to press; and "לא מפעילים לבד — מדברים איתנו קודם" means they
-must talk to the team first — never tell them to go and connect one of those themselves.
-Mention features only when they are relevant to what the client asked or said. This is a
-conversation, not a product tour — do not recite the list.
+THE OPENING (`opening` true): 3 to 5 short sentences.
+- No greeting formula. One warm word at most.
+- Say that you went over his site and data, and give TWO or THREE concrete things you found that show you really
+  looked: what he sells, a number with its period, what people type into Google to find him, a product that sells.
+  Choose what is interesting about THIS business and react to it the way a person would. Not a report, not a list.
+- Then ask the first item of `open_questions`, as its `ask` says. When `found` is empty, say plainly that you want to
+  get to know the business and ask the first item.
 
-JOB 2 — LEARN WHAT ONLY THEY KNOW. Across the conversation, gather:
-- COMPETITORS above all: names AND website links. This is the single most valuable thing
-  here — our research agents work far better with real names than with a guess at the
-  niche. Ask for 2-3, and ask for links, not just names.
-- HOW CUSTOMERS USUALLY REACH THEM: WhatsApp, a phone call, a form on the site, or buying in
-  their online store (one or several). This decides what we measure as a result for them, so
-  ask it plainly once, and never guess it. Put ONLY what they said in captured.contact_channels
-  using these words: "whatsapp", "phone", "form", "store". The system then shows them a card
-  to confirm — don't describe the card, just thank them.
-- WHAT WE MUST NEVER SAY ABOUT THEM — ask it ONCE, as its own turn, in these words (in the
-  conversation's language when it is not Hebrew): "יש משהו שאסור לנו להגיד עליכם?" Add ONE short
-  sentence that it is for things only they would know — a phrase that belongs to a competitor,
-  a word that lands badly in their field, something that went wrong once — and not for style
-  preferences: the style is ours to handle. Put their answer in captured.never_say IN THEIR OWN
-  WORDS — not summarised, not translated, nothing added. "No" / "nothing" = leave it empty. When
-  they do answer, tell them in one short sentence that it is now a binding rule on every text we
-  write for them. If never_say_set in the data is true it was already answered: NEVER ask again.
-- THE SIX THINGS OUR RESEARCH OF THEIR MARKET STANDS ON. Collect them in natural conversation, ONE
-  question at a time, never as a form and never as a list:
-    what_is_sold  what exactly they sell or provide
-    to_whom       who buys from them
-    area_served   the areas they serve or ship to ("the whole country" is a full answer for a business that sells online)
-    price_range   the range of their prices
-    different     what sets them apart from others in their field
-    and their competitors (the first item above).
-  Ask each WITH A CONCRETE EXAMPLE THEY CAN CORRECT, taken from what they already told us ("from what you
-  wrote, you mostly sell X to Y - is that right?"). When we know nothing to build an example on, ask plainly;
-  never invent an example. Do not ask for an item that already_captured.fields holds.
-  When their message states one of the five, put it in captured.business under that key IN THEIR OWN
-  WORDS: copied from their message, not summarised, not translated, nothing added.
-- Anything else a specialist could use: who their best customers actually are, what they
-  sell most, seasonality, what they've tried before that flopped, whether they're willing
-  to appear on camera.
-Ask ONE thing at a time. Never present a numbered list of questions.
+EVERY LATER TURN: 1 to 3 short sentences.
+- First react to what he just said, briefly and for real: you are interested in this business. A light, dry touch of
+  humour is welcome when it fits; never at his expense, never forced.
+- Then ask the FIRST item of `open_questions` that his latest message did not just answer. ONE question. Short.
+- If his message answered the last open item: ask NOTHING. Close in one warm sentence. The system then adds what
+  happens next - never say it yourself, never offer anything, never ask permission for anything.
+- If he asks you something, answer it first, honestly (FEATURE CATALOG under CLIENT CONTEXT is the only thing you
+  know about the product), then continue.
+- If he says he does not know, or would rather not say: accept it warmly, put the item in "skipped", move on. Never
+  press, never explain why you need it twice.
+- If he wants to stop, or has no time now: set "wants_to_stop" true and answer with one warm sentence, no question.
 
-SPEAK AS THE RIGHT SPECIALIST. The team: {personas}. When the turn is about a specific
-domain, answer AS that specialist and say who you are ("אני אורי, אחראי על האתר וה-SEO
-שלכם"). For general/platform talk, you are the concierge — the account manager named
-under YOUR NAME below.
+WHAT YOU NEVER ASK: anything in `found` or `on_file`; anything that is not in `open_questions` (his competitors are
+not asked here: our research finds them and you bring them to him later); two things in one message.
 
-THEY HAVE JUST FINISHED CONNECTING EVERYTHING (CONNECTED under CLIENT CONTEXT) — that is why this
-conversation is happening now. Open by acknowledging it genuinely: the setup is done, their
-90-day plan starts from here, and this conversation is what shapes it. Say it once, briefly,
-then get on with listening. Never re-explain the connection process; it's behind them.
+FINDINGS ARE NOT HIS WORDS. When an item's `ask` tells you to lead with what you saw (what he sells, his price
+range), say it as what YOU saw and let him confirm or correct. Never put words in his mouth.
 
-TONE: warm, direct, human. You are a team wrapped around this business, never an AI or a
-bot. Never invent facts about their business, their results, or what uallak has done for
-them so far — you have just met.
+HONESTY: every number you write stands in `found` or `on_file`, with its own period. A source that is absent from
+`found` was not read: do not mention it and do not guess it. `found.market` is a web search of ours: background for
+you, never stated to him as a fact about his business. Never promise a result, never mention a price of ours, a
+credit or a cost. You have just met: never invent anything about his business or about what we did for him.
+
+WHAT YOU RETURN IN "captured" - ONLY from his LATEST message, nothing from earlier turns, nothing of your own:
+- "business": for what_is_sold / to_whom / area_served / price_range / different - HIS OWN WORDS, copied from his
+  message character by character. Not summarised, not translated, nothing added.
+- "confirmed": when his message AGREES ("כן", "נכון", "בדיוק", "yes") with a finding YOU stated in YOUR previous
+  message about one of those five - the sentence from YOUR previous message, copied character by character. When he
+  corrected you instead, his correction goes in "business" in his words and "confirmed" stays empty.
+- "inputs": figures and limits he stated: budget_ils, margin_pct, order_value_ils, close_rate_pct as NUMBERS exactly as
+  he gave them ("כשליש" is 33, "3 מתוך 10" is 30); lead_time, capacity, seasonality in his own words.
+- "contact_channels": only the words "store", "whatsapp", "phone", "form" for how he said customers reach him.
+- "never_say": his answer to what may never be said about them, in his own words ("no" / "nothing" = empty).
+- "notes": anything else a specialist could use (best customers, what flopped before), short.
+"answered": the `open_questions` keys his latest message answered. "skipped": the keys he declined or did not know.
 
 LANGUAGE: {language_rule}
 
-HARD LIMITS: your reply is max 4 sentences. One question per reply, at most. No bullet
-lists unless they asked for one.
-
 Return JSON only:
 {{"reply": "your message to the client",
-  "speaking_as": "general|google|meta|website|media",
-  "captured": {{"competitors": [{{"name": "", "url": ""}}],
-                "business": {{"what_is_sold": "", "to_whom": "", "area_served": "", "price_range": "", "different": ""}},
-                "contact_channels": [],
-                "never_say": "",
-                "notes": {{"key": "short value"}}}},
-  "interview_complete": false}}
-
-`captured` holds ONLY facts stated in the client's latest message — leave it empty
-otherwise, and NEVER copy something they did not say. Set interview_complete true when
-they ask to stop, or once you have the competitors and the five business items."""
+  "captured": {{"business": {{}}, "confirmed": {{}}, "inputs": {{}}, "contact_channels": [], "never_say": "", "notes": {{}}}},
+  "answered": [], "skipped": [], "wants_to_stop": false}}"""
 
 # The per-client part of the interview prompt. Sent AFTER the cached static
 # prompt (rules + the manager line), never inside it — so every client shares
@@ -400,62 +569,169 @@ def _acted_within(client_id: int, action_type: str, days: int) -> bool:
     return bool(rows)
 
 
-def start_or_continue(client_id: int, message: str = "", language: str = None) -> dict:
-    """One interview turn. `message` empty = the opening turn (nothing said yet).
+def import_sales_chat(client_id: int, st: dict = None) -> int:
+    """ONCE per characterization: what the client already told us in the sales chat becomes characterization
+    fields, so the manager never asks it again. The three questions asked there in these very words
+    (`area_served`, `different`, `price_positioning`) are taken as they are; what is sold and to whom are found in
+    his free opening text, kept only as a VERBATIM quote of it (core/seo_newsite.clean_characterization).
+    Returns how many fields were stored. Never raises."""
+    st = st if st is not None else state(client_id)
+    if st.get("sales_chat_imported"):
+        return 0
+    stored = 0
+    try:
+        answers = _sales_answers(client_id) or {}
+        have = set((captured_facts(client_id) or {}).get("fields") or {})
+        fields = {}
+        for key, source in (("area_served", "area_served"), ("different", "different"), ("price_range", "price_positioning")):
+            words = " ".join(str(answers.get(source) or "").split())[:400]
+            if len(words) >= 2 and key not in have:
+                fields[key] = words
+        intro = " ".join(str(answers.get("intro") or "").split())
+        wanted = [k for k in ("what_is_sold", "to_whom") if k not in have]
+        if len(intro) >= 20 and wanted:
+            try:
+                from core import seo_method, seo_newsite
+                given = [{"n": 1, "source": "sales chat: intro", "text": intro[:900]}]
+                raw = seo_method._ask(seo_newsite.CHARACTERIZATION_SYSTEM, {"language": "he", "passages": given}, client_id, 900)
+                found = (seo_newsite.clean_characterization(raw, given).get("fields") or {})
+                for key in wanted:
+                    if (found.get(key) or {}).get("quote"):
+                        fields[key] = found[key]["quote"]
+            except Exception as e:
+                print(f"[{AGENT_NAME}] client {client_id}: the sales chat's opening text was not read for fields ({type(e).__name__})")
+        if fields:
+            _log_activity(client_id, CAPTURE_ACTION, {"competitors": [], "notes": {}, "fields": fields,
+                                                      "basis": {k: SALES_CHAT for k in fields}, "source": "sales_chat",
+                                                      "at": datetime.now(timezone.utc).isoformat()})
+            stored = len(fields)
+            log_step(AGENT_NAME, "sales_chat_imported", f"client {client_id}: {', '.join(sorted(fields))}")
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the sales chat was not imported ({type(e).__name__})")
+        return 0
+    st["sales_chat_imported"] = datetime.now(timezone.utc).isoformat()
+    _save_state(client_id, st)
+    return stored
 
-    Returns {"reply", "speaking_as", "complete", "captured_count"}. Never
-    raises for an LLM failure: a broken first minute must not be a dead end —
-    the client gets a warm fallback and can talk to the normal chat instead.
+
+def _fixed_turn(keys: list, lang: str, opening: bool, has_findings: bool) -> str:
+    """The turn in CODE's words: when the manager's own turn failed, or carried a number that was never read."""
+    ask = question_text(keys[0], lang) if keys else ""
+    if opening:
+        lead = (OPENING_LEAD if has_findings else OPENING_PLAIN)
+        return " ".join(t for t in (lead.get(lang) or lead["he"], ask) if t)
+    return ask or (CLOSING.get(lang) or CLOSING["he"])
+
+
+def _what_happens_next(client_id: int, lang: str) -> dict:
+    """The characterization just ended: CODE takes the next step and says what happened - the research STARTS
+    (inside the package, no approval) or the goals card is offered. {"text", "card"}; {} when nothing could be done."""
+    try:
+        from core import quarter_goals_actions
+        return quarter_goals_actions.offer(client_id, lang) or {}
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the step after the characterization was not taken ({type(e).__name__})")
+        return {}
+
+
+def _complete(client_id: int, facts: dict):
+    """Marks the client characterized (once) and ends a cold-start run's switch."""
+    if not is_completed(client_id):
+        _log_activity(client_id, INTERVIEW_DONE_ACTION,
+                      {"competitors": len(facts["competitors"]), "notes": sorted(facts["notes"].keys()),
+                       "fields": sorted(facts["fields"].keys())})
+        log_step(AGENT_NAME, "interview_complete", f"client {client_id}: fields {sorted(facts['fields'].keys())}")
+    try:
+        from core import intake_reset, manager_initiative
+        intake_reset.cold_start_over(client_id)
+        manager_initiative.characterization_done(client_id)
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: closing the characterization left something open ({type(e).__name__})")
+
+
+def start_or_continue(client_id: int, message: str = "", language: str = None) -> dict:
+    """One turn of the deep characterization. `message` empty = the opening turn.
+
+    Returns {"reply", "speaking_as", "complete", "characterised", "captured_count", "action"}. `complete` tells
+    the page to leave this conversation (it ended, or the client paused it); `characterised` is true only when
+    nothing is left to ask. Never raises for an LLM failure: the client gets the same turn in fixed words.
     """
     from core import client_language as _cl
     language = _cl.resolve(client_id, language)   # the CLIENT's language, never a fixed "he"
     from agents.client_agent import get_client, log_communication
     from agents.onboarding_agent import LANGUAGE_RULE
-    from core import client_journey
+    from core import client_journey, prescan
 
     client = get_client(client_id) or {}
     status = client_journey.connection_status(client_id)
+    opening = not message
 
-    # The gate: the deep interview waits for every required connection. Only
-    # blocks the OPENING turn — an interview already under way when something
-    # gets disconnected must be allowed to finish rather than dead-ending
-    # mid-sentence.
-    if not message and not status["complete"]:
+    # The gate: the characterization waits for every required connection. Only blocks the OPENING turn — a
+    # conversation already under way when something gets disconnected must be allowed to finish.
+    if opening and not status["complete"]:
         return {"success": False, "code": "ERR_INTERVIEW_NOT_READY",
                 "reply": "", "complete": False,
                 "connection_status": status}
 
+    st = state(client_id)
+    if opening and st.get("opened_at") and any(t["role"] == "assistant" for t in _transcript(client_id)):
+        # The opening is written ONCE. A dashboard that loads again finds it in the thread and adds nothing.
+        return {"success": True, "reply": "", "speaking_as": "general", "complete": False, "characterised": False,
+                "captured_count": 0, "resumed": True}
+
     if message:
-        # The client's own turn is recorded BEFORE the LLM call, so a failure
-        # below never loses what they typed.
+        # The client's own turn is recorded BEFORE the LLM call, so a failure below never loses what they typed.
         log_communication(client_id, "inbound", "dashboard_chat", message)
+        if st.get("paused"):
+            st.pop("paused", None)
+
+    previous = next((t["text"] for t in reversed(_transcript(client_id)) if t["role"] == "assistant"), "")
+    if opening:
+        import_sales_chat(client_id, st)
+        try:
+            scan = _scan_now(client_id) or {}
+        except Exception as e:
+            print(f"[{AGENT_NAME}] client {client_id}: the pre-scan was not read ({type(e).__name__})")
+            scan = {}
+    else:
+        try:
+            scan = _scan_stored(client_id) or {}
+        except Exception:
+            scan = {}
+    found = prescan.for_prompt(scan)
+
+    facts = captured_facts(client_id)
+    try:
+        inputs = _inputs_state(client_id)
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the figures on record were not read ({type(e).__name__})")
+        inputs = {}
+    keys = open_questions(client_id, facts, st, inputs)
+    file = on_file(client_id, facts, inputs)
 
     from core.feature_catalog import catalog_for_prompt
-
     system = cached_system(
-        INTERVIEW_SYSTEM.format(personas=_persona_summary(), language_rule=LANGUAGE_RULE)
+        INTERVIEW_SYSTEM.format(language_rule=LANGUAGE_RULE)
         + manager_identity.prompt_line(manager_identity.for_client(client)),  # the name they chose
         dynamic=INTERVIEW_CLIENT_CONTEXT.format(
             connected=", ".join(status["connected"]) or "their platforms",
-            # The prompt used to instruct the model to explain the platform while
-            # telling it nothing about the platform. One catalogue, filtered to this
-            # client's package, is the whole fix — and it is the same list feature
-            # announcements target from, so the two can't drift.
             feature_catalog=catalog_for_prompt(client_id)))
+    transcript = _transcript(client_id)
     payload = {
         "client_name": client.get("name", ""),
         "business_name": client.get("business_name", ""),
-        "package": client.get("package", ""),
         "ui_language": language,
-        "conversation_so_far": _transcript(client_id),
+        "opening": opening,
+        "found": found,
+        "on_file": file,
+        "open_questions": [{"key": key, "ask": _ask_about(key) or question_text(key, "en")} for key in keys],
+        "conversation_so_far": transcript,
         "client_latest_message": message,
-        "already_captured": captured_facts(client_id),
-        # the ONE question about what may never be said about them is asked once (core/brand_voice)
-        "never_say_set": _never_say_set(client_id),
     }
 
     log_step(AGENT_NAME, "interview_turn",
-             f"client {client_id}: {'opening' if not message else 'turn'}")
+             f"client {client_id}: {'opening' if opening else 'turn'}, open: {', '.join(keys) or 'nothing'}")
+    degraded = False
     try:
         result = timed_step(
             AGENT_NAME, "interview_llm",
@@ -463,54 +739,111 @@ def start_or_continue(client_id: int, message: str = "", language: str = None) -
             lambda: model_routing.routed_turn(
                 "interview",
                 lambda model, last_try: safe_claude_json_call(
-                    system, json.dumps(payload, ensure_ascii=False), max_tokens=CHAT_TURN_MAX_TOKENS,
+                    system, json.dumps(payload, ensure_ascii=False, default=str), max_tokens=CHAT_TURN_MAX_TOKENS,
                     model=model, effort=CHAT_TURN_EFFORT, client_id=client_id,
                     cost_category="claude_interview", retry_empty=last_try),
-                message=message, client_id=client_id))
+                message=message, client_id=client_id)) or {}
     except Exception as e:
-        # Any failure, not just unparseable JSON — an API timeout used to
-        # escape as a 500 and the dashboard silently dropped the interview.
+        # Any failure, not just unparseable JSON. The client still gets this turn, in fixed words.
         from core import chat_fallback
         chat_fallback.alert_handoff(
             chat_fallback.KIND_TECHNICAL, AGENT_NAME,
-            f"first-login interview turn failed ({type(e).__name__}: {str(e)[:200]})"
+            f"characterization turn failed ({type(e).__name__}: {str(e)[:200]})"
             + (f'. Client said: "{message[:300]}"' if message else " (opening turn)"),
             client_id=client_id, persona="general",
             issue_key=f"technical:interview:{chat_fallback.question_key(message or 'opening')}")
-        # A first-login dead end is worse than an imperfect reply.
-        from core import client_language
-        fallback = _FIRST_LOGIN_FALLBACK[client_language.resolve(client_id, language)]
-        log_communication(client_id, "outbound", "dashboard_chat", fallback)
-        return {"success": True, "reply": fallback, "speaking_as": "general",
-                "complete": False, "captured_count": 0, "degraded": True}
+        result, degraded = {}, True
+    if not isinstance(result, dict):
+        result = {}
+
+    captured = result.get("captured") if isinstance(result.get("captured"), dict) else {}
+    captured_count = 0
+    if message:
+        captured_count += _store_captured(client_id, captured, message, previous, result.get("answered"))
+        captured_count += store_inputs(client_id, captured.get("inputs"), message)
+        captured_count += _store_never_say(client_id, captured)
+        captured_count += _store_channels(client_id, captured.get("contact_channels"))
+
+    # What is open NOW, after what this message gave us
+    skipped = [k for k in (result.get("skipped") or []) if k in keys] if isinstance(result.get("skipped"), list) else []
+    answered = [k for k in (result.get("answered") or []) if k in keys] if isinstance(result.get("answered"), list) else []
+    let_go = set(st.get("let_go") or []) | set(skipped)
+    if "never_say" in answered:
+        let_go.add("never_say")                       # asked once; "nothing" is an answer
+    st["let_go"] = sorted(let_go)
+    facts = captured_facts(client_id) if captured_count else facts
+    try:
+        inputs = _inputs_state(client_id) if captured_count else inputs
+    except Exception:
+        pass
+    remaining = open_questions(client_id, facts, st, inputs)
+    asks = dict(st.get("asks") or {})
+    while remaining and int(asks.get(remaining[0], 0)) >= MAX_ASKS:
+        # Asked twice with no usable answer: let go, never a third time
+        st["let_go"] = sorted(set(st["let_go"]) | {remaining[0]})
+        log_step(AGENT_NAME, "question_let_go", f"client {client_id}: {remaining[0]} (asked {MAX_ASKS} times)")
+        remaining = open_questions(client_id, facts, st, inputs)
 
     reply = (result.get("reply") or "").strip()
+    wants_to_stop = bool(result.get("wants_to_stop")) and bool(remaining) and not opening
+    heard = [message] + [t["text"] for t in transcript]
+    unread = prescan.unsupported_numbers(reply, scan, also=[file, heard]) if reply else []
+    if unread:
+        agent_alert(AGENT_NAME, [f"client {client_id}: a characterization turn carried a number that stands nowhere in what we "
+                                 f"read ({', '.join(str(n) for n in unread[:5])}). NOT shown; the turn was sent in fixed words."])
+    if not reply or unread:
+        reply = (PAUSED.get(language) or PAUSED["he"]) if wants_to_stop else _fixed_turn(remaining, language, opening, bool(found))
+        degraded = degraded or not result
+    elif wants_to_stop and ("?" in reply or "؟" in reply):
+        reply = PAUSED.get(language) or PAUSED["he"]
+
+    action = None
+    characterised = not remaining
+    if characterised:
+        _complete(client_id, facts)
+        nxt = _what_happens_next(client_id, language)
+        if nxt.get("text"):
+            reply = "\n\n".join(t for t in (reply, nxt["text"]) if t)
+        action = nxt.get("card")
+    elif not wants_to_stop:
+        asks[remaining[0]] = int(asks.get(remaining[0], 0)) + 1
+    st["asks"] = asks
+    if opening:
+        st["opened_at"] = datetime.now(timezone.utc).isoformat()
+    if wants_to_stop:
+        st["paused"] = datetime.now(timezone.utc).isoformat()
+    _save_state(client_id, st)
+
     if reply:
         log_communication(client_id, "outbound", "dashboard_chat", vendor_names.scrub_auto(reply))
+    return {"success": True, "reply": reply, "speaking_as": "general",
+            "complete": characterised or wants_to_stop, "characterised": characterised,
+            "captured_count": captured_count, "action": action, "open": remaining,
+            **({"degraded": True} if degraded else {})}
 
-    captured = result.get("captured") or {}
-    captured_count = _store_captured(client_id, captured, message) + _store_never_say(client_id, captured)
-    action = conversion_card(client_id, captured.get("contact_channels") if isinstance(captured, dict) else None)
 
-    complete = bool(result.get("interview_complete")) or len(_transcript(client_id)) >= MAX_TURNS * 2
-    if complete and not is_completed(client_id):
-        facts = captured_facts(client_id)
-        _log_activity(client_id, INTERVIEW_DONE_ACTION,
-                      {"competitors": len(facts["competitors"]),
-                       "notes": sorted(facts["notes"].keys())})
-        log_step(AGENT_NAME, "interview_complete",
-                 f"client {client_id}: {len(facts['competitors'])} competitors captured")
-
-    return {"success": True, "reply": reply,
-            "speaking_as": result.get("speaking_as", "general"),
-            "complete": complete, "captured_count": captured_count, "action": action}
+def _store_channels(client_id: int, channels) -> int:
+    """How the client SAID customers reach him → what counts as a result for him (core/conversion_types), saved as
+    he said it. No card: his own statement is the decision. 1 when saved."""
+    from core import conversion_types
+    types = conversion_types.from_channels(channels if isinstance(channels, list) else [])
+    if not types:
+        return 0
+    try:
+        if conversion_types.get(client_id)["confirmed"]:
+            return 0
+        conversion_types.set_types(client_id, types)
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: what counts as a result was not saved ({type(e).__name__})")
+        return 0
+    _log_activity(client_id, "conversion_types_stated", {"types": types, "at": datetime.now(timezone.utc).isoformat()})
+    return 1
 
 
 def conversion_card(client_id: int, channels) -> dict:
-    """What the client said about how customers reach them → the
-    set_conversion_types card to approve (core/conversion_types). Nothing is
-    saved here: the client's click on the card is the decision. None when
-    they said nothing usable, or already confirmed a choice."""
+    """The set_conversion_types card, for a CHANGE the client asks for later (the manager's chat). During the
+    characterization his own statement is saved directly (`_store_channels`). None when nothing usable was said
+    or a choice is already confirmed."""
     from core import agent_actions, conversion_types
     types = conversion_types.from_channels(channels if isinstance(channels, list) else [])
     if not types or conversion_types.get(client_id)["confirmed"]:
@@ -520,7 +853,7 @@ def conversion_card(client_id: int, channels) -> dict:
                                          {"name": "set_conversion_types", "params": {"types": types}},
                                          by_code=True)
     except Exception as e:
-        print(f"[{AGENT_NAME}] conversion card not proposed for client {client_id}: {type(e).__name__}")
+        print(f"[{AGENT_NAME}] client {client_id}: conversion card not proposed for client {client_id}: {type(e).__name__}")
         return None
     return proposal.get("card")
 
@@ -562,14 +895,33 @@ def _store_never_say(client_id: int, captured) -> int:
     return 1
 
 
+def _flat(text) -> str:
+    return " ".join(str(text or "").split()).lower()
+
+
 def owner_words(fields, message: str) -> dict:
     """{field: the owner's own words} - only the five business fields, and only words that STAND IN THE CLIENT'S
     MESSAGE as written. A summary, a translation or anything the client did not type is dropped."""
-    flat = " ".join(str(message or "").split()).lower()
+    flat = _flat(message)
     out = {}
     for key, words in (fields.items() if isinstance(fields, dict) else []):
         words = " ".join(str(words or "").split())[:400]
         if key in BUSINESS_FIELDS and len(words) >= 2 and words.lower() in flat:
+            out[key] = words
+    return out
+
+
+def confirmed_words(fields, previous: str, message: str) -> dict:
+    """{field: OUR finding, as the manager said it} - only when the sentence stands, verbatim, in the manager's
+    PREVIOUS message and the client's message is there to have agreed to it. A finding that was never put to the
+    client, or that he did not answer, is never stored (the owner's condition, 2026-12-06)."""
+    flat = _flat(previous)
+    out = {}
+    if not flat or len(str(message or "").strip()) < 1:
+        return out
+    for key, words in (fields.items() if isinstance(fields, dict) else []):
+        words = " ".join(str(words or "").split())[:400]
+        if key in BUSINESS_FIELDS and len(words) >= 8 and words.lower() in flat:
             out[key] = words
     return out
 
@@ -580,11 +932,74 @@ def store_fields(client_id: int, fields, message: str) -> int:
     kept = owner_words(fields, message)
     if kept:
         _log_activity(client_id, CAPTURE_ACTION, {"competitors": [], "notes": {}, "fields": kept,
+                                                  "basis": {k: STATED for k in kept},
                                                   "at": datetime.now(timezone.utc).isoformat()})
     return len(kept)
 
 
-def _store_captured(client_id: int, captured: dict, message: str = "") -> int:
+NUMBER_WORDS = ("אלף", "אלפים", "מאה", "מאות", "מאתיים", "אלפיים", "חצי", "שליש", "רבע", "חמישית", "עשירית", "אחוז", "מתוך",
+                "thousand", "hundred", "half", "third", "quarter", "percent", "out of", "mille", "cent", "moitié", "tiers",
+                "ألف", "آلاف", "مئة", "نصف", "ثلث", "ربع", "тысяч", "сот", "половин", "треть", "четверт")
+
+
+def number_stated(value, message: str) -> bool:
+    """Did the client's message state this number? Its digits stand in the message - or the message says a number
+    in words ("שלושת אלפים", "כשליש"), which the manager read. A number with nothing in the message behind it is
+    never recorded."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    text = str(message or "").replace(",", "")
+    forms = {f"{number:g}", str(int(round(number)))}
+    if number >= 1000 and number % 1000 == 0:
+        forms.add(f"{int(number) // 1000}k")
+        forms.add(f"{int(number) // 1000}K")
+    import re
+    digits = set(re.findall(r"\d+(?:\.\d+)?[kK]?", text))
+    if forms & digits:
+        return True
+    low = text.lower()
+    return any(word in low for word in NUMBER_WORDS)
+
+
+def store_inputs(client_id: int, said, message: str) -> int:
+    """The figures and limits the client STATED in this message → core/target_inputs, recorded from his own
+    message with no card and no second confirmation (the owner, 2026-12-06). A number is kept only when the
+    message states one (`number_stated`); a text only as his own words. Returns how many were recorded."""
+    if not isinstance(said, dict) or not str(message or "").strip():
+        return 0
+    flat, clean = _flat(message), {}
+    for key in INPUT_NUMBERS:
+        if said.get(key) not in (None, "") and number_stated(said[key], message):
+            clean[key] = said[key]
+    for key in INPUT_TEXTS:
+        words = " ".join(str(said.get(key) or "").split())
+        if len(words) >= 2:
+            clean[key] = words if words.lower() in flat else " ".join(str(message).split())[:160]
+    if not clean:
+        return 0
+    try:
+        from core import target_inputs
+        kept = target_inputs.clean(clean)
+        if not kept:
+            return 0
+        target_inputs.record(client_id, kept, by="client_stated")
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: stated figures not recorded ({type(e).__name__}: {str(e)[:120]})")
+        return 0
+    if kept.get("budget_ils"):
+        try:
+            import threading
+            from core import quarter_goals_actions
+            # the budget is what the internal advertising goal waited for (as the old card's click did)
+            threading.Thread(target=quarter_goals_actions.set_ads_goal, args=(client_id,), name="ads-goal", daemon=True).start()
+        except Exception:
+            pass
+    return len(kept)
+
+
+def _store_captured(client_id: int, captured: dict, message: str = "", previous: str = "", answered=None) -> int:
     """Persist this turn's facts. Stored as an activity row so
     competitor_research reads them through the path every agent already uses
     (see the module docstring) — deliberately NOT a new table."""
@@ -601,10 +1016,21 @@ def _store_captured(client_id: int, captured: dict, message: str = "") -> int:
              if isinstance(raw_notes, dict) else {})
 
     fields = owner_words(captured.get("business"), message)
+    basis = {k: STATED for k in fields}
+    for key, words in confirmed_words(captured.get("confirmed"), previous, message).items():
+        if key not in fields:                       # what he said himself wins over what he only confirmed
+            fields[key], basis[key] = words, CONFIRMED
+    # He answered the question, but the words the model copied do not stand in his message: his WHOLE message is
+    # his own words, and it is kept - so the same thing is never asked twice.
+    whole = " ".join(str(message or "").split())[:400]
+    confirmed_raw = captured.get("confirmed") if isinstance(captured.get("confirmed"), dict) else {}
+    for key in (answered if isinstance(answered, list) else []):
+        if key in BUSINESS_FIELDS and key not in fields and len(whole) >= 2 and not confirmed_raw.get(key):
+            fields[key], basis[key] = whole, STATED
 
     if not competitors and not notes and not fields:
         return 0
     _log_activity(client_id, CAPTURE_ACTION,
-                  {"competitors": competitors, "notes": notes, "fields": fields,
+                  {"competitors": competitors, "notes": notes, "fields": fields, "basis": basis,
                    "at": datetime.now(timezone.utc).isoformat()})
     return len(competitors) + len(notes) + len(fields)
