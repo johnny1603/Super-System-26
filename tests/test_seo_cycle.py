@@ -168,6 +168,9 @@ class TheEndOfThePeriod(unittest.TestCase):
             self.assertNotIn(call, source, call)
         with open(os.path.join(ROOT, "core", "api_server.py"), encoding="utf-8") as f:
             self.assertIn('"/api/seo-cycle/run-due", dependencies=_admin_only)', f.read())
+        with open(os.path.join(ROOT, "scripts", "schedule_jobs.sh"), encoding="utf-8") as f:
+            self.assertIn('job seo-cycle-review GET "20 4 * * *" "/api/seo-cycle/run-due" active', f.read())
+        self.assertNotIn("released=True", source.replace(" ", ""))                       # a review is the owner's until he says otherwise
 
 
 if __name__ == "__main__":

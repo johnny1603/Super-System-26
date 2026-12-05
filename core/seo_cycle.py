@@ -20,7 +20,9 @@ RULES
 - A goal nobody could measure is "not measured" - never met, never missed by silence.
 - The review is released to the client only after the reviewer signs (core/seo_review.review_period), and the
   announcement ("take me") is NOT sent by this module: releasing is the owner's step until he wires it.
-- Stored rows only + the method's own run. No paid read is bought here: the positions come from the stored audit.
+- Stored rows only + the method's own run. NO PAID READ IS BOUGHT HERE: the positions come from the stored audit, and
+  the re-run of a client with no site (core/seo_newsite) is started with paid=False - its results pages, link counts
+  and crawls are then "not measured" in the review until the owner runs the track himself.
 
 Store: `seo_cycle:<client_id>`. Nothing here has run against production.
 """
@@ -293,10 +295,10 @@ def due(now: datetime = None) -> list:
 
 
 def _rerun(client_id: int, state: str) -> dict:
-    """Run the research again at the end of a period (the method's own run: Keyword Planner and the thinking calls; no
-    paid read is bought by it for a site the system knows). The seam the tests replace."""
+    """Run the research again at the end of a period: Keyword Planner and the thinking calls, NEVER a paid read (a
+    scheduled job sends no paid call without the owner). The seam the tests replace."""
     from core import seo_method, seo_newsite
-    opened = seo_newsite.run(client_id) if state in ("A", "D") else seo_method.run(client_id)
+    opened = seo_newsite.run(client_id, paid=False) if state in ("A", "D") else seo_method.run(client_id)
     return {"started": bool(opened.get("started")), "run": (opened.get("run") or {}).get("id"), "kind": "new_site_track" if state in ("A", "D") else "research"}
 
 
@@ -327,7 +329,9 @@ def review_now(client_id: int, done: dict = None, measured: dict = None, next_go
         extra = []
     review = build_review(period, end, done, measured, extra, state_now, next_goals)
     review["review"] = seo_review.review_period(client_id, review, alert=alert)
-    review["released"] = False        # released by the owner; the announcement to the client is not sent from here
+    # THE OWNER'S RULING (2026-12-05): a finished review is stored for the owner ONLY. No client route reads it and
+    # nothing announces it; he reads the first ones before any client sees one.
+    review["released"] = False
     period["review"], period["end"] = review, end
     _store(client_id, value)
     return {"built": True, "signed": review["review"]["passed"], "review": review}

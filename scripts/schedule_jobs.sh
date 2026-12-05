@@ -69,6 +69,7 @@ job drive-assets-scan GET "15 4 * * *" "/api/drive/assets/scan" active "Daily sc
 job governance-weekly-sync GET "5 9,18,21 * * *" "/api/governance/weekly-sync" active "Weekly sync (client-governance): presents the week on each client's day (Thu 18:00, Fri 09:00 before Shabbat, Sat 21:00 after it), escalates a week left unanswered for a day to the owner"
 job seo-audit-rerun GET "40 3 * * *" "/api/seo-audit/run-due" active "Sends the re-run of ONE SEO audit older than a month per night, only for a client that already has one (never a first audit)"
 job seo-audit-collect GET "*/5 * * * *" "/api/seo-audit/collect-due" active "Collects the queued position reads of every SEO audit in flight and finishes at most one; an audit is closed 180 minutes after sending with what came back"
+job seo-cycle-review GET "20 4 * * *" "/api/seo-cycle/run-due" active "End of a three-month organic period, one client a night: re-runs the research (no paid read), then builds the review and stores it for the owner only; nothing is released or announced to a client"
 job credits-check GET "7 * * * *" "/api/credits/check" active "Hourly Claude credits estimate: one owner notice per threshold crossing (warn only)"
 job tiktok-uploads GET "* * * * *" "/api/tiktok/uploads/run" active "Moves durable Drive to TikTok-inbox uploads forward, chunk by chunk, inside the request (no work when none is due)"
 # END JOBS
