@@ -543,7 +543,8 @@ class TheRun(unittest.TestCase):
         for key in ("standing", "forecast", "above"):
             self.assertNotIn(key, page)
         self.assertTrue(page["site"]["requires_site_service"])
-        text = repr(page)
+        import re
+        text = re.sub(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?", "", repr(page))   # a time stamp is not a budget (the cause of the flaky check in test_seo_audit)
         self.assertNotIn("internal", text)
         self.assertNotIn("2000", text)                                                   # the budget stated at intake never reaches a client view
         real = {**out, "dry_run": False}

@@ -906,15 +906,30 @@ class TheStrategy(Base):
         self.assertEqual([w["phrase"] for w in kept["winnable"]], [PHRASES[1], PHRASES[2]])
 
     def test_the_internal_estimate_never_reaches_the_client(self):
-        audit = sa.run(27)
-        self.assertEqual((audit["strategy"]["internal"]["months"], audit["strategy"]["committed_months"]), (4.0, 5.0))   # 4 x 1.15 -> up to the half
-        view = sa.client_view(27)
-        text = str(view) + sa.page_html(view) + str(sa.prompt_block(27))
-        self.assertIn(sa.t("months", "he", n="5"), text)
-        for hidden in ("internal", "buffer", "1.15", "15%", "כ-4 חודשים", "4.0"):
-            self.assertNotIn(hidden, text, hidden)
-        self.assertIn(sa._day(BY, "he"), text)                                   # the abandon date, a real one
-        self.assertIn(sa.t("judgment", "he"), text)
+        # THE CLOCK IS PINNED, to the two moments that used to fail this test about once in a few dozen runs: the
+        # prompt block carries measurement times, and a time such as 07:31:54.012345 holds "4.0" (41.15... holds
+        # "1.15"). The hidden figures are looked for in the text WITHOUT its time stamps: a time is not an estimate.
+        import re
+        stamp = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}:?\d{2}|Z)?")
+        real = sa._now
+        for second, micro in ((54, 12345), (41, 154000)):
+            moment = real().replace(second=second, microsecond=micro)
+            sa._now = lambda moment=moment: moment
+            try:
+                self.store.clear()
+                audit = sa.run(27)
+                self.assertEqual((audit["strategy"]["internal"]["months"], audit["strategy"]["committed_months"]), (4.0, 5.0))   # 4 x 1.15 -> up to the half
+                view = sa.client_view(27)
+                raw = str(view) + sa.page_html(view) + str(sa.prompt_block(27))
+            finally:
+                sa._now = real
+            self.assertIn(f"{second}.{micro:06d}"[:5], raw)                       # the trap is really in the text
+            text = stamp.sub("", raw)
+            self.assertIn(sa.t("months", "he", n="5"), text)
+            for hidden in ("internal", "buffer", "1.15", "15%", "כ-4 חודשים", "4.0"):
+                self.assertNotIn(hidden, text, hidden)
+            self.assertIn(sa._day(BY, "he"), text)                               # the abandon date, a real one
+            self.assertIn(sa.t("judgment", "he"), text)
 
 
 class WhatTheClientReads(Base):
