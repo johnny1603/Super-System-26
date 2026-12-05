@@ -41,6 +41,10 @@ TRACK_STATES = (NO_SITE, NEW_SITE)
 NEW_SITE_TOP = 30                 # D: no measured ranking inside this for any phrase
 ONLINE_STORE, SERVICE_PROVIDER, LOCAL_BUSINESS = "online_store", "service_provider", "local_business"
 CHARACTERIZATION = ("what_is_sold", "to_whom", "area_served", "price_range", "different", "competitors_named")
+# THE OWNER'S RULING (2026-12-05): the research STARTS on the first three. The other three help: when one is missing the
+# research runs, lists it as missing, and it is asked for later (Uri finds comparable competitors himself in the arena).
+REQUIRED = CHARACTERIZATION[:3]
+HELPFUL = CHARACTERIZATION[3:]
 MAX_ARENA_READS = 12              # live results pages one run may ask for (the leading phrase of the biggest topics)
 COMPETITOR_SITES = 3              # comparable sites whose structure is read
 COMPETITOR_CRAWL_PAGES = 50       # the cap of ONE competitor crawl (also its spending cap); a run may pass another
@@ -249,19 +253,19 @@ def classify_state(facts: dict) -> dict:
                **({"newness": NOT_MEASURED} if newness.get("new") is None else {}))
 
 
-def business_type(inputs: dict, characterization: dict = None, as_new: bool = False) -> dict:
-    """Online store / service provider / local business that serves an area (the three the method names), from the
-    client file. What decided it is said; a type that rests on absence is marked inferred."""
-    inputs, fields = inputs or {}, (characterization or {}).get("fields") or {}
-    channels = inputs.get("channels") or []
-    if not as_new and (inputs.get("store") or any(c in ("woocommerce", "store") for c in channels)):
+def business_type(inputs: dict, characterization: dict = None) -> dict:
+    """Online store / local business that serves named places, from what the client file SHOWS. What decided it is
+    said. A TYPE IS NEVER INFERRED FROM ABSENCE: no store connected and no place named = unknown, not a service
+    provider. `inputs` is the REAL client file, in a dry run too (the dry run ignores the site, never the business)."""
+    inputs, character = inputs or {}, characterization or {}
+    fields, channels = character.get("fields") or {}, inputs.get("channels") or []
+    if inputs.get("store") or any(c in ("woocommerce", "store") for c in channels):
         return {"type": ONLINE_STORE, "basis": "measured", "evidence": "a store is connected"}
-    if fields.get("area_served"):
+    if fields.get("area_served") and character.get("areas"):
         return {"type": LOCAL_BUSINESS, "basis": "stated_by_owner", "evidence": fields["area_served"]["quote"]}
-    if fields.get("what_is_sold"):
-        return {"type": SERVICE_PROVIDER, "basis": "inferred",
-                "evidence": "no store is connected and the owner stated no area served: read as a service provider until one of them changes"}
-    return {"type": UNKNOWN, "basis": "", "evidence": "the client file does not say what is sold"}
+    return {"type": UNKNOWN, "basis": "",
+            "evidence": "nothing in the client file shows the type: no store is connected and the owner named no place served. "
+                        "Absence is not evidence, so no type is assumed"}
 
 
 def record_site_answer(client_id: int, has_site: bool, address: str = "", by: str = "chat") -> dict:
@@ -278,10 +282,11 @@ CHARACTERIZATION_SYSTEM = """You read the client file of ONE business and find w
 passages (each with its source). For each field return the passage number, a VERBATIM quote from that passage (copied
 character by character, at most 200 characters) and a short value in English. A field the owner did not state is left
 out: never infer one, never fill one from general knowledge.
-Fields: what_is_sold (the products or services), to_whom (who buys), area_served (the places the business serves; only
-when the owner named places), price_range (a price or a range the owner gave), different (what makes the business
-different, in the owner's words).
-For area_served also return `areas`: the place names exactly as written in the quote.
+Fields: what_is_sold (the products or services), to_whom (who buys), area_served (where the business serves or ships
+to, as the owner said it: named places, or a statement such as "we ship to the whole country" - both are an answer),
+price_range (a price or a range the owner gave), different (what makes the business different, in the owner's words).
+For area_served also return `areas`: the place names exactly as written in the quote (none when the owner named no
+place, as in "the whole country").
 Return JSON only: {"fields": {"what_is_sold": {"passage": 1, "quote": "", "value": ""}}, "areas": [""]}"""
 
 
@@ -298,6 +303,8 @@ def passages(inputs: dict) -> list:
             out.append((f"sales chat: {key}", value))
     for key, value in (file.get("in_their_words") or {}).items():
         out.append((f"interview note: {key}", value))
+    for key, value in (file.get("characterization") or {}).items():
+        out.append((f"characterization field, the owner's own words: {key}", value))
     for line in seo_method.stated_lines((inputs or {}).get("brand_brief")):
         out.append(("brand brief, stated by the owner", line))
     return [{"n": n, "source": source, "text": _text(text, 900)} for n, (source, text) in enumerate(out, 1) if _text(text, 900)]
@@ -333,7 +340,9 @@ def clean_characterization(raw: dict, given: list, competitors: list = None) -> 
             if area and _flat(area) in _flat(fields["area_served"]["quote"]) and area not in areas:
                 areas.append(area)
     missing = [name for name in CHARACTERIZATION if name not in fields]
-    return {"fields": fields, "areas": areas[:MAX_AREAS], "missing": missing, "passed": not missing, "passages_read": len(given or [])}
+    required = [name for name in missing if name in REQUIRED]
+    return {"fields": fields, "areas": areas[:MAX_AREAS], "missing": missing, "missing_required": required,
+            "missing_helpful": [name for name in missing if name in HELPFUL], "passed": not required, "passages_read": len(given or [])}
 
 
 def characterize(client_id: int, inputs: dict, lang: str = "he") -> dict:
@@ -1206,11 +1215,12 @@ def _business_name(client_id: int, inputs: dict) -> str:
     return _text(name, 80)
 
 
-def _owed(client_id: int, missing: list) -> dict:
-    """The characterization is missing: the account manager owes it (core/manager_initiative). The owner is told."""
+def _owed(client_id: int, missing: list, opens: bool = True) -> dict:
+    """The characterization is missing (core/manager_initiative). `opens`: the research was STOPPED, so the account
+    manager opens it with the client himself, tracked as a promise. Otherwise it is asked in their next conversation."""
     try:
         from core import manager_initiative
-        return manager_initiative.characterization_owed(client_id, "website", missing)
+        return manager_initiative.characterization_owed(client_id, "website", missing, opens=opens)
     except Exception as e:
         return {"recorded": False, "why": f"{type(e).__name__}"}
 
@@ -1241,6 +1251,7 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
     with cost_action("seo_newsite", f"seo-newsite-{client_id}-{run_id or int(started)}"):
         _stage(client_id, run_id, "starting_point", as_new)
         inputs = seo_method._business_inputs(client_id)
+        real_inputs = inputs                          # the business is never ignored, only its site
         if as_new:
             ignored = [k for k in ("store", "reported_sales") if k in inputs]
             inputs = {k: v for k, v in inputs.items() if k not in ("store", "reported_sales")}
@@ -1263,16 +1274,26 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
         # ── A and D ──
         _stage(client_id, run_id, "characterization", as_new)
         out["characterization"] = characterize(client_id, inputs, lang)
-        out["business_type"] = business_type(inputs, out["characterization"], as_new)
+        out["business_type"] = business_type(real_inputs, out["characterization"])
         given, areas = passages(inputs), out["characterization"]["areas"]
+        missing, helpful = out["characterization"]["missing"], out["characterization"]["missing_helpful"]
+        dry = {"recorded": False, "why": "dry run: nothing is recorded and nobody is asked"}
         if not out["characterization"]["passed"]:
-            out["gate"] = {"passed": False, "missing": out["characterization"]["missing"],
-                           "then": "Uri asks no form: he promises, and the account manager runs the characterization",
-                           "owed": ({"recorded": False, "why": "dry run: nothing is recorded"} if as_new
-                                    else _owed(client_id, out["characterization"]["missing"]))}
+            out["gate"] = {"passed": False, "missing": out["characterization"]["missing_required"], "missing_helpful": helpful,
+                           "then": "Uri asks no form: he promises, and the account manager opens the characterization with the client "
+                                   "himself (the owner is alerted when that did not happen within 24 hours)",
+                           "owed": dry if as_new else _owed(client_id, missing, True)}
             return finish("waiting_for_characterization")
-        out["gate"] = {"passed": True, "missing": []}
-        if not as_new:
+        out["gate"] = {"passed": True, "missing": [], "missing_helpful": helpful}
+        if helpful:
+            out["missing_from_owner"] = {"fields": helpful, "effect": {
+                "price_range": "no price range is known: nothing in the plan rests on one",
+                "different": "what sets the business apart is not known: the page briefs carry no such line",
+                "competitors_named": "the owner named no competitor: the comparable competitors are the ones Uri found in the arena reads"},
+                "then": "asked by the account manager in the client's next conversation with him; the research does not wait",
+                "owed": dry if as_new else _owed(client_id, helpful, False)}
+            out["missing_from_owner"]["effect"] = {k: v for k, v in out["missing_from_owner"]["effect"].items() if k in helpful}
+        elif not as_new:
             try:
                 from core import manager_initiative
                 manager_initiative.characterization_done(client_id)
@@ -1285,7 +1306,7 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
         stated = [fields["to_whom"]["quote"]] + [l for l in seo_method.stated_lines(inputs.get("brand_brief")) if l != fields["to_whom"]["quote"]]
         business = seo_method._ask(AUDIENCE_SYSTEM, {"language": lang, "characterization": {k: v.get("value") for k, v in fields.items()},
                                                       "stated_by_owner": [{"line": n, "text": t} for n, t in enumerate(stated, 1)],
-                                                      "named_competitors": fields["competitors_named"]["value"],
+                                                      "named_competitors": (fields.get("competitors_named") or {}).get("value") or [],
                                                       "social_presence": out["presence"]["social"]}, client_id, 2400)
         out["business"] = {"picture": _text(business.get("picture"), 800), "sources": "the characterization and the owner's stated lines only",
                            "at": _now()}
@@ -1299,7 +1320,7 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
             if isinstance(item, dict) and any(a["key"] == item.get("key") for a in out["audiences"]):
                 mine = [_text(s.get("seed") if isinstance(s, dict) else s, 80) for s in (item.get("seeds") or [])[:seo_method.SEEDS_PER_AUDIENCE]]
                 seeds[item["key"]] = list(dict.fromkeys(s for s in mine if s))
-        with_area = area_phrases(seeds, areas) if out["business_type"]["type"] == LOCAL_BUSINESS else {}
+        with_area = area_phrases(seeds, areas) if areas else {}       # the places the OWNER named, whatever the type
         carried = [c["phrase"] for c in ((before.get("demand") or {}).get("not_measured") or []) if c.get("origin") != "idea"][:seo_method.MAX_CARRIED]
         out["demand_seeds"] = {"by_audience": seeds, "with_area": with_area}
         out["demand"] = seo_method.measure_demand(client_id, lang, [], [], seeds, list(dict.fromkeys(list(with_area) + carried)))
@@ -1329,6 +1350,8 @@ def run_track(client_id: int, lang: str = "he", as_new: bool = False, run_id: st
                               "not_measured": sorted(n for n, r in reads.items() if r["state"] not in (MEASURED, "suspect"))}
         _stage(client_id, run_id, "competitors", as_new)
         out["competitors"] = top_competitors(out["arena"])
+        out["competitors_basis"] = ("found by Uri in the arena reads (the sites standing on the measured first pages)"
+                                    + ("" if fields.get("competitors_named") else "; the owner named none"))
         pending = {c["domain"]: c.get("task_id") for c in before.get("competitor_sites") or [] if c.get("state") == "pending" and c.get("task_id")}
         out["competitor_sites"] = [read_competitor(c["domain"], client_id, crawl_pages, pending.get(c["domain"]) or "") if paid else
                                    {"domain": c["domain"], "state": NOT_MEASURED, "why": NOT_BOUGHT} for c in out["competitors"]]

@@ -119,9 +119,18 @@ class TheStartingPoint(unittest.TestCase):
     def test_the_business_type_says_what_decided_it(self):
         character = nw.clean_characterization(RAW_CHARACTER, nw.passages(inputs()), COMPETITORS)
         self.assertEqual(nw.business_type(inputs(), character)["type"], nw.ONLINE_STORE)
-        self.assertEqual(nw.business_type(inputs(), character, as_new=True)["type"], nw.LOCAL_BUSINESS)
-        no_area = {"fields": {"what_is_sold": character["fields"]["what_is_sold"]}}
-        self.assertEqual(nw.business_type({}, no_area)["basis"], "inferred")
+        self.assertEqual(nw.business_type({}, character)["type"], nw.LOCAL_BUSINESS)       # the owner named places
+
+    def test_a_business_type_is_never_inferred_from_absence(self):
+        character = nw.clean_characterization(RAW_CHARACTER, nw.passages(inputs()), COMPETITORS)
+        no_area = {"fields": {"what_is_sold": character["fields"]["what_is_sold"]}, "areas": []}
+        got = nw.business_type({"channels": ["instagram"]}, no_area)
+        self.assertEqual((got["type"], got["basis"]), (nw.UNKNOWN, ""))                  # no store and no area = unknown, not a service provider
+        country = {"fields": {**no_area["fields"], "area_served": {"quote": "משלוחים לכל הארץ"}}, "areas": []}
+        self.assertEqual(nw.business_type({}, country)["type"], nw.UNKNOWN)              # "the whole country" names no place either
+        source = _src("core", "seo_newsite.py")
+        self.assertNotIn('"basis": "inferred"', source)
+        self.assertNotIn('"type": SERVICE_PROVIDER', source)
 
 
 class TheGate(unittest.TestCase):
@@ -133,8 +142,28 @@ class TheGate(unittest.TestCase):
         self.assertEqual(got["areas"], ["חיפה", "קריות"])                                # a place the owner did not name is dropped
         invented = {"fields": {**RAW_CHARACTER["fields"], "price_range": {"passage": 4, "quote": "בין 300 ל 500", "value": "x"}}}
         got = nw.clean_characterization(invented, given, [])
-        self.assertEqual(got["missing"], ["price_range", "competitors_named"])
-        self.assertFalse(got["passed"])
+        self.assertEqual(got["missing"], ["price_range", "competitors_named"])           # an invented quote is dropped
+        self.assertEqual((got["missing_required"], got["missing_helpful"]), ([], ["price_range", "competitors_named"]))
+        self.assertTrue(got["passed"])                                                   # helpful things never stop the research
+
+    def test_the_research_needs_what_is_sold_to_whom_and_the_area(self):
+        given = nw.passages(inputs())
+        for name in nw.REQUIRED:
+            raw = {"fields": {k: v for k, v in RAW_CHARACTER["fields"].items() if k != name}}
+            got = nw.clean_characterization(raw, given, COMPETITORS)
+            self.assertEqual((got["passed"], got["missing_required"]), (False, [name]))
+        self.assertEqual((nw.REQUIRED, nw.HELPFUL), (("what_is_sold", "to_whom", "area_served"), ("price_range", "different", "competitors_named")))
+
+    def test_shipping_to_the_whole_country_is_an_area(self):
+        data = inputs()
+        data["client_file"]["characterization"] = {"area_served": "אנחנו שולחים לכל הארץ"}
+        given = nw.passages(data)
+        self.assertEqual(given[-1]["source"], "characterization field, the owner's own words: area_served")
+        raw = {"fields": {**RAW_CHARACTER["fields"], "area_served": {"passage": given[-1]["n"], "quote": "שולחים לכל הארץ", "value": "nationwide"}}, "areas": []}
+        got = nw.clean_characterization(raw, given, [])
+        self.assertTrue(got["passed"])
+        self.assertEqual((got["fields"]["area_served"]["quote"], got["areas"]), ("שולחים לכל הארץ", []))
+        self.assertIn("the whole country", nw.CHARACTERIZATION_SYSTEM)
 
     def test_a_summary_we_wrote_is_not_the_owners_statement(self):
         data = inputs()
@@ -143,22 +172,16 @@ class TheGate(unittest.TestCase):
         got = nw.clean_characterization({"fields": {"what_is_sold": {"passage": 1, "quote": "עוגות מעוצבות", "value": "cakes"}}}, given, [])
         self.assertIn("what_is_sold", got["missing"])
 
-    def test_the_missing_characterization_is_the_managers_to_run(self):
-        from core import chat_fallback, manager_initiative as mi
-        value, alerts = {}, []
-        saved = mi._read, mi._write, chat_fallback.alert_once
-        mi._read, mi._write = (lambda cid: value), (lambda cid, v: None)
-        chat_fallback.alert_once = lambda *a, **k: alerts.append(a)
+    def test_the_stopped_research_is_the_managers_to_open(self):
+        calls = []
+        from core import manager_initiative as mi
+        saved, mi.characterization_owed = mi.characterization_owed, lambda cid, who, missing, opens=True: calls.append((who, missing, opens)) or {"recorded": True}
         try:
-            self.assertTrue(mi.characterization_owed(5, "website", ["price_range"])["recorded"])
-            self.assertEqual(mi.characterization_owed(5, "website", ["price_range"])["why"], "already_owed")
-            item = value["items"][0]
-            self.assertEqual((item["kind"], item["state"]), ("characterization", "owed"))
-            self.assertNotIn(item["state"], ("waiting", "opening", "promised"))         # the minute tick opens nothing and says nothing
-            self.assertEqual(len(alerts), 1)
-            self.assertTrue(mi.characterization_done(5))
+            nw._owed(5, ["area_served"])
+            nw._owed(5, ["price_range"], False)
         finally:
-            mi._read, mi._write, chat_fallback.alert_once = saved
+            mi.characterization_owed = saved
+        self.assertEqual(calls, [("website", ["area_served"], True), ("website", ["price_range"], False)])   # tests/test_characterization.py holds the rest
 
 
 class ThePresence(unittest.TestCase):
@@ -463,7 +486,7 @@ class TheRun(unittest.TestCase):
         nw._package = lambda cid: {"readable": True, "source": "checkout", "effective": ["seo"], "gates": {"organic": True},
                                    "options": [{"key": "organic", "on": True}, {"key": "website", "on": False}]}
         nw._named_competitors = lambda cid: COMPETITORS
-        nw._owed = lambda cid, missing: self.owed.append(missing) or {"recorded": True}
+        nw._owed = lambda cid, missing, opens=True: self.owed.append(missing if opens else ("later", missing)) or {"recorded": True}
         sr._sign_work = lambda kind, cid, work: {"sign": True, "reasons": []}
         sr._alert = lambda text: self.owed.append("ALERT")
 
@@ -477,7 +500,8 @@ class TheRun(unittest.TestCase):
         self.assertEqual(list(self.store), ["seo_newsite_dry:27"])                       # the real track and the real research are untouched
         self.assertEqual(out["state"]["state"], "A")
         self.assertIn("store", out["ignored_in_dry_run"])
-        self.assertEqual(out["business_type"]["type"], nw.LOCAL_BUSINESS)
+        self.assertEqual(out["business_type"]["type"], nw.ONLINE_STORE)                  # the dry run ignores the site, never the business
+        self.assertNotIn("missing_from_owner", out)
         self.assertEqual(out["audiences"][0]["status"], "stated_by_owner")
         self.assertEqual(out["demand_by_area"]["חיפה"]["state"], "measured")
         self.assertEqual(out["demand_by_area"]["קריות"]["state"], "not_measured")        # not measured is never zero
@@ -541,7 +565,30 @@ class TheRun(unittest.TestCase):
             nw._accounts, nw._audit_value = saved
             nw._package_new_site = nw._package_new_site_saved
         self.assertEqual((real["state"]["state"], real["status"]), ("A", "waiting_for_characterization"))
-        self.assertEqual(self.owed, [["to_whom", "area_served", "price_range", "different"]])
+        self.assertEqual(self.owed, [["to_whom", "area_served", "price_range", "different"]])   # opens=True: the manager goes to the client
+        self.assertEqual(real["gate"]["missing"], ["to_whom", "area_served"])
+
+    def test_the_research_runs_without_the_helpful_things_and_lists_them(self):
+        self.character = {"fields": {k: v for k, v in RAW_CHARACTER["fields"].items() if k in nw.REQUIRED}, "areas": ["חיפה", "קריות"]}
+        nw._named_competitors = lambda cid: []
+        dry = nw.run_track(27, "he", as_new=True)
+        self.assertEqual(dry["status"], "ready", dry.get("review"))
+        self.assertEqual(dry["gate"], {"passed": True, "missing": [], "missing_helpful": ["price_range", "different", "competitors_named"]})
+        owner = dry["missing_from_owner"]
+        self.assertEqual(owner["fields"], ["price_range", "different", "competitors_named"])
+        self.assertEqual(sorted(owner["effect"]), sorted(owner["fields"]))
+        self.assertFalse(owner["owed"]["recorded"])                                      # a dry run asks nobody
+        self.assertEqual([c["domain"] for c in dry["competitors"]], ["cakes-a.co.il", "cakes-b.co.il", "cakes-c.co.il"])   # found by Uri in the arena
+        self.assertIn("the owner named none", dry["competitors_basis"])
+        self.assertEqual(self.owed, [])
+        saved = nw._accounts, nw._audit_value, nw._package_new_site
+        nw._accounts, nw._audit_value, nw._package_new_site = (lambda cid: []), (lambda cid: {}), (lambda cid: True)
+        try:
+            real = nw.run_track(27, "he")
+        finally:
+            nw._accounts, nw._audit_value, nw._package_new_site = saved
+        self.assertEqual(real["status"], "ready", real.get("review"))
+        self.assertEqual(self.owed, [("later", ["price_range", "different", "competitors_named"])])   # asked later, not blocking, nothing opened
 
     def test_a_site_the_system_knows_stays_on_the_existing_method(self):
         saved = nw._accounts, nw._detect, nw._audit_value, sm.stored

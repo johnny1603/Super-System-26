@@ -114,13 +114,17 @@ for e in st.get("evidence") or []:
 bt = d.get("business_type") or {}
 print(f"   business type: {bt.get('type')} [{bt.get('basis')}] {bt.get('evidence')}")
 ch = d.get("characterization") or {}
-print(f"\n== THE CHARACTERIZATION (the gate): {'PASSED' if ch.get('passed') else 'MISSING: ' + ', '.join(ch.get('missing') or [])}")
+print(f"\n== THE CHARACTERIZATION (the gate needs: what is sold, to whom, the area served): "
+      f"{'PASSED' if ch.get('passed') else 'STOPPED, MISSING: ' + ', '.join(ch.get('missing_required') or ch.get('missing') or [])}")
+if ch.get("missing_helpful"):
+    print(f"   helpful and missing (the research does not wait for them; asked later): {', '.join(ch['missing_helpful'])}")
 for k, v in (ch.get("fields") or {}).items():
     print(f"   {k}: {v.get('value')}   [the owner said: \"{v.get('quote')}\"; {v.get('source')}]")
 if ch.get("areas"):
     print(f"   areas named: {', '.join(ch['areas'])}")
 if d.get("status") == "waiting_for_characterization":
-    print("\nThe research did not start: the client file does not hold the characterization. Nothing below exists.")
+    print("\nThe research did not start: the client file does not hold what it needs. Nothing below exists.")
+    print("In a real run the account manager now opens the characterization with the client; a dry run asks nobody.")
     sys.exit()
 pr = d.get("presence") or {}
 br = pr.get("brand_read") or {}
