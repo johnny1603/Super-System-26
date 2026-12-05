@@ -90,14 +90,14 @@ class AMessageWithADestination(unittest.TestCase):
                                     ("Le rapport vous attend dans la section Performance.", "fr", "performance"),
                                     ("Он ждёт вас в разделе Результаты.", "ru", "performance"),
                                     ("الصور جاهزة في قسم الوسائط.", "ar", "media"),
-                                    ("הדוח מוכן ומחכה לכם בלשונית ביצועים, תחת דוח קידום אורגני.", "he", "organic_report")):
+                                    ("הדוח מוכן ומחכה לכם בלשונית ביצועים, תחת דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל.", "he", "organic_report")):
             clean, cases = dest.guard(sentence, lang)
             self.assertEqual((clean, cases), (sentence + dest.mark(key), []), sentence)
 
     def test_the_sentence_client_27_read_is_replaced_by_the_real_name_and_the_button(self):
         said = "הדוח האורגני שלכם מוכן. הוא מחכה לכם באזור האורגני, ואפשר לשאול אותי עליו כאן."
         clean, cases = dest.guard(said, "he")
-        self.assertEqual(clean, "הדוח האורגני שלכם מוכן. זה מחכה לכם כאן: דוח קידום אורגני. [[go:organic_report]]")
+        self.assertEqual(clean, "הדוח האורגני שלכם מוכן. זה מחכה לכם כאן: דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל. [[go:organic_report]]")
         self.assertEqual([(c["kind"], c["key"]) for c in cases], [("wrong_name", "organic_report")])
         for sentence, lang in (("It is waiting for you in the organic section.", "en"), ("Il vous attend dans la section organique.", "fr"),
                                ("ينتظركم في القسم العضوي.", "ar"), ("Он ждёт вас в органическом разделе.", "ru")):
@@ -177,7 +177,7 @@ class EveryMessageAClientReadsIsChecked(unittest.TestCase):
         self.assertIn("destinations.outbound(content, client_id", stored)
         prompts = _src("agents", "support_agent.py")
         self.assertEqual(prompts.count("+ STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE"), 2)   # the manager and every specialist
-        self.assertIn("דוח קידום אורגני / Organic SEO report", dest.RULE)
+        self.assertIn("דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל / Status report and action plan — your presence on Google", dest.RULE)
         self.assertNotIn("{", dest.RULE)                                                      # it is added to a format template
 
     def test_the_chat_draws_it_and_the_download_does_not_carry_the_mark(self):
@@ -204,7 +204,7 @@ function el(tag) {
 const byId = {};
 global.document = { head: el('head'), createElement: el, getElementById: id => byId[id] || null,
                     querySelectorAll: () => made.filter(n => n.attrs['data-go']) };
-const NAMES = { go_take_me: 'קח אותי', seo_box_title: 'דוח קידום אורגני', nav_social: 'סושיאל', go_close: 'סגירה', go_report_missing: 'x' };
+const NAMES = { go_take_me: 'קח אותי', seo_box_title: 'דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל', nav_social: 'סושיאל', go_close: 'סגירה', go_report_missing: 'x' };
 const shown = [];
 global.window = { uallakI18n: { t: k => NAMES[k] || k }, showView: v => shown.push(v) };
 global.setTimeout = fn => fn();
@@ -240,7 +240,7 @@ class TheButtonInTheChat(unittest.TestCase):
         out = json.loads(run.stdout.strip().splitlines()[-1])
         self.assertEqual(out["split"], {"text": "הדוח מוכן.", "keys": ["organic_report"]})
         self.assertEqual(out["before_registry"], 0)                                           # waits for the registry, then draws
-        self.assertEqual((out["button"], out["link"]), ("קח אותי", "דוח קידום אורגני"))
+        self.assertEqual((out["button"], out["link"]), ("קח אותי", "דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל"))
         self.assertEqual(out["unknown"], 0)                                                   # a key the registry lacks draws nothing
         self.assertEqual((out["shown"], out["scrolled"], out["panel"]), (["performance"], True, "take-me-panel"))
         self.assertEqual(out["fetched"], "/api/client/seo-audit/view")

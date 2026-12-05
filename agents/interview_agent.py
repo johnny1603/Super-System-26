@@ -671,7 +671,62 @@ def _complete(client_id: int, facts: dict):
         print(f"[{AGENT_NAME}] client {client_id}: closing the characterization left something open ({type(e).__name__})")
 
 
+OPENING_PREFIX = "characterization_opening:"     # app_settings: ONE opening turn in flight per client
+OPENING_CLAIM_SECONDS = 240                      # a claim older than this was left by a request that died
+
+
+def _claim_opening(client_id: int) -> bool:
+    """True when THIS call may write the opening. The opening takes a long moment (the pre-scan, then the model), and
+    `opened_at` is stored only at its end: two calls arriving together (the page's own start and a click on the task,
+    two tabs) both found nothing written and both wrote it (client 27, 2026-12-06). The row is inserted to acquire:
+    the second call finds it. Any doubt = True: a failed claim must never leave a client with no opening."""
+    key = f"{OPENING_PREFIX}{int(client_id)}"
+    now = datetime.now(timezone.utc)
+    try:
+        held = _setting_read(key)
+        if isinstance(held, dict) and held.get("at"):
+            try:
+                age = (now - datetime.fromisoformat(str(held["at"]).replace("Z", "+00:00"))).total_seconds()
+            except Exception:
+                age = OPENING_CLAIM_SECONDS + 1
+            if age < OPENING_CLAIM_SECONDS:
+                return False
+            _db().table("app_settings").delete().eq("key", key).execute()
+    except Exception:
+        return True
+    try:
+        _db().table("app_settings").insert({"key": key, "value": {"at": now.isoformat()}, "updated_at": now.isoformat()}).execute()
+        return True
+    except Exception:
+        try:
+            return not isinstance(_setting_read(key), dict)        # it is there: another call took it first
+        except Exception:
+            return True
+
+
+def _release_opening(client_id: int):
+    try:
+        _db().table("app_settings").delete().eq("key", f"{OPENING_PREFIX}{int(client_id)}").execute()
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the opening's claim was not removed ({type(e).__name__}); it lapses by itself")
+
+
 def start_or_continue(client_id: int, message: str = "", language: str = None, resume: bool = False) -> dict:
+    """One turn of the deep characterization (`_turn`). An OPENING turn (no message) runs one at a time per client:
+    a second one arriving while the first is still being written adds nothing - the first one's words are the opening."""
+    if message:
+        return _turn(client_id, message, language, resume)
+    if not _claim_opening(client_id):
+        log_step(AGENT_NAME, "opening_in_flight", f"client {client_id}: a second opening call was answered with nothing")
+        return {"success": True, "reply": "", "speaking_as": "general", "complete": False, "characterised": False,
+                "captured_count": 0, "resumed": True, "in_flight": True}
+    try:
+        return _turn(client_id, message, language, resume)
+    finally:
+        _release_opening(client_id)
+
+
+def _turn(client_id: int, message: str = "", language: str = None, resume: bool = False) -> dict:
     """One turn of the deep characterization. `message` empty = the opening turn. `resume` = the client CLICKED the
     task (not a page that merely loaded): a conversation already opened continues in front of him with its next
     question - a click is never answered with silence.

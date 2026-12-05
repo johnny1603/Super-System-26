@@ -74,8 +74,8 @@ def _five(he, en, fr, ar, ru):
 
 
 TEXT = {
-    "title": _five("דוח קידום אורגני", "Organic SEO report", "Rapport de référencement naturel",
-                   "تقرير تحسين محركات البحث", "Отчёт по органическому продвижению"),
+    "title": _five("דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל", "Status report and action plan — your presence on Google", "État des lieux et plan d'action — votre présence sur Google",
+                   "تقرير الوضع وخطة العمل — حضوركم في Google", "Отчёт о состоянии и план действий — ваше присутствие в Google"),
     "for": _five("עבור", "For", "Pour", "لـ", "Для"),
     "summary": _five("בשורה התחתונה", "The bottom line", "L'essentiel", "الخلاصة", "Главное"),
     "site_state": _five("איפה האתר עומד היום", "Where the site stands today", "Où en est le site aujourd'hui",

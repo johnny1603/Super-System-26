@@ -15,10 +15,10 @@ agent_actions.ACTIONS.
 from core import seo_report
 
 LANGS = ("he", "en", "fr", "ar", "ru")
-WHERE = {"he": "לשונית ״ביצועים״, בתיבה ״דוח קידום אורגני״", "en": "the Performance tab, in the \"Organic SEO report\" box",
-         "fr": "l'onglet Performances, dans l'encadré « Rapport de référencement naturel »",
-         "ar": "تبويب \"الأداء\"، في مربع \"تقرير تحسين محركات البحث\"",
-         "ru": "вкладка «Результаты», блок «Отчёт по органическому продвижению»"}
+WHERE = {"he": "לשונית ״ביצועים״, בתיבה ״דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל״", "en": "the Performance tab, in the \"Status report and action plan — your presence on Google\" box",
+         "fr": "l'onglet Performances, dans l'encadré « État des lieux et plan d'action — votre présence sur Google »",
+         "ar": "تبويب \"الأداء\"، في مربع \"تقرير الوضع وخطة العمل — حضوركم في Google\"",
+         "ru": "вкладка «Результаты», блок «Отчёт о состоянии и план действий — ваше присутствие в Google»"}
 
 
 def build(aa) -> dict:
@@ -169,14 +169,14 @@ def build(aa) -> dict:
                 "דוח כזה לוקח בדרך כלל שלוש-ארבע דקות.", "A report like this usually takes three to four minutes.",
                 "Un tel rapport prend en général trois à quatre minutes.", "تقرير كهذا يستغرق عادةً ثلاث إلى أربع دقائق.",
                 "Такой отчёт обычно занимает три-четыре минуты.")},
-            "title": _txt("דוח קידום אורגני", "Organic SEO report", "Rapport de référencement naturel",
-                          "تقرير تحسين محركات البحث", "Отчёт по органическому продвижению"),
+            "title": _txt("דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל", "Status report and action plan — your presence on Google", "État des lieux et plan d'action — votre présence sur Google",
+                          "تقرير الوضع وخطة العمل — حضوركم في Google", "Отчёт о состоянии и план действий — ваше присутствие в Google"),
             "what": _txt(
-                "אכתוב לכם דוח קידום אורגני מקצועי: איפה האתר עומד היום, הזדמנויות במילות מפתח, ורשימת הזדמנויות לקישורים נכנסים שמתאימות לתחום שלכם, עם ציון איכות, מה לעשות וטיוטת פנייה מוכנה לכל אחת. הדוח הוא חלק מהשירות שלכם ואינו כרוך בתשלום. שום פנייה לא נשלחת בלי אישור שלכם.",
-                "I'll write your professional organic SEO report: where the site stands today, keyword opportunities, and a list of opportunities for links from other sites that fit your field — each with a quality score, what to do and a ready outreach draft. The report is part of your service and costs nothing. No message is sent without your approval.",
-                "Je rédige votre rapport professionnel de référencement naturel : l'état actuel du site, des opportunités de mots-clés et une liste d'opportunités de liens adaptées à votre secteur, chacune avec un score de qualité, l'action à mener et un brouillon de message. Le rapport fait partie de votre service et ne coûte rien. Aucun message n'est envoyé sans votre accord, et personne ne peut promettre une position sur Google.",
-                "سأكتب لكم تقريرًا مهنيًا لتحسين محركات البحث: أين يقف الموقع اليوم، فرص الكلمات المفتاحية، وقائمة بفرص الروابط الواردة المناسبة لمجالكم، مع درجة جودة وما المطلوب ومسودة رسالة لكل فرصة. التقرير جزء من خدمتكم دون أي تكلفة. لا تُرسل أي رسالة دون موافقتكم، ولا أحد يستطيع أن يعد بترتيب في غوغل.",
-                "Я напишу профессиональный отчёт по органическому продвижению: текущее состояние сайта, возможности по ключевым словам и список подходящих вашей сфере возможностей для входящих ссылок — с оценкой качества, шагами и готовым черновиком письма. Отчёт входит в вашу услугу и ничего не стоит. Ни одно письмо не уходит без вашего одобрения, и никто не может обещать позицию в Google."),
+                "אכתוב לכם דוח מצב ותכנית פעולה על הנוכחות שלכם בגוגל: איפה האתר עומד היום, הזדמנויות במילות מפתח, ורשימת הזדמנויות לקישורים נכנסים שמתאימות לתחום שלכם, עם ציון איכות, מה לעשות וטיוטת פנייה מוכנה לכל אחת. הדוח הוא חלק מהשירות שלכם ואינו כרוך בתשלום. שום פנייה לא נשלחת בלי אישור שלכם.",
+                "I'll write your status report and action plan for your presence on Google: where the site stands today, keyword opportunities, and a list of opportunities for links from other sites that fit your field — each with a quality score, what to do and a ready outreach draft. The report is part of your service and costs nothing. No message is sent without your approval.",
+                "Je rédige votre état des lieux et plan d'action pour votre présence sur Google : l'état actuel du site, des opportunités de mots-clés et une liste d'opportunités de liens adaptées à votre secteur, chacune avec un score de qualité, l'action à mener et un brouillon de message. Le rapport fait partie de votre service et ne coûte rien. Aucun message n'est envoyé sans votre accord, et personne ne peut promettre une position sur Google.",
+                "سأكتب لكم تقرير الوضع وخطة العمل لحضوركم في Google: أين يقف الموقع اليوم، فرص الكلمات المفتاحية، وقائمة بفرص الروابط الواردة المناسبة لمجالكم، مع درجة جودة وما المطلوب ومسودة رسالة لكل فرصة. التقرير جزء من خدمتكم دون أي تكلفة. لا تُرسل أي رسالة دون موافقتكم، ولا أحد يستطيع أن يعد بترتيب في غوغل.",
+                "Я напишу отчёт о состоянии и план действий по вашему присутствию в Google: текущее состояние сайта, возможности по ключевым словам и список подходящих вашей сфере возможностей для входящих ссылок — с оценкой качества, шагами и готовым черновиком письма. Отчёт входит в вашу услугу и ничего не стоит. Ни одно письмо не уходит без вашего одобрения, и никто не может обещать позицию в Google."),
             "done": ready,
             "done_message": lambda result, lang: _pick(ready, lang).replace("{count}", str(result.get("count", 0)))
             .replace("{where}", WHERE.get(lang, WHERE["en"])),

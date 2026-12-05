@@ -246,6 +246,22 @@ class TheConversation(Conversation):
         self.assertEqual(len([t for t in self.talk if t["direction"] == "outbound"]), 1)
         self.assertEqual(len(self.asked), 1)                               # no second model call either
 
+    def test_a_second_opening_arriving_while_the_first_is_being_written_adds_nothing(self):
+        # client 27, 2026-12-06: the page's own start and the click on the task both wrote the opening
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        self.settings[ia.OPENING_PREFIX + "27"] = {"at": now.isoformat()}  # the first call is still at work
+        out = self.turn(says="פתיחה כפולה")
+        self.assertEqual((out["reply"], out.get("in_flight")), ("", True))
+        self.assertEqual((len(self.asked), len(self.talk)), (0, 0))        # no model call, nothing written
+        # a claim left by a request that died lapses: the client is never left with no opening
+        self.settings[ia.OPENING_PREFIX + "27"] = {"at": (now - timedelta(seconds=ia.OPENING_CLAIM_SECONDS + 5)).isoformat()}
+        out = self.turn(says="עברתי על האתר. מה אתם מוכרים?")
+        self.assertTrue(out["reply"])
+        self.assertEqual(len([t for t in self.talk if t["direction"] == "outbound"]), 1)
+        page = _src("dashboard", "client", "index.html")
+        self.assertIn("if (interviewOpening) return interviewOpening;", page)
+
     def test_a_number_that_was_never_read_is_not_shown(self):
         out = self.turn(says="ראיתי שיש לכם 4,812 עוקבים ו-86 מוצרים. מה אתם מוכרים?")
         self.assertNotIn("4,812", out["reply"])

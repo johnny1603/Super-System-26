@@ -1844,9 +1844,9 @@ def start_if_due(client_id: int) -> dict:
 # ─── What the client reads ───────────────────────────────────────────────────
 
 T = {
-    "title": _five("הדוח האורגני: איפה האתר שלכם עומד היום בגוגל", "The organic report: where your site stands on Google today",
-                   "Le rapport organique : où en est votre site sur Google aujourd'hui", "التقرير العضوي: أين يقف موقعكم في جوجل اليوم",
-                   "Органический отчёт: где ваш сайт находится в Google сегодня"),
+    "title": _five("דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל", "Status report and action plan — your presence on Google",
+                   "État des lieux et plan d'action — votre présence sur Google", "تقرير الوضع وخطة العمل — حضوركم في Google",
+                   "Отчёт о состоянии и план действий — ваше присутствие в Google"),
     "by": _five("הכין: אורי · נמדד ב-{at}", "Prepared by Uri · measured {at}", "Préparé par Uri · mesuré le {at}",
                 "أعدّه أوري · تم القياس في {at}", "Подготовил Ури · измерено {at}"),
     "s_phrases": _five("הביטויים שבדקנו", "The phrases we checked", "Les expressions vérifiées", "العبارات التي فحصناها", "Проверенные фразы"),
@@ -2071,17 +2071,17 @@ T = {
                        "Сейчас мы изучаем ваш сайт и то, что происходит вокруг него в поиске. Это требует времени — сообщим, как только всё будет готово."),
     # No place is named in words here: the line carries the destination itself (core/destinations), drawn under it as a
     # button and the place's on-screen name. ("the organic area" was a place no screen had - client 27, 2026-12-04.)
-    "told_ready": _five("הדוח האורגני שלכם מוכן. אפשר לפתוח אותו מכאן, ולשאול אותי עליו כאן.",
-                        "Your organic report is ready. You can open it from here, and ask me about it here.",
-                        "Votre rapport organique est prêt. Vous pouvez l'ouvrir d'ici, et m'interroger à son sujet ici.",
-                        "تقريركم العضوي جاهز. يمكنكم فتحه من هنا، وسؤالي عنه هنا.",
-                        "Ваш органический отчёт готов. Его можно открыть отсюда и здесь же задать мне вопросы о нём."),
-    "told_updated": _five("הדוח האורגני שלכם עודכן במדידה חדשה, כולל מה שזז מאז הבדיקה הקודמת. אפשר לפתוח אותו מכאן.",
-                          "Your organic report has been updated with a new measurement, including what moved since the previous check. You can open it from here.",
-                          "Votre rapport organique a été mis à jour avec une nouvelle mesure, avec ce qui a bougé depuis le contrôle précédent. Vous pouvez l'ouvrir d'ici.",
-                          "تم تحديث تقريركم العضوي بقياس جديد، مع ما تغيّر منذ الفحص السابق. يمكنكم فتحه من هنا.",
-                          "Ваш органический отчёт обновлён новым измерением, вместе с тем, что изменилось с прошлой проверки. Его можно открыть отсюда."),
-    "open": _five("לפתוח את הדוח האורגני", "Open the organic report", "Ouvrir le rapport organique", "فتح التقرير العضوي", "Открыть органический отчёт"),
+    "told_ready": _five("דוח המצב ותכנית הפעולה על הנוכחות שלכם בגוגל מוכן. אפשר לפתוח אותו מכאן, ולשאול אותי עליו כאן.",
+                        "Your status report and action plan for your presence on Google is ready. You can open it from here, and ask me about it here.",
+                        "Votre état des lieux et plan d'action pour votre présence sur Google est prêt. Vous pouvez l'ouvrir d'ici, et m'interroger à son sujet ici.",
+                        "تقرير الوضع وخطة العمل لحضوركم في Google جاهز. يمكنكم فتحه من هنا، وسؤالي عنه هنا.",
+                        "Ваш отчёт о состоянии и план действий по присутствию в Google готов. Его можно открыть отсюда и здесь же задать мне вопросы о нём."),
+    "told_updated": _five("דוח המצב ותכנית הפעולה על הנוכחות שלכם בגוגל עודכן במדידה חדשה, כולל מה שזז מאז הבדיקה הקודמת. אפשר לפתוח אותו מכאן.",
+                          "Your status report and action plan for your presence on Google has been updated with a new measurement, including what moved since the previous check. You can open it from here.",
+                          "Votre état des lieux et plan d'action pour votre présence sur Google a été mis à jour avec une nouvelle mesure, avec ce qui a bougé depuis le contrôle précédent. Vous pouvez l'ouvrir d'ici.",
+                          "تم تحديث تقرير الوضع وخطة العمل لحضوركم في Google بقياس جديد، مع ما تغيّر منذ الفحص السابق. يمكنكم فتحه من هنا.",
+                          "Ваш отчёт о состоянии и план действий по присутствию в Google обновлён новым измерением, вместе с тем, что изменилось с прошлой проверки. Его можно открыть отсюда."),
+    "open": _five("לפתוח את הדוח", "Open the report", "Ouvrir le rapport", "فتح التقرير", "Открыть отчёт"),
 }
 
 

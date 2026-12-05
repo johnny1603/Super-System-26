@@ -34,7 +34,7 @@ def _five(he, en, fr, ar, ru):
 
 
 T = {
-    "title": _five("דוח מצב אורגני", "Organic status report", "Rapport de situation organique", "تقرير الوضع العضوي", "Отчёт об органическом продвижении"),
+    "title": _five("דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל", "Status report and action plan — your presence on Google", "État des lieux et plan d'action — votre présence sur Google", "تقرير الوضع وخطة العمل — حضوركم في Google", "Отчёт о состоянии и план действий — ваше присутствие в Google"),
     "measured_at": _five("נמדד ב־{at} · שעון ישראל", "Measured on {at} · Israel time", "Mesuré le {at} · heure d'Israël", "تم القياس في {at} · توقيت إسرائيل", "Измерено {at} · время Израиля"),
     "uri": _five("אורי", "Uri", "Uri", "أوري", "Ури"),
     "uri_role": _five("מומחה הקידום האורגני שלכם", "Your organic search specialist", "Votre spécialiste du référencement naturel", "خبير الظهور العضوي لديكم", "Ваш специалист по органическому продвижению"),

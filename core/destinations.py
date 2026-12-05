@@ -75,8 +75,8 @@ NAMES = {
     "nav_personal": _five("אזור אישי", "My account", "Mon compte", "المنطقة الشخصية", "Личный кабинет"),
     "nav_ownership": _five("חשבונות ונכסים", "Accounts & assets", "Comptes et actifs", "الحسابات والأصول", "Аккаунты и активы"),
     "nav_support": _five("תמיכה", "Support", "Assistance", "الدعم", "Поддержка"),
-    "seo_box_title": _five("דוח קידום אורגני", "Organic SEO report", "Rapport de référencement naturel",
-                           "تقرير تحسين محركات البحث", "Отчёт по органическому продвижению"),
+    "seo_box_title": _five("דוח מצב ותכנית פעולה — הנוכחות שלכם בגוגל", "Status report and action plan — your presence on Google", "État des lieux et plan d'action — votre présence sur Google",
+                           "تقرير الوضع وخطة العمل — حضوركم في Google", "Отчёт о состоянии и план действий — ваше присутствие в Google"),
 }
 
 T = {
@@ -102,7 +102,9 @@ PLACES IN THE CLIENT'S SCREEN: the only places you may send the client to, each 
 (he / en / fr / ar / ru - use the one in the language you reply in, word for word):
 """ + "\n".join("- " + " / ".join(name(key, lang) for lang in LANGS) for key in REGISTRY) + """
 When you tell the client that something waits for them somewhere, name that place by this name and say it is in that
-tab or section - the message then carries a button that takes them there. A place that is not in this list does not
+tab or section - the message then carries a button that takes them there. The report in the Performance tab has ONE name, the one in the list above: never call it an organic report or an SEO
+report, in any language (a client does not know what organic means), and never a business status report (it covers
+their presence on Google only: not social, campaigns or sales). A place that is not in this list does not
 exist for the client: never name a tab, section, area or page of your own. A sentence that does is corrected or
 deleted before the client sees the message."""
 
