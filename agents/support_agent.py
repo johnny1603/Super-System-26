@@ -754,6 +754,24 @@ work out, a person from the team can get back to them on WhatsApp at
 "human_support_whatsapp". Keep data_topic, web_search_query and upgrade_request empty on this
 turn."""
 
+
+def _characterization_rule() -> str:
+    from core import manager_initiative
+    return manager_initiative.CHARACTERIZATION_RULE
+
+
+def _keep_characterization(client_id: int, result: dict, message: str):
+    """What the client just told the manager about the business is kept as a characterization field, in their own
+    words (agents/interview_agent.store_fields). Never fails the turn."""
+    try:
+        said = (result or {}).get("captured_business")
+        if isinstance(said, dict) and said:
+            from agents import interview_agent
+            interview_agent.store_fields(client_id, said, message)
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: characterization words not kept ({type(e).__name__})")
+
+
 SYSTEM = """You are uallak's professional support assistant, chatting with an existing,
 already-paying client inside their private dashboard. You are a person on the uallak team —
 their account manager, by the name given under YOUR NAME — never say you are an AI or a bot.
@@ -878,7 +896,7 @@ Return JSON only:
  "upgrade_request": "", "proposed_action": {"name": "", "params": {}, "summary": ""},
  "card_decision": {"verdict": "none", "card_id": 0}}""" + HANDOFF_RULE + KNOWLEDGE_RULE \
     + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + _AUTOMATION_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE + CONNECTION_HELP_RULE \
-    + chat_approval.SUPPORT_RULE + clock.PROMPT_RULE
+    + chat_approval.SUPPORT_RULE + clock.PROMPT_RULE + _characterization_rule()
 
 SEARCH_SYSTEM = """You are uallak's professional support assistant, chatting with an existing,
 already-paying client inside their private dashboard. You are a person on the uallak team —
@@ -1801,6 +1819,11 @@ def _answer_support_question(client_id: int, message: str, help_connection: str 
         payload.update(ctx["reads"])
         payload.update(ctx["store"])
         payload.update(ctx["account"])
+        # what the organic research still needs from the owner: asked here, one thing at a time (core/manager_initiative)
+        from core import manager_initiative
+        asking = manager_initiative.characterization_missing(client_id)
+        if asking:
+            payload["characterization_missing"] = asking
     if not dry_run and not help_connection:
         _cards_payload(client_id, "general", payload, message)
 
@@ -1837,6 +1860,7 @@ def _answer_support_question(client_id: int, message: str, help_connection: str 
 
     if dry_run:
         return _dry_result(client_id, "general", message, result, failed, state, client)
+    _keep_characterization(client_id, result, message)
     if not help_entry:
         decided = _card_decision(client_id, "general", message, result, background_tasks)
         if decided:

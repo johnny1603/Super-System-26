@@ -258,51 +258,184 @@ def promise_made(client_id: int, topic: str, from_persona: str, told: str, due_s
     return {"recorded": True, "id": item["id"]}
 
 
-def characterization_owed(client_id: int, from_persona: str, missing: list, now: datetime = None) -> dict:
-    """The organic research of a client with no site cannot start: the client file lacks the characterization
-    (core/seo_newsite, the gate). Recorded here as something the ACCOUNT MANAGER owes - never a form from the
-    specialist - and the owner is told once. One open item at a time.
-    NOT OPENED AUTOMATICALLY YET: the tick ignores this kind (state "owed"), because the manager's own opening of a
-    characterization is not wired - the owner sees the alert and the manager runs it."""
+CHARACTERIZATION_FIELDS = ("what_is_sold", "to_whom", "area_served", "price_range", "different", "competitors_named")
+CHARACTERIZATION_DUE_SECONDS = 24 * 3600        # the manager came to the client within a day, or the owner hears it
+CHARACTERIZATION_OPEN = ("waiting", "opening", "opened", "ask_later")
+DAY_HOURS = (8, 21)                             # a characterization is opened in the client's day, Israel time
+# The manager's opening when his own turn could not be written: ONE plain question, by the first thing missing.
+CHARACTERIZATION_ASK = {
+    "what_is_sold": {"he": "כדי ש{who} יתחיל במחקר שלו אני רוצה להבין אתכם טוב יותר. מה בדיוק אתם מוכרים או נותנים ללקוחות?",
+                     "en": "So that {who} can start the research, I want to understand you better. What exactly do you sell or provide to your customers?",
+                     "fr": "Pour que {who} puisse commencer sa recherche, je veux mieux vous comprendre. Que vendez-vous ou proposez-vous exactement à vos clients ?",
+                     "ar": "حتى يبدأ {who} بحثه أريد أن أفهمكم أكثر. ماذا تبيعون أو تقدّمون لزبائنكم بالضبط؟",
+                     "ru": "Чтобы {who} мог начать исследование, я хочу лучше вас понять. Что именно вы продаёте или предлагаете клиентам?"},
+    "to_whom": {"he": "כדי ש{who} יתחיל במחקר שלו אני רוצה להבין אתכם טוב יותר. מי הלקוחות שקונים מכם בדרך כלל?",
+                "en": "So that {who} can start the research, I want to understand you better. Who are the customers who usually buy from you?",
+                "fr": "Pour que {who} puisse commencer sa recherche, je veux mieux vous comprendre. Qui sont les clients qui achètent chez vous d'habitude ?",
+                "ar": "حتى يبدأ {who} بحثه أريد أن أفهمكم أكثر. من هم الزبائن الذين يشترون منكم عادةً؟",
+                "ru": "Чтобы {who} мог начать исследование, я хочу лучше вас понять. Кто обычно у вас покупает?"},
+    "area_served": {"he": "כדי ש{who} יתחיל במחקר שלו חסר לי דבר אחד: לאילו אזורים אתם נותנים שירות או שולחים?",
+                    "en": "So that {who} can start the research, I am missing one thing: which areas do you serve or ship to?",
+                    "fr": "Pour que {who} puisse commencer sa recherche, il me manque une chose : quelles zones desservez-vous ou livrez-vous ?",
+                    "ar": "حتى يبدأ {who} بحثه ينقصني أمر واحد: ما المناطق التي تخدمونها أو ترسلون إليها؟",
+                    "ru": "Чтобы {who} мог начать исследование, мне не хватает одного: в каких районах вы работаете или куда доставляете?"},
+    "price_range": {"he": "שאלה קצרה שתעזור ל{who} במחקר: באיזה טווח מחירים אתם עובדים?",
+                    "en": "A short question that will help {who} with the research: what price range do you work in?",
+                    "fr": "Une courte question qui aidera {who} dans sa recherche : dans quelle fourchette de prix travaillez-vous ?",
+                    "ar": "سؤال قصير يساعد {who} في بحثه: ما نطاق الأسعار الذي تعملون فيه؟",
+                    "ru": "Короткий вопрос, который поможет {who} в исследовании: в каком ценовом диапазоне вы работаете?"},
+    "different": {"he": "שאלה קצרה שתעזור ל{who} במחקר: מה מבדיל אתכם מאחרים בתחום?",
+                  "en": "A short question that will help {who} with the research: what sets you apart from others in your field?",
+                  "fr": "Une courte question qui aidera {who} dans sa recherche : qu'est-ce qui vous distingue des autres dans votre domaine ?",
+                  "ar": "سؤال قصير يساعد {who} في بحثه: ما الذي يميّزكم عن غيركم في المجال؟",
+                  "ru": "Короткий вопрос, который поможет {who} в исследовании: чем вы отличаетесь от других в своей области?"},
+    "competitors_named": {"he": "שאלה קצרה שתעזור ל{who} במחקר: מי המתחרים שאתם הכי מרגישים בשטח? שם או קישור יספיקו.",
+                          "en": "A short question that will help {who} with the research: which competitors do you feel most? A name or a link is enough.",
+                          "fr": "Une courte question qui aidera {who} dans sa recherche : quels concurrents ressentez-vous le plus ? Un nom ou un lien suffit.",
+                          "ar": "سؤال قصير يساعد {who} في بحثه: من المنافسون الذين تشعرون بهم أكثر؟ يكفي اسم أو رابط.",
+                          "ru": "Короткий вопрос, который поможет {who} в исследовании: каких конкурентов вы ощущаете сильнее всего? Достаточно названия или ссылки."},
+}
+SPECIALIST_SUBJECT = {"website": {"he": "אורי", "en": "Uri", "fr": "Uri", "ar": "أوري", "ru": "Ури"}}
+CHARACTERIZATION_OPENING_SYSTEM = """You are a client's account manager at uallak, a marketing agency, and you are OPENING a conversation yourself: the
+client did not write to you. A specialist on your team ("asked_of") is about to research the client's market and needs
+to understand the business first. He promised the client that you would come by. You are keeping that promise now.
+
+Your data: "ask_about" (the ONE thing to ask now), "client_knowledge" (what we already know about their business; may
+be empty), "reply_language".
+
+Write "opening": 2 or 3 short sentences in reply_language.
+1. Say that asked_of is starting his research and that you want to understand the business better for it.
+2. Ask ONE question, about ask_about only. When client_knowledge holds something concrete about it, put it as an
+   example they can correct ("from what you told us you mostly sell X - is that still right?"). When it holds nothing,
+   ask plainly. NEVER invent an example.
+ask_about is one of: what_is_sold (what they sell or provide), to_whom (who buys from them), area_served (the areas
+they serve or ship to; "the whole country" is a full answer), price_range (the range of their prices), different (what
+sets them apart), competitors_named (the competitors they feel most: a name or a link).
+
+HARD RULES: one question only, never a list, never a form. No price of ours, no promise, no result. No greeting formula.
+At most 60 words.
+
+Return JSON only: {"opening": ""}"""
+# The manager's own chat (agents/support_agent.SYSTEM): what is still missing is asked in the NEXT conversation, one
+# thing at a time, and what the client says is kept in their own words.
+CHARACTERIZATION_RULE = """
+
+CHARACTERIZATION (only when the data holds "characterization_missing"): our research of this client's market is waiting
+for things only they know. First answer what they wrote, fully. Then, when the moment allows it (never when they are
+upset, in the middle of a task, or just said goodbye), ask ONE of the missing items - one question, with a concrete
+example from client_knowledge that they can correct when you have one, never an invented example, never a list, never
+a form. The items: what_is_sold (what they sell or provide), to_whom (who buys), area_served (the areas they serve or
+ship to; "the whole country" is a full answer), price_range, different (what sets them apart), competitors_named.
+Whenever the client's message states one of these six, add to your JSON
+"captured_business": {"<item>": "<their own words, copied from their message, not summarised, not translated>"}.
+Only what they said in THIS message; never something we already knew; never your own wording."""
+
+
+def _daytime(now: datetime) -> bool:
+    """Is it the client's day in Israel? Unknown (no zone database) = no: a manager does not open a talk at night."""
+    try:
+        from core import clock
+        moment, used = clock.in_zone(now.isoformat(), clock.DEFAULT_ZONE)
+        return moment is not None and used == clock.DEFAULT_ZONE and DAY_HOURS[0] <= moment.hour < DAY_HOURS[1]
+    except Exception:
+        return False
+
+
+def characterization_owed(client_id: int, from_persona: str, missing: list, opens: bool = True, now: datetime = None) -> dict:
+    """The organic research needs the characterization from the client (core/seo_newsite).
+    `opens=True` (the research was STOPPED by the gate): the specialist promised, and the ACCOUNT MANAGER opens the
+    characterization himself in the main chat - the same promise tracking as a price promise, with a day's bound: the
+    owner is alerted when the manager did not come to the client within CHARACTERIZATION_DUE_SECONDS.
+    `opens=False` (the research ran; helpful things are missing): nothing is opened - the manager asks them in the
+    client's NEXT conversation with him.
+    One open item per client; a later call updates what is missing and may raise it to an opening."""
     now = now or _now()
-    missing = [str(m)[:40] for m in missing or []][:8]
+    missing = [m for m in dict.fromkeys(str(m) for m in missing or []) if m in CHARACTERIZATION_FIELDS]
+    if not missing:
+        return {"recorded": False, "why": "nothing_missing"}
     with _lock:
         value = _read(client_id)
         items = list(value.get("items") or [])
         for item in items:
-            if item.get("kind") == "characterization" and item.get("state") == "owed":
+            if item.get("kind") == "characterization" and item.get("state") in CHARACTERIZATION_OPEN:
                 item["missing"] = missing
+                raised = opens and item.get("state") == "ask_later"
+                if raised:
+                    item.update(state="waiting", promised_at=now.isoformat(), tries=0)
                 _write(client_id, value)
-                return {"recorded": False, "why": "already_owed", "id": item.get("id")}
-        item = {"id": uuid.uuid4().hex[:12], "kind": "characterization", "topic": "characterization", "from": from_persona or "",
-                "ask": "the deep characterization is missing: " + ", ".join(missing), "missing": missing, "state": "owed",
-                "promised_at": now.isoformat()}
+                return {"recorded": raised, "why": "raised_to_opening" if raised else "already_open", "id": item.get("id")}
+        item = {"id": uuid.uuid4().hex[:12], "kind": "characterization", "topic": "characterization", "card": "", "from": from_persona or "",
+                "ask": "the characterization is missing: " + ", ".join(missing), "missing": missing,
+                "state": "waiting" if opens else "ask_later", "promised_at": now.isoformat(), "tries": 0}
         value["items"] = (items + [item])[-KEEP:]
         _write(client_id, value)
+    print(f"[{SERVICE_NAME}] client {client_id}: the characterization is owed ({', '.join(missing)}; {'the manager opens it' if opens else 'asked in the next conversation'})")
+    return {"recorded": True, "id": item["id"], "opens": bool(opens)}
+
+
+def characterization_missing(client_id: int) -> list:
+    """What the manager still has to ask this client, for his own chat turn: the missing items of the open
+    characterization that the client has not answered since. [] when nothing is open. Never raises."""
     try:
-        from core import chat_fallback
-        chat_fallback.alert_once(
-            SERVICE_NAME, client_id, "characterization_owed",
-            f"[CHARACTERIZATION OWED] client {client_id} has no site (or a new one) and the organic research cannot start: "
-            f"the client file does not hold {', '.join(missing)}. The account manager runs the characterization with the "
-            f"client; nothing was said to the client by this record.", DEDUP_DAYS)
+        item = next((i for i in _read(client_id).get("items") or []
+                     if i.get("kind") == "characterization" and i.get("state") in ("opened", "ask_later")), None)
+        if not item:
+            return []
+        from agents.interview_agent import captured_facts
+        facts = captured_facts(client_id) or {}
+        have = set(facts.get("fields") or {}) | ({"competitors_named"} if facts.get("competitors") else set())
+        return [m for m in item.get("missing") or [] if m not in have]
     except Exception as e:
-        print(f"[{SERVICE_NAME}] characterization alert failed ({type(e).__name__})")
-    return {"recorded": True, "id": item["id"]}
+        print(f"[{SERVICE_NAME}] client {client_id}: the open characterization was not read ({type(e).__name__})")
+        return []
 
 
 def characterization_done(client_id: int, now: datetime = None) -> bool:
-    """The gate passed: the open characterization item is closed. True when one was."""
+    """Nothing is missing any more: the open characterization item is closed. True when one was."""
     now, closed = now or _now(), False
     with _lock:
         value = _read(client_id)
         for item in value.get("items") or []:
-            if item.get("kind") == "characterization" and item.get("state") == "owed":
+            if item.get("kind") == "characterization" and item.get("state") in CHARACTERIZATION_OPEN:
                 item.update(state="done", done_at=now.isoformat())
                 closed = True
         if closed:
             _write(client_id, value)
     return closed
+
+
+def _characterization_opening(client_id: int, client: dict, item: dict, lang: str) -> str:
+    """The manager's opening of a characterization: his own turn, or the fixed question when the turn fails or names a
+    price. ONE question, about the first thing missing."""
+    ask = next((m for m in item.get("missing") or [] if m in CHARACTERIZATION_ASK), "what_is_sold")
+    who = (SPECIALIST_SUBJECT.get(item.get("from")) or TEAM).get(lang) or (SPECIALIST_SUBJECT.get(item.get("from")) or TEAM)["en"]
+    fallback = (CHARACTERIZATION_ASK[ask].get(lang) or CHARACTERIZATION_ASK[ask]["he"]).format(who=who)
+    try:
+        import json
+        from core import claude_json, manager_identity
+        system = CHARACTERIZATION_OPENING_SYSTEM + manager_identity.prompt_line(manager_identity.for_client(client or {}, lang))
+        payload = {"asked_of": who, "ask_about": ask, "client_knowledge": _knowledge(client_id), "reply_language": lang}
+        result = claude_json.safe_claude_json_call(
+            claude_json.cached_system(system), json.dumps(payload, ensure_ascii=False, default=str),
+            max_tokens=claude_json.CHAT_TURN_MAX_TOKENS, model=claude_json.CHAT_TURN_MODEL,
+            effort=claude_json.CHAT_TURN_EFFORT, client_id=client_id, cost_category="claude_support")
+        text = str((result or {}).get("opening") or "").strip()
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: the characterization opening failed ({type(e).__name__}) - fixed question used")
+        return fallback
+    if not text or len(text) > OPENING_MAX_CHARS or text.count("?") + text.count("؟") > 1 or any(s in text for s in ("₪", "$", "€")):
+        print(f"[{SERVICE_NAME}] client {client_id}: the characterization opening was unusable - fixed question used")
+        return fallback
+    return text
+
+
+def _broken_words(client_id: int, item: dict) -> str:
+    """What the owner is told when a promise of this item is not kept."""
+    if item.get("kind") == "characterization":
+        return (f"the {item.get('from')} chat's research is stopped by the missing characterization "
+                f"({', '.join(item.get('missing') or [])}) and the account manager was to open it with the client")
+    return (f"the {item.get('from')} chat told the client the account manager would come back with pricing for "
+            f"\"{item.get('ask') or item.get('card')}\"")
 
 
 def promise_kept(client_id: int, topic: str, now: datetime = None) -> bool:
@@ -427,10 +560,14 @@ def _post(client_id: int, text: str) -> bool:
 
 def _open(client_id: int, item: dict) -> dict:
     """Opens ONE claimed item in the manager's thread. Raises on failure."""
-    from agents import support_agent
     from agents.client_agent import get_client
     client = get_client(client_id) or {}
     lang = _lang(client_id)
+    if item.get("kind") == "characterization":
+        # no card and no quote: the manager comes with ONE question, and the rest is asked as the conversation goes
+        if not _post(client_id, _characterization_opening(client_id, client, item, lang)):
+            raise RuntimeError("the opening question was not stored")
+        return {"kind": "characterization"}
     opening = _opening(client_id, client, item, lang)
     if item.get("card"):
         from core import agent_actions
@@ -442,6 +579,7 @@ def _open(client_id: int, item: dict) -> dict:
         if not _post(client_id, opening):
             raise RuntimeError("the opening line was not stored")
         return {"card_id": card.get("id"), "kind": "card"}
+    from agents import support_agent
     quote = support_agent._build_upgrade_proposal(client_id, client, support_agent._latest_lead(client_id), item.get("ask") or "")
     if not str(quote or "").strip():
         raise RuntimeError("the quote came back empty")
@@ -460,6 +598,8 @@ def open_now(client_id: int, now: datetime = None) -> list:
         print(f"[{SERVICE_NAME}] client {client_id}: unreadable ({type(e).__name__})")
         return out
     for listed in waiting:
+        if listed.get("kind") == "characterization" and not _daytime(now or _now()):
+            continue                                  # opened in the client's day; the day's bound still runs
         try:
             item = _claim(client_id, listed["id"], now or _now())
         except Exception as e:
@@ -482,8 +622,7 @@ def open_now(client_id: int, now: datetime = None) -> list:
             except Exception:
                 pass
             if failed:
-                _alert([f"client {client_id}: PROMISE NOT KEPT — the {item.get('from')} chat told the client the account "
-                        f"manager would come back with pricing for \"{item.get('ask') or item.get('card')}\", and opening it "
+                _alert([f"client {client_id}: PROMISE NOT KEPT — {_broken_words(client_id, item)}, and opening it "
                         f"in the main chat failed {MAX_TRIES} times ({type(e).__name__}). Open it with the client by hand."])
             out.append({"id": item["id"], "state": "failed" if failed else "waiting"})
     return out
@@ -517,12 +656,13 @@ def run_due(budget_s: float = 40.0, now: datetime = None) -> dict:
         for item in owed:
             # Still owed after this pass and past the limit: the owner hears it, once per item
             left = [i for i in (_safe_items(client_id)) if i.get("id") == item.get("id") and i.get("state") in ("waiting", "opening")]
-            if left and _age(item.get("promised_at") or "", now or _now()) > OVERDUE_SECONDS and item["id"] not in _overdue_alerted:
+            bound = CHARACTERIZATION_DUE_SECONDS if item.get("kind") == "characterization" else OVERDUE_SECONDS
+            if left and _age(item.get("promised_at") or "", now or _now()) > bound and item["id"] not in _overdue_alerted:
                 _overdue_alerted.add(item["id"])
                 out["overdue"].append(client_id)
-                _alert([f"client {client_id}: a promise is OPEN for more than {OVERDUE_SECONDS // 60} minutes — the "
-                        f"{item.get('from')} chat said the account manager would come back with pricing for "
-                        f"\"{item.get('ask') or item.get('card')}\" and it has not been opened yet "
+                _alert([f"client {client_id}: a promise is OPEN for more than "
+                        f"{'24 hours' if item.get('kind') == 'characterization' else str(OVERDUE_SECONDS // 60) + ' minutes'} — "
+                        f"{_broken_words(client_id, item)}, and it has not been opened yet "
                         f"({item.get('error') or 'no error recorded'})."])
     return out
 

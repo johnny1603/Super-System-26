@@ -294,6 +294,8 @@ def profile(client_id: int, persona_id: str = "general") -> dict:
         "connected_accounts": _attempt(lambda: _connected_accounts(client_id), {}),
         "in_their_words": {k: _clip(v, MAX_NOTE_CHARS)
                            for k, v in (facts.get("notes") or {}).items()},
+        # the characterization, each field in the OWNER'S OWN WORDS (agents/interview_agent.BUSINESS_FIELDS)
+        "characterization": {k: _clip(v.get("words"), MAX_NOTE_CHARS) for k, v in (facts.get("fields") or {}).items()},
         "competitors": _competitors(facts, tool_domains),
         "market": _attempt(lambda: _market(client_id, proposal, persona_id), {}),
         "plan": _attempt(lambda: _plan(client_id, proposal), {}),

@@ -84,6 +84,10 @@ AGENT_NAME = "interview_agent"
 MAX_TURNS = 12
 
 CAPTURE_ACTION = "client_facts_captured"
+# THE CHARACTERIZATION (the owner, 2026-12-05): what the organic research of a business needs from its owner. Each is
+# stored as a field holding THE OWNER'S OWN WORDS (a field whose words do not stand in the client's message is not
+# stored). The sixth item, the competitors they named, is `competitors`.
+BUSINESS_FIELDS = ("what_is_sold", "to_whom", "area_served", "price_range", "different")
 INTERVIEW_DONE_ACTION = "first_login_interview_completed"
 NUDGE_ACTION = "connection_nudge_sent"
 
@@ -130,7 +134,7 @@ def captured_facts(client_id: int) -> dict:
             .eq("client_id", client_id).eq("agent_name", AGENT_NAME)
             .eq("action_type", CAPTURE_ACTION)
             .order("created_at", desc=True).limit(20).execute().data or [])
-    facts = {"competitors": [], "notes": {}}
+    facts = {"competitors": [], "notes": {}, "fields": {}}
     seen = set()
     for row in rows:  # newest first
         details = row.get("details") or {}
@@ -141,6 +145,9 @@ def captured_facts(client_id: int) -> dict:
                 facts["competitors"].append(competitor)
         for key, value in (details.get("notes") or {}).items():
             facts["notes"].setdefault(key, value)
+        for key, words in (details.get("fields") or {}).items():
+            if key in BUSINESS_FIELDS and words:
+                facts["fields"].setdefault(key, {"words": words, "at": details.get("at") or row.get("created_at") or ""})
     return facts
 
 
@@ -219,6 +226,19 @@ JOB 2 — LEARN WHAT ONLY THEY KNOW. Across the conversation, gather:
   WORDS — not summarised, not translated, nothing added. "No" / "nothing" = leave it empty. When
   they do answer, tell them in one short sentence that it is now a binding rule on every text we
   write for them. If never_say_set in the data is true it was already answered: NEVER ask again.
+- THE SIX THINGS OUR RESEARCH OF THEIR MARKET STANDS ON. Collect them in natural conversation, ONE
+  question at a time, never as a form and never as a list:
+    what_is_sold  what exactly they sell or provide
+    to_whom       who buys from them
+    area_served   the areas they serve or ship to ("the whole country" is a full answer for a business that sells online)
+    price_range   the range of their prices
+    different     what sets them apart from others in their field
+    and their competitors (the first item above).
+  Ask each WITH A CONCRETE EXAMPLE THEY CAN CORRECT, taken from what they already told us ("from what you
+  wrote, you mostly sell X to Y - is that right?"). When we know nothing to build an example on, ask plainly;
+  never invent an example. Do not ask for an item that already_captured.fields holds.
+  When their message states one of the five, put it in captured.business under that key IN THEIR OWN
+  WORDS: copied from their message, not summarised, not translated, nothing added.
 - Anything else a specialist could use: who their best customers actually are, what they
   sell most, seasonality, what they've tried before that flopped, whether they're willing
   to appear on camera.
@@ -247,6 +267,7 @@ Return JSON only:
 {{"reply": "your message to the client",
   "speaking_as": "general|google|meta|website|media",
   "captured": {{"competitors": [{{"name": "", "url": ""}}],
+                "business": {{"what_is_sold": "", "to_whom": "", "area_served": "", "price_range": "", "different": ""}},
                 "contact_channels": [],
                 "never_say": "",
                 "notes": {{"key": "short value"}}}},
@@ -254,7 +275,7 @@ Return JSON only:
 
 `captured` holds ONLY facts stated in the client's latest message — leave it empty
 otherwise, and NEVER copy something they did not say. Set interview_complete true when
-they ask to stop, or once you have competitors plus a couple of useful notes."""
+they ask to stop, or once you have the competitors and the five business items."""
 
 # The per-client part of the interview prompt. Sent AFTER the cached static
 # prompt (rules + the manager line), never inside it — so every client shares
@@ -468,7 +489,7 @@ def start_or_continue(client_id: int, message: str = "", language: str = None) -
         log_communication(client_id, "outbound", "dashboard_chat", vendor_names.scrub_auto(reply))
 
     captured = result.get("captured") or {}
-    captured_count = _store_captured(client_id, captured) + _store_never_say(client_id, captured)
+    captured_count = _store_captured(client_id, captured, message) + _store_never_say(client_id, captured)
     action = conversion_card(client_id, captured.get("contact_channels") if isinstance(captured, dict) else None)
 
     complete = bool(result.get("interview_complete")) or len(_transcript(client_id)) >= MAX_TURNS * 2
@@ -541,7 +562,29 @@ def _store_never_say(client_id: int, captured) -> int:
     return 1
 
 
-def _store_captured(client_id: int, captured: dict) -> int:
+def owner_words(fields, message: str) -> dict:
+    """{field: the owner's own words} - only the five business fields, and only words that STAND IN THE CLIENT'S
+    MESSAGE as written. A summary, a translation or anything the client did not type is dropped."""
+    flat = " ".join(str(message or "").split()).lower()
+    out = {}
+    for key, words in (fields.items() if isinstance(fields, dict) else []):
+        words = " ".join(str(words or "").split())[:400]
+        if key in BUSINESS_FIELDS and len(words) >= 2 and words.lower() in flat:
+            out[key] = words
+    return out
+
+
+def store_fields(client_id: int, fields, message: str) -> int:
+    """The characterization fields the client stated in THIS message, from whichever conversation heard them (the
+    interview, or the account manager's own chat). Returns how many were stored."""
+    kept = owner_words(fields, message)
+    if kept:
+        _log_activity(client_id, CAPTURE_ACTION, {"competitors": [], "notes": {}, "fields": kept,
+                                                  "at": datetime.now(timezone.utc).isoformat()})
+    return len(kept)
+
+
+def _store_captured(client_id: int, captured: dict, message: str = "") -> int:
     """Persist this turn's facts. Stored as an activity row so
     competitor_research reads them through the path every agent already uses
     (see the module docstring) — deliberately NOT a new table."""
@@ -557,9 +600,11 @@ def _store_captured(client_id: int, captured: dict) -> int:
     notes = ({str(k)[:60]: str(v)[:400] for k, v in raw_notes.items() if v}
              if isinstance(raw_notes, dict) else {})
 
-    if not competitors and not notes:
+    fields = owner_words(captured.get("business"), message)
+
+    if not competitors and not notes and not fields:
         return 0
     _log_activity(client_id, CAPTURE_ACTION,
-                  {"competitors": competitors, "notes": notes,
+                  {"competitors": competitors, "notes": notes, "fields": fields,
                    "at": datetime.now(timezone.utc).isoformat()})
-    return len(competitors) + len(notes)
+    return len(competitors) + len(notes) + len(fields)
