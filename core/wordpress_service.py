@@ -565,6 +565,43 @@ def upload_media_from_url(site_url: str, username: str, app_password: str,
     return response.json()
 
 
+def upload_media_bytes(site_url: str, auth: tuple, content: bytes, content_type: str,
+                       filename: str = "", alt_text: str = "", post_id: int = 0) -> dict:
+    """Upload bytes we already hold (e.g. a client's own Drive photo, which has
+    no public URL) to the WP media library. `auth` is the (username, app pw)
+    pair from _creds. Same size cap and WebP rule as upload_media_from_url;
+    alt_text and the parent post are set right after, in one small update."""
+    if not content:
+        raise WordPressError("media upload: empty file")
+    if len(content) > MAX_MEDIA_BYTES:
+        raise WordPressError(
+            f"media too large ({len(content)} bytes, cap {MAX_MEDIA_BYTES})")
+    content, content_type, name = _to_webp(
+        content, content_type or "application/octet-stream", filename or "upload")
+    # the header must be plain ASCII (Drive names are often Hebrew)
+    name = "".join(ch if (ch.isascii() and (ch.isalnum() or ch in "._-")) else "-" for ch in name)
+    name = name.strip("-.") or "upload"
+
+    headers = _headers(*auth)
+    headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    headers["Content-Type"] = content_type
+    response = httpx.post(f"{site_url}/wp-json/wp/v2/media", headers=headers,
+                          content=content, timeout=MEDIA_FETCH_TIMEOUT,
+                          follow_redirects=True)
+    if response.status_code >= 400:
+        _raise_rest_error(response)
+    media = response.json()
+
+    meta = {}
+    if alt_text:
+        meta["alt_text"] = " ".join(str(alt_text).split())[:200]
+    if post_id:
+        meta["post"] = int(post_id)
+    if meta and media.get("id"):
+        media = rest_post(site_url, f"wp/v2/media/{media['id']}", *auth, data=meta)
+    return media
+
+
 # ─── Plugins (core endpoint since WP 5.5; needs install_plugins capability) ───
 
 def list_plugins(site_url: str, username: str, app_password: str) -> list:
