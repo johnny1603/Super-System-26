@@ -324,13 +324,19 @@ def traffic(client_id: int, force_refresh: bool = False) -> dict:
 
     from core.secrets_vault import get_client_secret
     try:
-        figures = _read(get_client_secret(client_id, PLATFORM, row=row), prop)
+        # NEVER `row=row`: get_accounts hands out rows WITHOUT the secret, and a secret read from such a row is
+        # empty - every call then fails and the page says sync_failed while the grant is fine (client 27, 2026-12-05)
+        token = get_client_secret(client_id, PLATFORM)
+        if not token:
+            raise RuntimeError("the stored Analytics grant could not be read (no secret came back for the active row)")
+        figures = _read(token, prop)
     except Exception as e:
         from core.performance import _classify_google_failure, _warn
         failure = _classify_google_failure(e, "analyticsdata.googleapis.com")
         _warn(f"website_traffic read failed for client {client_id}: {failure['api']} "
               f"HTTP {failure['http_status']} {failure['google_reason'] or type(e).__name__} "
               f"-> {failure['reason']}", client_id=client_id, channel="website_traffic", **failure)
+        print(f"[{SERVICE_NAME}] client {client_id}: the page's read failed: {type(e).__name__}: {str(e)[:300]}")
         try:
             from core.chat_fallback import alert_once
             alert_once(SERVICE_NAME, client_id, f"{PLATFORM}:{failure['reason']}",
@@ -339,7 +345,8 @@ def traffic(client_id: int, force_refresh: bool = False) -> dict:
                        f"(card shows: {failure['reason']})", FAILURE_ALERT_DAYS)
         except Exception:
             pass
-        failed = {"enabled": True, "connected": True, "error": True, "reason": failure["reason"]}
+        failed = {"enabled": True, "connected": True, "error": True, "reason": failure["reason"],
+                  "said": f"{type(e).__name__}: {str(e)[:300]}"}
         _cache[client_id] = (time.time(), failed)
         return failed
     result = {"enabled": True, "connected": True, "property": prop, "pulled_at": _now(), **figures}
@@ -394,7 +401,7 @@ def ecommerce(client_id: int) -> dict:
     from core import analytics_service as ga
     from core.secrets_vault import get_client_secret
     try:
-        parsed = parse_ecommerce(ga.run_report(get_client_secret(client_id, PLATFORM, row=row), prop,
+        parsed = parse_ecommerce(ga.run_report(get_client_secret(client_id, PLATFORM), prop,
                                                ECOMMERCE_RANGES, list(ECOMMERCE_METRICS), keep_empty_rows=True))
     except Exception as e:
         print(f"[{SERVICE_NAME}] ecommerce read failed for client {client_id}: {type(e).__name__}")

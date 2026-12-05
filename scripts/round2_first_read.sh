@@ -109,7 +109,7 @@ if head("ANALYTICS", ga):
                   f"key events {cur.get('key_events')} (previous {prev.get('key_events')})")
     page = ga.get("page_read")
     if page:
-        print(f"  the page's own read: {'FAILED, reason ' + str(page.get('reason')) if page.get('error') else 'ok, read at ' + str(page.get('pulled_at'))}")
+        print(f"  the page's own read: {'FAILED, reason ' + str(page.get('reason')) + ' (' + str(page.get('said')) + ')' if page.get('error') else 'ok, read at ' + str(page.get('pulled_at'))}")
         if page.get("sources"):
             print(f"  sessions by source, last 30 days: {json.dumps(page['sources'].get('sessions'), ensure_ascii=False)}")
 print("\nNone = not measured / not configured, never zero.")

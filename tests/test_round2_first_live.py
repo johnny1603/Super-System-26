@@ -248,6 +248,60 @@ class AChosenPropertyIsReadBack(unittest.TestCase):
                 self.assertRegex(line.group(1), r"(^|\s)" + lang + r":'.{3,}", f"{key} {lang}")
 
 
+class ThePageReadsWithTheStoredGrant(unittest.TestCase):
+    """Client 27, 2026-12-05: the owner's script read the property, the Performance page said sync_failed. The page
+    asked for the secret OUT OF THE ROW get_accounts gave it - a row that never carries a secret."""
+    PUBLIC = {"id": 9, "client_id": 27, "platform": "google_analytics", "status": "active",
+              "account_id": "properties/372862150", "has_secret": True, "secret_last4": "abcd"}
+
+    def test_a_public_row_is_never_the_answer_the_stored_row_is_read(self):
+        from core import secrets_vault
+        asked = []
+
+        class Q:
+            def __getattr__(self, name):
+                def step(*a, **k):
+                    asked.append((name, a))
+                    return self
+                return step
+
+            def execute(self):
+                return types.SimpleNamespace(data=[{**ThePageReadsWithTheStoredGrant.PUBLIC, "access_token": "stored-grant",
+                                                    "access_token_enc": None}])
+        fake = _module("agents.client_agent", _db=lambda: Q())
+        import agents
+        with mock.patch.dict(sys.modules, {"agents.client_agent": fake}), mock.patch.object(agents, "client_agent", fake, create=True), \
+                mock.patch.object(secrets_vault, "_admin_log", lambda *a, **k: None):
+            self.assertEqual(secrets_vault.get_client_secret(27, "google_analytics", row=dict(self.PUBLIC)), "stored-grant")
+            self.assertIn(("eq", ("status", "active")), asked)                 # an active public row: still only an active stored row
+            # a row that DOES carry the columns is used as given (no second read)
+            del asked[:]
+            full = {**self.PUBLIC, "access_token": "given", "access_token_enc": None}
+            self.assertEqual(secrets_vault.get_client_secret(27, "google_analytics", row=full), "given")
+            self.assertEqual(asked, [])
+
+    def test_the_page_read_does_not_take_the_secret_from_the_row_it_was_shown(self):
+        source = _src("core", "site_traffic.py")
+        self.assertNotIn("row=row", source.replace("NEVER `row=row`", ""))
+        seen = []
+        vault = _module("core.secrets_vault", get_client_secret=lambda cid, service, **kw: seen.append(kw) or "grant")
+        flags = _module("core.round2_flags", analytics_enabled=lambda: True)
+        figures = {"first_data_date": "2026-01-01", "windows": [], "organic_search": None}
+        with mock.patch.dict(sys.modules, {"core.secrets_vault": vault, "core.round2_flags": flags}), \
+                mock.patch.object(core, "secrets_vault", vault, create=True), mock.patch.object(core, "round2_flags", flags, create=True), \
+                mock.patch.object(site_traffic, "_row", lambda cid: dict(self.PUBLIC)), \
+                mock.patch.object(site_traffic, "_read", lambda token, prop: {"token_was": token, **figures}), \
+                mock.patch.dict(site_traffic._cache, {}, clear=True):
+            got = site_traffic.traffic(27, force_refresh=True)
+        self.assertEqual(seen, [{}])                                           # no row handed over
+        self.assertEqual((got.get("error"), got["token_was"], got["property"]), (None, "grant", "properties/372862150"))
+
+    def test_a_failed_page_read_says_what_failed_to_the_owner(self):
+        self.assertIn('"said": f"{type(e).__name__}: {str(e)[:300]}"', _src("core", "site_traffic.py"))
+        self.assertIn('"said": t.get("said")', _src("core", "round2_first_read.py"))
+        self.assertNotIn("said", _src("core", "performance.py").split("def _traffic_card", 1)[1].split("\ndef ", 1)[0])   # never on the client's card
+
+
 class TheAuditDoesNotReadSearchConsoleYet(unittest.TestCase):
     def test_it_stays_not_connected(self):
         audit = _src("core", "seo_audit.py")

@@ -97,7 +97,7 @@ def _analytics(client_id: int, row: dict) -> dict:
     except Exception as e:
         out["organic_search_error"] = _failure(e)
     t = site_traffic.traffic(client_id, force_refresh=True)
-    out["page_read"] = ({"error": True, "reason": t.get("reason")} if t.get("error") else
+    out["page_read"] = ({"error": True, "reason": t.get("reason"), "said": t.get("said")} if t.get("error") else
                         {"windows": t.get("windows"), "sources": t.get("sources"), "pulled_at": t.get("pulled_at")})
     return out
 

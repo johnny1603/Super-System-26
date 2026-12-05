@@ -151,6 +151,11 @@ def get_client_secret(client_id: int, service: str, row: dict = None,
     active row is read (any status when any_status=True)."""
     if not client_id or not service:
         return ""
+    # A row with NO secret column is a public row (get_accounts / public_account): it cannot hold the secret, so it
+    # is not an answer. The stored row is read instead - never "" for a credential that exists.
+    if row is not None and "access_token_enc" not in row and "access_token" not in row:
+        any_status = any_status or row.get("status") not in (None, "active")
+        row = None
     if row is None:
         from agents.client_agent import _db
         q = (_db().table("client_accounts").select("*")
