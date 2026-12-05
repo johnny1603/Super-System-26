@@ -54,6 +54,9 @@ def head(title, part):
     print(f"  flag on the service: {'ON' if part.get('flag_on') else 'OFF (nothing is read while it is off)'}")
     c = part.get("connection")
     print(f"  connection: {('status ' + str(c.get('status')) + ', chosen: ' + (c.get('chosen') or 'none yet')) if c else 'NOT CONNECTED'}")
+    if c and (c.get("rows_for_this_platform") or 1) > 1:
+        print(f"  NOTE: {c.get('rows_for_this_platform')} stored rows for this connection; the newest is the one used "
+              f"(older ones: {', '.join(str(x) for x in c.get('older_rows') or [])})")
     return bool(part.get("flag_on") and c)
 
 sc = d.get("search_console") or {}

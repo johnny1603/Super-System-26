@@ -3695,9 +3695,16 @@ def search_console_oauth_callback(state: str = "", code: str = "", error: str = 
         traceback.print_exc()
         return RedirectResponse(url="/dashboard/?connect_error=search_console")
 
+def _newest_account(client_id: int, platform: str) -> dict:
+    # THE row of a platform: the NEWEST (highest id) - the one upsert_account writes and get_client_secret reads.
+    # get_accounts has no order: where an older duplicate row exists, "the first one" is a row no write ever
+    # touches, and a saved choice would read back as never made.
+    rows = [a for a in get_accounts(client_id) if a.get("platform") == platform]
+    return max(rows, key=lambda a: int(a.get("id") or 0)) if rows else {}
+
 def _search_console_row(client_id: int) -> dict:
     # Any status: 'pending' = consented, the property not chosen yet (the card lists them)
-    return next((a for a in get_accounts(client_id) if a.get("platform") == "search_console"), {})
+    return _newest_account(client_id, "search_console")
 
 @app.get("/api/client/search-console/sites")
 def client_search_console_sites(request: Request):
@@ -3799,7 +3806,7 @@ def analytics_oauth_callback(state: str = "", code: str = "", error: str = ""):
         return RedirectResponse(url="/dashboard/?connect_error=analytics")
 
 def _analytics_row(client_id: int) -> dict:
-    return next((a for a in get_accounts(client_id) if a.get("platform") == "google_analytics"), {})
+    return _newest_account(client_id, "google_analytics")
 
 @app.get("/api/client/analytics/properties")
 def client_analytics_properties(request: Request):
@@ -3832,15 +3839,32 @@ def client_analytics_choose(req: AnalyticsPropertyRequest, request: Request):
     from core.secrets_vault import get_client_secret
     _round2_or_404(analytics_enabled())
     client_id = _require_session(request)
+    # Every way this can fail is LOGGED with its reason and answered with its own code: a choice that does not
+    # stick must never be silent (client 27, 2026-12-05: five properties listed, the row stayed pending).
+    def refuse(status: int, code: str, why: str):
+        print(f"[analytics choose] client {client_id}: NOT saved ({code}): {why}")
+        raise HTTPException(status_code=status, detail={"code": code})
     if not _analytics_row(client_id):
-        raise HTTPException(status_code=404, detail={"code": "ERR_NOT_CONNECTED"})
+        refuse(404, "ERR_NOT_CONNECTED", "no google_analytics row")
     refresh_token = get_client_secret(client_id, "google_analytics", any_status=True)
+    if not refresh_token:
+        refuse(409, "ERR_RECONNECT", "the stored grant could not be read")
+    try:
+        readable = [p["property"] for p in ga.list_properties(refresh_token)]
+    except Exception as e:
+        refuse(502, "ERR_ANALYTICS", f"accountSummaries failed: {type(e).__name__}: {str(e)[:300]}")
     # Only a property this grant really can read — never a typed-in id
-    if req.property not in [p["property"] for p in ga.list_properties(refresh_token)]:
-        raise HTTPException(status_code=400, detail={"code": "ERR_UNKNOWN_PROPERTY"})
+    if req.property not in readable:
+        refuse(400, "ERR_UNKNOWN_PROPERTY", f"not among the {len(readable)} properties this login reads")
     upsert_account(client_id, "google_analytics", req.property, refresh_token, "active")
     site_traffic.forget(client_id)
-    return {"success": True}
+    # PROVEN, not assumed: the row every reader takes now says active with this property
+    saved = _analytics_row(client_id)
+    if saved.get("status") != "active" or saved.get("account_id") != req.property:
+        refuse(500, "ERR_NOT_SAVED", f"after the write the row reads status={saved.get('status')} "
+                                     f"chosen={'yes' if saved.get('account_id') else 'none'} (row {saved.get('id')})")
+    print(f"[analytics choose] client {client_id}: saved, row {saved.get('id')} is active")
+    return {"success": True, "data": {"selected": req.property}}
 
 # ─── The client's OWN Google Drive (round 2, DRIVE_FILE_ENABLED, off) ────────
 # drive.file only: the app manages the files it creates and nothing else in

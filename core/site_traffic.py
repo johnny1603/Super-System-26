@@ -292,8 +292,10 @@ def _read(refresh_token: str, prop: str) -> dict:
 # ─── The reader ──────────────────────────────────────────────────────────────
 
 def _row(client_id: int) -> dict:
+    # The NEWEST row: the one upsert_account writes (the property choice) and get_client_secret reads
     from agents.client_agent import get_accounts
-    return next((a for a in get_accounts(client_id) if a.get("platform") == PLATFORM), {})
+    rows = [a for a in get_accounts(client_id) if a.get("platform") == PLATFORM]
+    return max(rows, key=lambda a: int(a.get("id") or 0)) if rows else {}
 
 
 def traffic(client_id: int, force_refresh: bool = False) -> dict:

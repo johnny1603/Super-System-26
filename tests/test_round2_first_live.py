@@ -203,6 +203,51 @@ class ThePropertyIsNeverPickedSilently(unittest.TestCase):
         self.assertIn('.eq("status", "active")', provider)
 
 
+class AChosenPropertyIsReadBack(unittest.TestCase):
+    """Client 27, 2026-12-05: five properties listed, one picked, the connection stayed pending. The write went to the
+    NEWEST row (upsert_account) while the readers took the first row they were handed."""
+
+    def test_every_reader_takes_the_newest_row_the_one_the_write_updates(self):
+        older = {"id": 3, "platform": "google_analytics", "status": "pending", "account_id": ""}
+        newer = {"id": 9, "platform": "google_analytics", "status": "active", "account_id": "properties/111"}
+        other = {"id": 12, "platform": "search_console", "status": "active", "account_id": "sc-domain:biz.co.il"}
+        fake = _module("agents.client_agent", get_accounts=lambda cid: [older, other, newer])
+        import agents
+        with mock.patch.dict(sys.modules, {"agents.client_agent": fake}), mock.patch.object(agents, "client_agent", fake, create=True):
+            self.assertEqual(site_traffic._row(27)["id"], 9)
+            from core import round2_first_read
+            rows = round2_first_read._rows(27)
+        self.assertEqual((rows["google_analytics"]["status"], rows["google_analytics"]["chosen"]), ("active", "properties/111"))
+        self.assertEqual((rows["google_analytics"]["rows_for_this_platform"], rows["google_analytics"]["older_rows"]), (2, ["pending"]))
+        server = _src("core", "api_server.py")
+        helper = server.split("def _newest_account(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('max(rows, key=lambda a: int(a.get("id") or 0))', helper)
+        self.assertIn('return _newest_account(client_id, "google_analytics")', server)
+        self.assertIn('return _newest_account(client_id, "search_console")', server)
+
+    def test_the_save_is_proven_and_every_refusal_is_logged_with_its_code(self):
+        route = _src("core", "api_server.py").split("def client_analytics_choose(", 1)[1].split("\n# ───", 1)[0]
+        self.assertLess(route.index("upsert_account("), route.index("saved = _analytics_row(client_id)"))
+        self.assertIn('saved.get("status") != "active" or saved.get("account_id") != req.property', route)
+        for code in ("ERR_NOT_CONNECTED", "ERR_RECONNECT", "ERR_ANALYTICS", "ERR_UNKNOWN_PROPERTY", "ERR_NOT_SAVED"):
+            self.assertIn(f'"{code}"', route)
+        self.assertEqual(route.count("raise HTTPException"), 1)                # only inside refuse(), which logs first
+        self.assertNotIn("token}", route)
+
+    def test_the_card_has_a_save_control_and_says_what_is_stored(self):
+        page = _src("dashboard", "client", "index.html")
+        self.assertIn('id="gaPropSave"', page)
+        self.assertIn("chooseAnalyticsProperty(document.getElementById('gaPropSelect').value, true)", page)
+        save = page.split("async function chooseAnalyticsProperty(property, fromButton) {", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn("d.code", save)                                          # the refusal's own code reaches the card
+        self.assertIn("await loadAnalyticsProperties();", save)
+        for key in ("ga_property_save", "ga_property_reading", "ga_property_none", "ga_property_error"):
+            line = re.search(r"^\s*" + key + r": \{(.*)\},?\s*$", page, re.M)
+            self.assertTrue(line, key)
+            for lang in ("he", "en", "fr", "ar", "ru"):
+                self.assertRegex(line.group(1), r"(^|\s)" + lang + r":'.{3,}", f"{key} {lang}")
+
+
 class TheAuditDoesNotReadSearchConsoleYet(unittest.TestCase):
     def test_it_stays_not_connected(self):
         audit = _src("core", "seo_audit.py")

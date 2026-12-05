@@ -23,9 +23,11 @@ def _rows(client_id: int) -> dict:
     from agents.client_agent import get_accounts
     wanted = ("search_console", "google_analytics")
     out = {}
-    for row in get_accounts(client_id):
-        if row.get("platform") in wanted and row.get("platform") not in out:
-            out[row["platform"]] = {"status": row.get("status"), "chosen": row.get("account_id") or ""}
+    for platform in wanted:
+        rows = sorted((r for r in get_accounts(client_id) if r.get("platform") == platform), key=lambda r: int(r.get("id") or 0))
+        if rows:        # the NEWEST row is the one every write and every read uses; more than one row is said
+            out[platform] = {"status": rows[-1].get("status"), "chosen": rows[-1].get("account_id") or "",
+                             "rows_for_this_platform": len(rows), "older_rows": [r.get("status") for r in rows[:-1]]}
     return out
 
 

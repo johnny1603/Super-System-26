@@ -2377,6 +2377,8 @@ a.media-item:hover { border-color: var(--accent); }
       <div id="gaProps" style="display:none;margin:8px 0;">
         <label class="perf-note" for="gaPropSelect" data-i18n="ga_property_label">הנכס שאנחנו קוראים</label>
         <select id="gaPropSelect" onchange="chooseAnalyticsProperty(this.value)" style="width:100%;max-width:100%;"></select>
+        <button class="conn-btn primary" id="gaPropSave" type="button" style="margin-top:8px;" onclick="chooseAnalyticsProperty(document.getElementById('gaPropSelect').value, true)" data-i18n="ga_property_save">שמירת הבחירה</button>
+        <div class="perf-note" id="gaPropState"></div>
       </div>
       <button class="conn-btn primary" id="gaBtn" onclick="connectViaChat('analytics')" data-i18n="conn_connect">חבר</button>
     </div>
@@ -4552,6 +4554,10 @@ const DASH_I18N = {
   metric_org_key_events: { he:'המרות מחיפוש אורגני', en:'Conversions from organic search', fr:'Conversions depuis la recherche naturelle', ar:'تحويلات من البحث العضوي', ru:'Конверсии из органического поиска' },
   org_key_events_not_configured: { he:'המרות: לא הוגדרו ב-Analytics שלכם (זה לא אפס). כדי לראות אותן כאן, מסמנים ב-Analytics אילו פעולות באתר נחשבות המרה.', en:'Conversions: not configured in your Analytics (this is not zero). To see them here, mark in Analytics which actions on the site count as a conversion.', fr:'Conversions : non configurées dans votre Analytics (ce n\'est pas zéro). Pour les voir ici, indiquez dans Analytics quelles actions comptent comme conversion.', ar:'التحويلات: غير مُعدّة في Analytics الخاص بك (وليست صفرًا). لرؤيتها هنا، حدّد في Analytics أي الإجراءات تُحسب تحويلًا.', ru:'Конверсии: не настроены в вашем Analytics (это не ноль). Чтобы видеть их здесь, отметьте в Analytics, какие действия считаются конверсией.' },
   org_key_events_unknown: { he:'המרות: לא הצלחנו לקרוא אותן הפעם מ-Analytics (זה לא אפס).', en:'Conversions: we could not read them from Analytics this time (this is not zero).', fr:'Conversions : lecture impossible depuis Analytics cette fois (ce n\'est pas zéro).', ar:'التحويلات: تعذّرت قراءتها من Analytics هذه المرة (وليست صفرًا).', ru:'Конверсии: в этот раз не удалось прочитать их из Analytics (это не ноль).' },
+  ga_property_save: { he:'שמירת הבחירה', en:'Save the choice', fr:'Enregistrer le choix', ar:'حفظ الاختيار', ru:'Сохранить выбор' },
+  ga_property_reading: { he:'שמור: אנחנו קוראים את הנכס {p}.', en:'Saved: we read the property {p}.', fr:'Enregistré : nous lisons la propriété {p}.', ar:'تم الحفظ: نقرأ الخاصية {p}.', ru:'Сохранено: мы читаем ресурс {p}.' },
+  ga_property_none: { he:'עוד לא נבחר נכס, ולכן שום דבר לא נקרא.', en:'No property chosen yet, so nothing is read.', fr:'Aucune propriété choisie pour l\'instant : rien n\'est lu.', ar:'لم تُختر خاصية بعد، لذلك لا يُقرأ شيء.', ru:'Ресурс ещё не выбран, поэтому ничего не читается.' },
+  ga_property_error: { he:'הבחירה לא נשמרה ({c}). נסו שוב, ואם זה חוזר דברו איתנו בצ׳אט.', en:'The choice was not saved ({c}). Try again; if it repeats, talk to us in the chat.', fr:'Le choix n\'a pas été enregistré ({c}). Réessayez ; si cela persiste, contactez-nous via le chat.', ar:'لم يُحفظ الاختيار ({c}). حاول مجددًا، وإن تكرر تحدث معنا في الدردشة.', ru:'Выбор не сохранён ({c}). Попробуйте ещё раз; если повторится, напишите нам в чат.' },
   ga_property_pick: { he:'בחרו את הנכס של האתר שלכם…', en:'Pick your site\'s property…', fr:'Choisissez la propriété de votre site…', ar:'اختر خاصية موقعك…', ru:'Выберите ресурс вашего сайта…' },
   gdrive_card: { he:'הקבצים שלך ב-Google Drive שלך', en:'Your files in your own Google Drive', fr:'Vos fichiers dans votre propre Google Drive', ar:'ملفاتك في Google Drive الخاص بك', ru:'Ваши файлы в вашем Google Drive' },
   gdrive_card_note: { he:'ניצור תיקייה אחת בשם uallak ב-Drive שלך, וכל הקבצים שלך יישמרו בה — אצלך ובבעלותך. נוכל לנהל רק קבצים שהמערכת עצמה יצרה, ולעולם לא נוכל לקרוא שום דבר אחר ב-Drive שלך.', en:'We create one folder named uallak in your Drive and keep all your files there — with you, owned by you. We can manage only files the app itself created, and can never read anything else in your Drive.', fr:'Nous créons un dossier nommé uallak dans votre Drive et y gardons tous vos fichiers — chez vous, à vous. Nous ne pouvons gérer que les fichiers créés par l\'application, et ne pouvons jamais lire quoi que ce soit d\'autre dans votre Drive.', ar:'ننشئ مجلدًا واحدًا باسم uallak في Drive الخاص بك ونحفظ فيه كل ملفاتك — لديك وبملكيتك. يمكننا إدارة الملفات التي أنشأها التطبيق نفسه فقط، ولا يمكننا أبدًا قراءة أي شيء آخر في Drive.', ru:'Мы создаём на вашем Drive одну папку uallak и храним в ней все ваши файлы — у вас и в вашей собственности. Мы можем управлять только файлами, созданными самим приложением, и никогда не можем читать ничего другого на вашем Drive.' },
@@ -5645,17 +5651,39 @@ async function loadAnalyticsProperties() {
       + props.map(p => `<option value="${esc(p.property)}"${p.property === data.selected ? ' selected' : ''}>`
         + `${esc(p.name || p.property)}${p.account_name ? ' · ' + esc(p.account_name) : ''}</option>`).join('');
     document.getElementById('gaProps').style.display = props.length ? 'block' : 'none';
+    // What is stored, in words on the card itself: the choice is never only a notice that fades
+    const chosen = props.find(p => p.property === data.selected);
+    document.getElementById('gaPropState').textContent = chosen
+      ? uallakI18n.t('ga_property_reading', { p: chosen.name || chosen.property }) : uallakI18n.t('ga_property_none');
   } catch (e) { /* the card still says connected; the list is a convenience */ }
 }
-async function chooseAnalyticsProperty(property) {
-  if (!property) return;
+// Saves on picking AND on the button (the same call; the server proves the row before it answers ok).
+// A refusal shows its code: a choice that did not stick is never silent.
+let GA_SAVING = false;
+async function chooseAnalyticsProperty(property, fromButton) {
+  const state = document.getElementById('gaPropState');
+  if (!property) { if (fromButton) showNotice(uallakI18n.t('ga_property_pick'), 'warn'); return; }
+  if (GA_SAVING) return;
+  GA_SAVING = true;
+  const fail = code => {
+    const text = uallakI18n.t('ga_property_error', { c: code });
+    state.textContent = text;
+    showNotice(text, 'error');
+  };
   try {
     const r = await fetch('/api/client/analytics/property', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ property }) });
-    showNotice(uallakI18n.t(r.ok ? 'sc_site_saved' : 'sc_site_error'), r.ok ? 'success' : 'error');
-    if (r.ok) loadAnalyticsProperties();
-  } catch (e) { showNotice(uallakI18n.t('sc_site_error'), 'error'); }
+    if (r.ok) {
+      showNotice(uallakI18n.t('sc_site_saved'), 'success');
+      await loadAnalyticsProperties();
+    } else {
+      let code = 'HTTP ' + r.status;
+      try { const d = (await r.json()).detail; if (d && d.code) code = d.code; } catch (e) { /* keep the status */ }
+      fail(code);
+    }
+  } catch (e) { fail('network'); }
+  finally { GA_SAVING = false; }
 }
 function connectGoogleDrive() { window.location.href = '/api/oauth/google-drive/start'; }
 async function loadGoogleDriveStatus() {
