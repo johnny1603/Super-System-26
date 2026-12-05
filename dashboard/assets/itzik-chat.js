@@ -30,6 +30,11 @@
   const FACE = '/assets/agents/itzik-';
   const NAME = 'איציק';
   const WORKSPACE = '/admin/operator/';
+  // The build of THIS file. Every admin page asks for /assets/itzik-chat.js?v=<BUILD> (tests keep them equal), so a
+  // copy kept anywhere between the server and the screen is never the one that runs; the window shows it on hover.
+  const BUILD = '20261206b';
+  const SIZE_KEY = 'itzik_size';             // localStorage: the window's size, as he dragged it
+  const TZ = 'Asia/Jerusalem';
   const SEEN_KEY = 'itzik_seen_at';          // localStorage: alerts older than this were seen
   const PROACTIVE_KEY = 'itzik_proactive';   // sessionStorage: proactive signature already shown
   const POLL_MS = 90000;
@@ -371,7 +376,7 @@
 .itz-root { position:fixed; left:20px; bottom:20px; z-index:900; font-family:'Heebo',system-ui,sans-serif; color:var(--itz-text);
   font-size:14px; direction:rtl; text-align:right; }
 .itz-root *, .itz-root *::before, .itz-root *::after { box-sizing:border-box; }
-.itz-window { width:380px; height:min(560px, calc(100vh - 40px)); background:var(--itz-bg); border:1px solid var(--itz-border);
+.itz-window { width:min(var(--itz-w, 420px), calc(100vw - 40px)); height:min(var(--itz-h, 580px), calc(100vh - 40px)); background:var(--itz-bg); border:1px solid var(--itz-border);
   border-radius:18px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,.55); position:relative; }
 .itz-figure { display:none; }
 .itz-window.minimized { width:auto; height:auto; background:transparent; border:none; box-shadow:none; overflow:visible; }
@@ -445,12 +450,27 @@
 .itz-timeline { margin-top:6px; padding:6px 9px; border-radius:9px; background:rgba(0,201,110,.08); font-size:12.5px; line-height:1.55; white-space:pre-wrap; }
 .itz-timeline:empty { display:none; }
 .itz-btn.live { border-color:var(--itz-red); color:var(--itz-red); }
+.itz-btn.itz-talk { border-color:rgba(255,76,31,.55); color:var(--itz-text); font-weight:700; gap:4px; }
+.itz-btn:disabled { opacity:.45; cursor:default; }
+.itz-day { align-self:center; font-size:11px; color:var(--itz-gray); background:var(--itz-bg2); border:1px solid var(--itz-border);
+  border-radius:100px; padding:1px 10px; }
+.itz-foot { display:flex; align-items:center; gap:8px; margin-top:5px; font-size:11px; color:var(--itz-gray); white-space:normal; }
+.itz-time { direction:ltr; font-variant-numeric:tabular-nums; }
+.itz-resize { position:absolute; z-index:3; touch-action:none; }
+.itz-resize[data-dir="y"] { top:0; left:18px; right:18px; height:6px; cursor:ns-resize; }
+.itz-resize[data-dir="x"] { top:18px; bottom:18px; right:0; width:6px; cursor:ew-resize; }
+.itz-resize[data-dir="xy"] { top:0; right:0; width:16px; height:16px; cursor:nesw-resize; }
+.itz-window.minimized .itz-resize { display:none; }
+.itz-send { width:40px; height:40px; border-radius:50%; border:0; background:var(--itz-accent); cursor:pointer; flex-shrink:0;
+  display:flex; align-items:center; justify-content:center; padding:0; }
+.itz-send:disabled { opacity:.45; cursor:default; }
+.itz-input { --border:var(--itz-border); --panel:var(--itz-bg); --panel-2:var(--itz-bg2); --accent:var(--itz-accent); --gray:var(--itz-gray); }
 .itz-voice { padding:6px 14px; border-bottom:1px solid var(--itz-border); background:rgba(255,76,31,.08); font-size:12.5px; }
 .itz-voice[hidden] { display:none; }
-.itz-speak { display:inline-block; margin-inline-start:6px; padding:0 4px; border:0; background:none; cursor:pointer; font-size:13px;
-  opacity:.55; vertical-align:baseline; }
-.itz-speak:hover, .itz-speak.playing { opacity:1; }
-.itz-speak:disabled { opacity:.25; cursor:default; }
+.itz-speak { padding:2px 9px; border:1px solid var(--itz-border); border-radius:100px; background:var(--itz-bg); color:var(--itz-text);
+  cursor:pointer; font-family:inherit; font-size:11.5px; line-height:1.5; }
+.itz-speak:hover, .itz-speak.playing { border-color:var(--itz-accent); color:var(--itz-accent); }
+.itz-speak:disabled { opacity:.45; cursor:default; }
 .itz-thinking { padding:0 14px 8px; color:var(--itz-gray); font-size:12.5px; }
 .itz-thinking[hidden] { display:none; }
 .itz-threads { padding:10px 12px; border-bottom:1px solid var(--itz-border); background:#121212; max-height:55%; overflow-y:auto; }
@@ -466,6 +486,7 @@
   .itz-window:not(.minimized) { width:100%; height:min(82vh, calc(100vh - 16px)); }
   .itz-stage { height:68px; }
   .itz-name { display:none; }
+  .itz-resize { display:none; }
   .itz-say { max-width:calc(100vw - 32px); }
 }`;
 
@@ -490,27 +511,37 @@
     head.appendChild(picture('portrait', 'itz-ava'));
     const titles = el('span', 'itz-titles'); titles.appendChild(el('span', 'itz-title', NAME));
     titles.appendChild(el('span', 'itz-sub', 'השותף הטכני שלך · רק אתה רואה אותו')); head.appendChild(titles);
-    const ws = el('a', 'itz-btn', '📋 הדף שלי'); ws.href = WORKSPACE; ws.title = 'דוחות, יומן פעולות, אישורים וחזרה לאחור';
+    titles.title = 'גרסת החלון: ' + BUILD;
+    const ws = el('a', 'itz-btn', '📋'); ws.href = WORKSPACE; ws.title = 'הדף שלי: דוחות, יומן פעולות, אישורים וחזרה לאחור';
+    ws.setAttribute('aria-label', 'הדף שלי');
+    const dl = el('button', 'itz-btn', '⬇'); dl.type = 'button'; dl.title = 'הורדת השיחה כקובץ טקסט'; dl.setAttribute('aria-label', dl.title);
     const min = el('button', 'itz-btn', '–'); min.type = 'button'; min.setAttribute('aria-label', 'מזעור');
     const th = el('button', 'itz-btn', '🗂'); th.type = 'button'; th.title = 'שיחות: חדשה, ארכיון, מחיקה';
     th.setAttribute('aria-label', 'שיחות'); th.setAttribute('aria-expanded', 'false');
-    const talk = el('button', 'itz-btn', '🎙'); talk.type = 'button'; talk.title = 'שיחה קולית עם ' + NAME;
+    const talk = el('button', 'itz-btn itz-talk', TALK_OFF); talk.type = 'button'; talk.title = 'שיחה קולית עם ' + NAME;
     talk.setAttribute('aria-label', 'שיחה קולית עם ' + NAME);
-    head.appendChild(talk); head.appendChild(th); head.appendChild(ws); head.appendChild(min); win.appendChild(head);
+    head.appendChild(talk); head.appendChild(th); head.appendChild(dl); head.appendChild(ws); head.appendChild(min); win.appendChild(head);
     const voiceLine = el('div', 'itz-voice'); voiceLine.hidden = true; voiceLine.setAttribute('role', 'status'); win.appendChild(voiceLine);
     const threads = el('div', 'itz-threads'); threads.hidden = true; win.appendChild(threads);
     const attention = el('div', 'itz-attention'); attention.hidden = true; win.appendChild(attention);
     const log = el('div', 'itz-messages'); log.setAttribute('aria-live', 'polite'); win.appendChild(log);
     const thinking = el('div', 'itz-thinking', NAME + ' בודק — לוגים, גרסאות, התראות… (עד כ-3 דקות)'); thinking.hidden = true; win.appendChild(thinking);
-    const input = el('div', 'itz-input');
+    const input = el('div', 'itz-input cw-input-area');      // cw-input-area: the dictation strip's own styles (voice-input.js)
     const ta = el('textarea'); ta.placeholder = 'מה קרה? למשל: האתר לא עולה'; ta.setAttribute('aria-label', 'הודעה ל' + NAME);
-    const send = el('button', 'itz-b primary', 'שלח'); send.type = 'button';
+    ta.rows = 1; ta.dir = 'auto';
+    const send = el('button', 'itz-send support-send'); send.type = 'button'; send.title = 'שליחה'; send.setAttribute('aria-label', 'שליחה');
+    send.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
     const stop = el('button', 'itz-b stop', '⏹ עצור'); stop.type = 'button'; stop.hidden = true;
     stop.setAttribute('aria-label', 'לעצור את ' + NAME + ' אחרי הצעד הנוכחי');
     input.appendChild(ta); input.appendChild(stop); input.appendChild(send); win.appendChild(input);
 
+    ['y', 'x', 'xy'].forEach(dir => { const h = el('div', 'itz-resize'); h.dataset.dir = dir; win.appendChild(h); wireResize(h, dir); });
+    applySize(readSize());
     root.appendChild(win); document.body.appendChild(root);
-    parts = { stage, badge, say, attention, log, thinking, ta, send, stop, min, threads, th, talk, voiceLine };
+    parts = { stage, badge, say, attention, log, thinking, ta, send, stop, min, threads, th, talk, voiceLine, input, dl };
+    dl.addEventListener('click', downloadConversation);
+    ta.addEventListener('input', growInput);
+    attachDictation();
     talk.addEventListener('click', () => { if (voice) endVoice(voice); else startVoice(); });
     th.addEventListener('click', toggleThreads);
     stop.addEventListener('click', requestStop);
@@ -519,16 +550,108 @@
     say.addEventListener('click', open);
     min.addEventListener('click', minimize);
     send.addEventListener('click', sendMessage);
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendMessage(); } });
+    // Like the client windows: Enter sends, Shift+Enter is a new line; on a touch keyboard Enter stays a new line
+    ta.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      if (touchKeyboard() && !(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault(); sendMessage();
+    });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !win.classList.contains('minimized')) minimize(); });
   }
 
-  function addMessage(role, text, cards, extraCls, id) {
+  // ─── Times, like the client windows: HH:MM under each message, a line between days (Israel time) ───
+  let lastDay = '';
+  function zoned(at, opts) {
+    const d = at ? new Date(at) : new Date(); if (isNaN(d.getTime())) return '';
+    try { return new Intl.DateTimeFormat('he-IL', Object.assign({ timeZone: TZ }, opts)).format(d); } catch (e) { return ''; }
+  }
+  function dayKey(at) { return zoned(at, { year: 'numeric', month: '2-digit', day: '2-digit' }); }
+  function clock(at) { return zoned(at, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
+  function dayLabel(at) {
+    const key = dayKey(at);
+    if (key === dayKey()) return 'היום';
+    if (key === dayKey(Date.now() - 86400000)) return 'אתמול';
+    return key;
+  }
+  function addMessage(role, text, cards, extraCls, id, at) {
+    const day = dayKey(at);
+    if (day && day !== lastDay) { lastDay = day; parts.log.appendChild(el('div', 'itz-day', dayLabel(at))); }
     const box = el('div', 'itz-msg ' + (role === 'owner' ? 'owner' : 'operator') + (extraCls ? ' ' + extraCls : ''), text);
-    if (role !== 'owner' && id && text) box.appendChild(speakButton(id));
     (cards || []).forEach(c => { const n = renderCard(c); if (n) box.appendChild(n); });
+    const foot = el('div', 'itz-foot'), time = el('span', 'itz-time', clock(at));
+    time.title = zoned(at, { dateStyle: 'short', timeStyle: 'medium' });
+    foot.appendChild(time);
+    if (role !== 'owner' && id && text) foot.appendChild(speakButton(id));
+    box.appendChild(foot);
     parts.log.appendChild(box);
     return box;
+  }
+
+  // ─── The composer and the window, like the client windows ──────────────────
+  function touchKeyboard() { try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } }
+  function growInput() { const ta = parts.ta; ta.style.height = 'auto'; ta.style.height = Math.min(140, Math.max(44, ta.scrollHeight)) + 'px'; }
+  function setInput(text) { parts.ta.value = text; growInput(); }
+  // Dictation (dashboard/assets/voice-input.js, the same one the client windows use): the words land in the box as
+  // TEXT, nothing is sent until he sends it. Drawn only where the browser can do it.
+  const DICTATE_HE = { voice_start: 'הכתבה: הדיבור הופך לטקסט בתיבה', voice_cancel: 'ביטול', voice_done: 'סיימתי', voice_listening: 'מקליט — אפשר לדבר',
+    voice_review: 'זה מה שנקלט. אפשר לתקן את הטקסט ואז לשלוח.', voice_nothing: 'לא נקלט דיבור. אפשר לנסות שוב, או פשוט להקליד.',
+    voice_denied: 'אין גישה למיקרופון. אפשר לאשר אותה בהגדרות האתר בדפדפן — או פשוט להקליד.', voice_no_mic: 'לא נמצא מיקרופון במכשיר. אפשר פשוט להקליד.',
+    voice_network: 'ההמרה לטקסט לא זמינה כרגע. אפשר לנסות שוב בעוד רגע, או להקליד.', voice_failed: 'ההקלטה לא הצליחה הפעם. אפשר לנסות שוב, או להקליד.',
+    voice_limit: 'הגענו לאורך המרבי של הקלטה (2 דקות). הטקסט כאן — אפשר לתקן ולשלוח.' };
+  function attachDictation() {
+    const go = () => {
+      if (!window.uallakVoice || !window.uallakVoice.supported() || parts.dictation) return;
+      parts.dictation = window.uallakVoice.attach({ area: parts.input, input: parts.ta, before: parts.send,
+        t: key => DICTATE_HE[key] || key, lang: () => 'he', setText: setInput });
+    };
+    if (window.uallakVoice) { go(); return; }
+    const s = document.createElement('script'); s.src = '/assets/voice-input.js'; s.onload = go; document.head.appendChild(s);
+  }
+  function stopDictation() { try { if (parts.dictation) parts.dictation.stop(); } catch (e) { /* nothing was recording */ } }
+
+  // The size is his, per browser: the top edge, the right edge or the corner (the window sits at the bottom-left)
+  function sizeLimits() { return { minW: 320, minH: 380, maxW: Math.max(320, window.innerWidth - 40), maxH: Math.max(380, window.innerHeight - 40) }; }
+  function readSize() { try { return JSON.parse(getStore('localStorage', SIZE_KEY) || 'null') || null; } catch (e) { return null; } }
+  function applySize(size) {
+    if (!size) return;
+    const l = sizeLimits();
+    if (size.w) win.style.setProperty('--itz-w', Math.min(l.maxW, Math.max(l.minW, size.w)) + 'px');
+    if (size.h) win.style.setProperty('--itz-h', Math.min(l.maxH, Math.max(l.minH, size.h)) + 'px');
+  }
+  function wireResize(handle, dir) {
+    handle.addEventListener('pointerdown', (e) => {
+      if (win.classList.contains('minimized')) return;
+      e.preventDefault();
+      const box = win.getBoundingClientRect(), start = { x: e.clientX, y: e.clientY, w: box.width, h: box.height };
+      let size = { w: box.width, h: box.height };
+      const move = (m) => {
+        size = { w: dir === 'y' ? start.w : start.w + (m.clientX - start.x), h: dir === 'x' ? start.h : start.h - (m.clientY - start.y) };
+        applySize(size);
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+        const l = sizeLimits();
+        setStore('localStorage', SIZE_KEY, JSON.stringify({ w: Math.round(Math.min(l.maxW, Math.max(l.minW, size.w))),
+          h: Math.round(Math.min(l.maxH, Math.max(l.minH, size.h))) }));
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    });
+  }
+
+  // The conversation as a text file, read from the server's record (never from what the screen happens to show)
+  function conversationText(rows) {
+    return (rows || []).map(m => '[' + zoned(m.created_at, { dateStyle: 'short', timeStyle: 'short' }) + '] '
+      + (m.role === 'owner' ? 'אתה' : NAME) + ': ' + (m.content || '')).join('\n\n');
+  }
+  async function downloadConversation() {
+    parts.dl.disabled = true;
+    try {
+      const rows = await call('/messages');
+      const url = URL.createObjectURL(new Blob(['\ufeff' + conversationText(rows)], { type: 'text/plain;charset=utf-8' }));
+      const a = el('a'); a.href = url; a.download = 'itzik-' + dayKey().replace(/\D+/g, '-') + '.txt';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) { addMessage('operator', errText(e)); scrollDown(); }
+    parts.dl.disabled = false;
   }
   function scrollDown() { parts.log.scrollTop = parts.log.scrollHeight; }
 
@@ -539,8 +662,12 @@
     const first = parts.log.firstChild;
     const frag = document.createDocumentFragment();
     const hold = parts.log; parts.log = frag;
+    Array.from(hold.querySelectorAll ? hold.querySelectorAll('.itz-day') : []).forEach(n => n.remove());
+    lastDay = '';
     if (!rows.length) addMessage('operator', 'היי, אני ' + NAME + '. ספר לי מה קרה — אני בודק גרסאות ופריסות, לוגים, התראות, מצב לקוח וקוד, ואומר לך מה מצאתי, מה הראיות ומה אני ממליץ. רוצה את הרשימה המלאה? כתוב "מה אתה יכול לעשות".');
-    rows.forEach(m => addMessage(m.role, m.content, m.cards, m.kind === 'report' ? 'report' : '', m.kind === 'message' ? m.id : 0));
+    rows.forEach(m => addMessage(m.role, m.content, m.cards, m.kind === 'report' ? 'report' : '', m.kind === 'message' ? m.id : 0, m.created_at));
+    // what was already in the log (a proactive line) was written today
+    if (first && lastDay !== dayKey()) { lastDay = dayKey(); frag.appendChild(el('div', 'itz-day', dayLabel())); }
     parts.log = hold; hold.insertBefore(frag, first);
     scrollDown();
   }
@@ -562,7 +689,7 @@
       if (busy) { out.textContent = NAME + ' באמצע משימה — אפשר אחרי שיסיים.'; return; }
       fresh.disabled = true;
       try { const a = await post('/conversations/archive', {});
-            parts.log.textContent = ''; historyLoaded = false; await loadHistory();
+            parts.log.textContent = ''; lastDay = ''; historyLoaded = false; await loadHistory();
             await renderThreads('✓ השיחה "' + a.title + '" נשמרה בארכיון. מתחילים שיחה חדשה.'); }
       catch (e) { out.textContent = errText(e); fresh.disabled = false; }
     };
@@ -660,7 +787,7 @@
     scrollDown();
     setTimeout(() => { try { parts.ta.focus({ preventScroll: true }); } catch (e) { /* fine */ } }, 0);
   }
-  function minimize() { win.classList.add('minimized'); root.classList.remove('open'); }
+  function minimize() { stopDictation(); win.classList.add('minimized'); root.classList.remove('open'); }
 
   // ─── Stop: the Stop button or a stop word while he works ───────────────────
   // Same words as core/operator_agent.STOP_RX (tests compare them). The loop
@@ -719,11 +846,11 @@
   async function sendMessage() {
     const text = parts.ta.value.trim(); if (!text) return;
     if (busy) {
-      if (isStopWord(text)) { parts.ta.value = ''; addMessage('owner', text); scrollDown(); requestStop(); }
+      if (isStopWord(text)) { setInput(''); addMessage('owner', text); scrollDown(); requestStop(); }
       else parts.thinking.textContent = NAME + ' באמצע משימה — "עצור" או הכפתור עוצרים אותה; ההודעה שלך מחכה כאן.';
       return;
     }
-    parts.ta.value = '';
+    stopDictation(); setInput('');
     await runAsk({ message: text }, text);
   }
 
@@ -736,7 +863,7 @@
   // ─── Read aloud (core/voice_meter.speak): the page sends the message ID only - never text ───
   let playing = null;
   function speakButton(id) {
-    const b = el('button', 'itz-speak', '🔊'); b.type = 'button'; b.title = 'להקריא בקול של ' + NAME; b.setAttribute('aria-label', b.title);
+    const b = el('button', 'itz-speak', '🔊 הקראה'); b.type = 'button'; b.title = 'להקריא בקול של ' + NAME; b.setAttribute('aria-label', b.title);
     b.addEventListener('click', async () => {
       if (playing) { const mine = playing.btn === b; playing.audio.pause(); playing.btn.classList.remove('playing'); playing = null; if (mine) return; }
       b.disabled = true;
@@ -760,6 +887,7 @@
   // Voice approves nothing: a card he opens waits here, in writing.
   const VOICE_SDK = '/assets/vendor/elevenlabs-client.iife.js';
   let voice = null, sdkLoading = null;
+  const TALK_OFF = '🎙 שיחה', TALK_ON = '⏹ סיום';
   function loadVoiceSdk() {
     if (window.ElevenLabsClient) return Promise.resolve();
     if (!sdkLoading) sdkLoading = new Promise((ok, bad) => {
@@ -769,7 +897,7 @@
     return sdkLoading;
   }
   function voiceUi(on, line) {
-    parts.talk.textContent = on ? '⏹' : '🎙'; parts.talk.classList.toggle('live', !!on);
+    parts.talk.textContent = on ? TALK_ON : TALK_OFF; parts.talk.classList.toggle('live', !!on);
     parts.talk.title = on ? 'סיום השיחה' : 'שיחה קולית עם ' + NAME;
     parts.voiceLine.hidden = !line; parts.voiceLine.textContent = line || '';
   }
@@ -812,7 +940,7 @@
     if (voice === session) voice = null;
     voiceUi(false, '');
     if (session.id) { try { await post('/voice/end', { session: session.id, conversation_id: conversationId }); } catch (e) { /* metered by the cap */ } }
-    if (!quiet) { parts.log.textContent = ''; await loadHistory(); changed(); }      // the record, as the server stored it
+    if (!quiet) { parts.log.textContent = ''; lastDay = ''; await loadHistory(); changed(); }      // the record, as the server stored it
   }
   window.addEventListener('pagehide', () => {
     if (voice && voice.id && navigator.sendBeacon) {
@@ -836,7 +964,7 @@
   }
 
   window.ItzikChat = { mount, open, minimize, refresh, call, post, errText, summarize, runAction, renderChange, syncChanges,
-    reportText, badgeText, proactiveToShow, isStopWord, NAME };
+    reportText, badgeText, proactiveToShow, isStopWord, conversationText, NAME, BUILD };
 
   const me = document.currentScript;
   if (!me || me.dataset.mount !== 'manual') {

@@ -78,9 +78,17 @@ class AdminOnly(unittest.TestCase):
 
     def test_every_admin_page_has_it(self):
         admin = [rel for rel, _ in _pages() if rel.startswith("dashboard/admin/")]
+        build = re.search(r"const BUILD = '(\w+)';", _src(JS)).group(1)
         for rel, html in _pages():
             if rel in admin:
-                self.assertIn('src="/assets/itzik-chat.js"', html, rel)
+                # THE BUILD IS IN THE ADDRESS (2026-12-06): a copy kept anywhere on the way is never the one that runs
+                self.assertIn(f'src="/assets/itzik-chat.js?v={build}"', html, rel)
+
+    def test_the_window_has_what_the_client_windows_have(self):
+        # times and day lines, download, resize, dictation, Enter to send - and the two voice controls in words
+        for piece in ("'itz-day'", "'itz-time'", "downloadConversation", "'itz-resize'", "/assets/voice-input.js",
+                      "TALK_OFF = '🎙 שיחה'", "'🔊 הקראה'", "e.key !== 'Enter' || e.shiftKey", "titles.title = 'גרסת החלון: ' + BUILD"):
+            self.assertIn(piece, _src(JS), piece)
 
     def test_no_client_surface_mentions_him(self):
         for rel, html in _pages():

@@ -242,7 +242,7 @@ class VoiceApprovesNothing(unittest.TestCase):
         self.assertIn("signedUrl: d.signed_url, connectionType: 'websocket', customLlmExtraBody: { token: d.token }", voice)
         for word in ("client_id", "agentId", "agent:"):
             self.assertNotIn(word, voice)
-        self.assertIn("parts.log.textContent = ''; await loadHistory();", voice)             # the record is the server's
+        self.assertIn("parts.log.textContent = ''; lastDay = ''; await loadHistory();", voice)             # the record is the server's
         speak = js.split("// ─── Read aloud", 1)[1].split("// ─── A real conversation", 1)[0]
         self.assertIn("body: JSON.stringify({ message_id: id })", speak)
         self.assertTrue(os.path.exists(os.path.join(ROOT, "dashboard", "assets", "vendor", "elevenlabs-client.iife.js")))
