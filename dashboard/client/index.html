@@ -9278,7 +9278,12 @@ async function interviewTurn(text) {
     // "How do customers reach you?" → the conversion-types card to approve
     if (body.data.action) appendActionCard('general', body.data.action);
     // Once it's done, later messages go back to the normal support chat
-    if (body.data.complete) interviewMode = false;
+    if (body.data.complete) {
+      interviewMode = false;
+      // What was held while the conversation lasted (core/characterization_hold) surfaces now, under its last turn
+      (body.data.released || []).forEach(t => appendMsg(w.msgsEl, t, 'bot'));
+      loadWindowActions('general');
+    }
   } catch (e) {
     console.error('interview turn failed', e);
     typing.remove();

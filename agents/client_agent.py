@@ -239,6 +239,12 @@ def log_communication(client_id: int, direction: str, channel: str, content: str
     # Every stored message passes through here: likely keys/passwords are
     # replaced with [REDACTED] before they can reach the table (core/redaction)
     from core.redaction import redact
+    if direction == "outbound" and channel == "dashboard_chat":
+        # The deep characterization is a clean conversation (core/characterization_hold): what WE write into the
+        # manager's thread while it lasts is kept and written afterwards. Its own turns pass.
+        from core import characterization_hold
+        if characterization_hold.holds_message(client_id, channel):
+            return characterization_hold.keep_message(client_id, channel, content)
     if direction == "outbound":
         # What a client reads never carries a platform's internal vocabulary or an expected
         # result with no basis (core/client_speech, governance §9). Blocked = nothing is stored.

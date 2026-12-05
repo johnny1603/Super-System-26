@@ -6420,6 +6420,12 @@ def open_cards(client_id: int, actor: str, persona: str = None) -> list:
     of them, including ones waiting on staff, which carry no buttons); the
     admin sees every open card for the client."""
     lang = _lang(client_id) if actor == "client" else "he"
+    if actor == "client":
+        # The deep characterization is a clean conversation: no card is listed while it lasts
+        from core import characterization_hold
+        if characterization_hold.active(client_id):
+            return []
+        characterization_hold.release_if_lapsed(client_id)
     out = []
     # A running slow action stays on screen as its progress card after a reload
     for row in _open_rows(client_id, OPEN_STATUSES + ("running",)):
@@ -6544,6 +6550,27 @@ IN_PACKAGE_STARTED = _txt("התחלתי: {title}. אעדכן כאן כשזה מ�
 
 def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
             client: dict = None, dry_run: bool = False, context: dict = None, by_code: bool = False) -> dict:
+    """THE door for every card. While the client is in the deep characterization (core/characterization_hold) no
+    card is returned to anyone, whoever asked: an ordinary card is stored and not shown ({"held": True}); work
+    that would start by itself is not started and is asked for again afterwards."""
+    from core import characterization_hold
+    held = (not dry_run and isinstance(raw, dict) and bool(str(raw.get("name") or "").strip())
+            and _actor_for(origin) == "client" and characterization_hold.active(client_id))
+    if held:
+        name = str(raw.get("name") or "").strip()
+        if name in IN_PACKAGE or (ACTIONS.get(name) or {}).get("runs_on_ask"):
+            characterization_hold.defer_proposal(client_id, origin, persona, raw, by_code)
+            return {"held": True}
+    out = _propose_now(client_id, origin, persona, raw, state=state, client=client, dry_run=dry_run, context=context,
+                       by_code=by_code)
+    if held and out.get("card"):
+        characterization_hold.note_card(client_id, str(raw.get("name") or ""), out.get("status"))
+        return {"held": True, "status": out.get("status")}
+    return out
+
+
+def _propose_now(client_id: int, origin: str, persona: str, raw, state: dict = None,
+                 client: dict = None, dry_run: bool = False, context: dict = None, by_code: bool = False) -> dict:
     """The model's proposed_action -> a stored proposal + card, or
     {"error": code}. Everything is checked here; nothing runs.
 

@@ -1443,6 +1443,10 @@ def _route_proposal(client_id: int, persona_id: str, message: str, result: dict,
         reply = reply_guards.drop_prices(chat_approval._drop_card_sentences(reply))[0]
         return {"reply": manager_initiative.with_promise(reply, lang), "needs_human_followup": False,
                 "manager_opens": True}
+    if proposal.get("held"):
+        # The client is in the deep characterization (core/characterization_hold): the card is stored and
+        # surfaces when it ends. The reply stays, without a card it would point at; nothing is alerted.
+        return {"reply": chat_approval._drop_card_sentences(reply) or reply, "needs_human_followup": False, "no_card": True}
     if proposal.get("card"):
         # A prepared action that switched to the card fixing it (a TikTok send
         # with no working connection → connect_tiktok) carries its own fixed

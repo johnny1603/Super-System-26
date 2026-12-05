@@ -986,7 +986,9 @@ def _settings_keys(ids: list) -> list:
                                      f"quarter_goals:{int(i)}", f"organic_plan:{int(i)}",
                                      f"competitor_watch:{int(i)}",
                                      # commercial openings the account manager owes (core/manager_initiative)
-                                     f"manager_initiative:{int(i)}")]
+                                     f"manager_initiative:{int(i)}",
+                                     # what was held while the deep characterization lasted (core/characterization_hold)
+                                     f"characterization_hold:{int(i)}")]
 
 
 def _counter_platforms(ids: list) -> list:

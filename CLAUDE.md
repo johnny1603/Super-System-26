@@ -1000,6 +1000,15 @@ TikTok campaign management) do not exist yet — today the system sells; it does
     `ignores_brief`, ended by `cold_start_over`) are opt-ins. Never a connection, key or chosen property (compared
     before and after). The client is shown credits only - never a currency - and is told nothing about cost.
   `tests/test_deep_characterization.py`, `tests/test_intake_reset.py`. Never run live.
+- **The deep characterization is a clean conversation (2026-12-06, `core/characterization_hold.py`)**: from the moment
+  the client opens it until it ends, NO card, approval request or offer reaches him from any source - enforced at the
+  choke points, not in prompts: `agent_actions.propose` (an ordinary card is stored and NOT returned: `{"held": True}`;
+  in-package / runs-on-ask work is not started and is asked again afterwards), `agent_actions.open_cards` (lists nothing
+  for the client), `client_agent.log_communication` (a message of ours for the manager's thread `dashboard_chat` is kept
+  and written afterwards; the conversation's own turns and an answer to the client's own message run inside
+  `passing()`). `release()` at the end or on a pause; the hold LAPSES after `MAX_IDLE_HOURS` (24) without a turn so an
+  abandoned conversation never freezes an account. A new sender into the manager's thread needs nothing; a new way to
+  show a client a card must go through `propose` / `open_cards`. `tests/test_characterization_hold.py`.
 - **No target before its inputs (2026-11-28, governance §5, `core/target_inputs.py`)**: no target,
   budget split or strategy is proposed while a required input is missing (monthly budget, what is
   sold and at what margin, what counts as a result, the measured 30 days, constraints) — the goals

@@ -674,6 +674,12 @@ def start_or_continue(client_id: int, message: str = "", language: str = None) -
                 "connection_status": status}
 
     st = state(client_id)
+    from core import characterization_hold
+    if not st.get("paused") or message:
+        # THE CONVERSATION IS CLEAN FROM HERE (core/characterization_hold): stamped BEFORE anything is read or
+        # asked, so nothing reaches the screen between the click and the opening
+        characterization_hold.touch(st)
+        _save_state(client_id, st)
     if opening and st.get("opened_at") and any(t["role"] == "assistant" for t in _transcript(client_id)):
         # The opening is written ONCE. A dashboard that loads again finds it in the thread and adds nothing.
         return {"success": True, "reply": "", "speaking_as": "general", "complete": False, "characterised": False,
@@ -815,10 +821,19 @@ def start_or_continue(client_id: int, message: str = "", language: str = None) -
     _save_state(client_id, st)
 
     if reply:
-        log_communication(client_id, "outbound", "dashboard_chat", vendor_names.scrub_auto(reply))
+        with characterization_hold.passing():            # the conversation's own turn
+            log_communication(client_id, "outbound", "dashboard_chat", vendor_names.scrub_auto(reply))
+    released = {}
+    if characterised or wants_to_stop:
+        # It ended (or he paused it): what was held while it lasted surfaces now, under the closing turn
+        try:
+            released = characterization_hold.release(client_id)
+        except Exception as e:
+            print(f"[{AGENT_NAME}] client {client_id}: what was held was not released ({type(e).__name__})")
     return {"success": True, "reply": reply, "speaking_as": "general",
             "complete": characterised or wants_to_stop, "characterised": characterised,
             "captured_count": captured_count, "action": action, "open": remaining,
+            "released": [t for t in (released.get("messages") or []) if t],
             **({"degraded": True} if degraded else {})}
 
 

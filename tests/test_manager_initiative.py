@@ -308,7 +308,7 @@ class Wiring(unittest.TestCase):
 
     def test_a_priced_card_is_never_opened_outside_the_managers_chat(self):
         actions = _src("core", "agent_actions.py")
-        propose = actions.split("\ndef propose(", 1)[1].split("\ndef ", 1)[0]
+        propose = actions.split("\ndef _propose_now(", 1)[1].split("\ndef ", 1)[0]     # propose() = the hold, then this
         self.assertIn("if _commercial_outside_manager(name, origin, persona, actor):", propose)
         self.assertIn('_commercial_outside_manager(prepared["switch_to"], origin, persona, actor)', propose)
         helper = actions.split("def _commercial_outside_manager(", 1)[1].split("\ndef ", 1)[0]
