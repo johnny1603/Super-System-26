@@ -268,6 +268,31 @@ figures); the three reads of every phrase stay, but they stop being the only cro
 are three answers of ONE source. What it does not change: volumes stay Keyword Planner's; who else is on the page stays the
 results read's, since Search Console knows only the client's own site.
 
+### What is missing before it can be wired
+
+As of 2026-12-05 the audit does NOT read Search Console: `audit["search_console"]` stays `not_connected` for every
+client, connected or not, and `core/seo_audit.py` imports nothing that could read it (a test holds that). What exists
+is the reader behind the Performance page (`core/search_console_service`, `rank_tracking.SearchConsoleProvider`), made
+ready for a first live connection and NEVER RUN LIVE. Missing, in the order it would be built:
+
+1. A live read that works. Nothing has run against a real property. Until one has, the shape of the answer (the case
+   of the country code, how an anonymised query appears, what a property with no data returns) is the reference's
+   word, not ours.
+2. The audit's own window. The page reads 28 days ending three days ago from TODAY; the design above asks for the 28
+   days ending three days before THE AUDIT. The reader takes an end date (`as_of`); the audit does not pass one.
+3. One read per host. A client has ONE stored property (`client_accounts` row `search_console`). The design reads
+   every host of the client that has a property (`seo_method.client_hosts`); a Domain property covers its subdomains,
+   a platform address has none and must read "not measured". The storage and the choice for several properties do
+   not exist.
+4. The comparison itself: the thresholds above (30 impressions, the first ten against worse than 20, and the rest)
+   are written nowhere in code, and nothing flags a phrase or keeps it out of "defend" / "quick win".
+5. The reviewer's check ("the two sources disagree") in `core/seo_review`.
+6. Phrases beyond the 1,000 rows a read returns. The page logs a full read; an audit phrase outside it would read as
+   "no impressions", which is false. The audit needs a read filtered to its own phrases, not the top of the list.
+7. The words: an average position is never shown as a position. The audit's client view has no row for it.
+8. The owner's decision to wire it, after the first month of real data for one client has shown whether the
+   thresholds hold.
+
 ## What "done" means
 
 **An audit is done when** every part either holds a measured figure with source and time or says by name why it does

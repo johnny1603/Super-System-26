@@ -123,6 +123,17 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   position + clicks + impressions per target keyword, 28 days, 6 h cache), target
   keywords table PROPOSED in `migrations/2026-10-18-client-target-keywords.sql` (not applied),
   internal soft cap `TARGET_KEYWORDS_SOFT_CAP` alerts admin only.
+  **Ready for a first live connection (2026-12-05, docs/GOOGLE-ROUND2.md §First live connection; NEVER RUN LIVE):**
+  target phrases = the owner's table when it has rows, else what the CLIENT approved (`rank_tracking.approved_phrases`:
+  agreed goals + the approved research set; a suggestion is never a target; no migration). Search Console reads Israel
+  only, logs a full (1,000-row) read and the phrases with no exact-text query (`last_read`). A property is NEVER the
+  first of several: `search_console_service.pick_site` (one Domain property covering the known domain, else one URL
+  prefix, else the row is `pending` and the client picks on the card). Analytics: "Organic Search" alone is organic
+  (Shopping / Video are their own lines); `site_traffic.build_organic` = its sessions and key events for 7/30/90 days
+  against the previous period, drawn in the ORGANIC section; key events not configured = `not_configured`, a failed
+  read = `unknown`, both None and never zero. Owner's read-out: `scripts/round2_first_read.sh ID`
+  (`core/round2_first_read`, reads only). The audit still does NOT read Search Console (`not_connected`; what is
+  missing: docs/SEO-METHOD.md). `tests/test_round2_first_live.py`.
 - `core/secrets_vault.py` — **every per-client credential is encrypted at rest** (AES-256-GCM,
   key `SECRETS_ENCRYPTION_KEY`, bound to client_id+platform so a ciphertext can't decrypt for
   another client). Written ONLY via `client_agent.add_account`/`upsert_account` (plaintext

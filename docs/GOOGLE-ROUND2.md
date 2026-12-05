@@ -222,6 +222,39 @@ Drive (flag `DRIVE_FILE_ENABLED` on, a test client):
    `GET /api/drive/usage-scan` (X-Admin-Key — the daily Cloud Scheduler job, 03:30
    Asia/Jerusalem, created by `bash scripts/schedule_drive_usage_scan.sh`).
 
+## First live connection (prepared 2026-12-05, never run live)
+
+Search Console and Analytics only, for one client the owner connects himself. No scope was added or changed for it:
+`webmasters.readonly` and `analytics.readonly` are the two strings this document already lists.
+
+What was closed before it:
+- Search Console reads searches from Israel only (`search_console_service.COUNTRY`, "isr") and at most 1,000 rows; a
+  read that comes back full is logged, and so is how many target phrases found no query with the same text (matching
+  is exact text after case and spaces, nothing fuzzy). `SearchConsoleProvider.last_read`.
+- The target phrases of the organic section: the owner's table when it has rows, else the phrases the CLIENT approved
+  (agreed quarter goals + the approved set of the keyword research), read at page time. No migration is needed; a
+  suggestion is not a target. `rank_tracking.get_target_keywords`.
+- Analytics: "Organic Search" is one channel; Organic Shopping and Organic Video are shown as their own lines.
+  Organic Search sessions for 7 / 30 / 90 days against the previous period, and its key events, sit in the ORGANIC
+  section of the Performance page. A property with no key event configured says "not configured", a failed read says
+  "could not be read"; neither is ever zero. `site_traffic.build_organic`.
+- Which property. Search Console: when the client's domain is known (a connected WordPress site) and exactly ONE
+  Domain property (`sc-domain:`) covers it, that one is read, since a Domain property holds every subdomain and both
+  protocols; else exactly one matching URL-prefix property; in every other case (domain not known and several
+  properties, two prefixes of one site, no match) the row is stored `pending` and the client picks from the list on
+  the card. A login that reaches exactly one property and whose domain we do not know gets that one, shown on the
+  card. Never the first of several. A URL-prefix property holds only addresses with that exact start (protocol and
+  host): a client who has both should read the Domain one, and the card lets them change it at any time. Analytics
+  was already built this way (one property = taken, several = `pending`).
+- No property: the grant is revoked at once, nothing is stored, and the dashboard says so in the client's language
+  (`notice_search_console_no_sites`, `notice_analytics_no_properties`). A new property with no data: "no data yet".
+
+Where the owner reads the first results: `bash scripts/round2_first_read.sh CLIENT_ID`
+(`GET /api/admin/round2/first-read/{id}`, `core/round2_first_read`): reads only, each call apart, a failed call with
+Google's own answer.
+
+Not wired: Search Console as the audit's second source (docs/SEO-METHOD.md §What is missing before it can be wired).
+
 ### What drive.file changes, technically
 
 - `core/drive_storage.py` is the ONE seam: `location(client_id)` decides client Drive vs our
