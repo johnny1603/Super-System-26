@@ -7722,20 +7722,33 @@ def admin_serp_compare_live(client_id: int, req: SerpCompareRequest):
     from core import serp_compare
     if req.confirm != "SPEND":
         raise HTTPException(status_code=400, detail="a live read spends real money: send confirm=SPEND")
+    # Answers at once: the reads are background work (the /work route below), the script polls the stored run.
     try:
         return {"success": True, "data": serp_compare.live_again(client_id)}
+    except serp_compare.InFlight as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/admin/serp-compare/{client_id}/work", dependencies=_admin_only)
+def admin_serp_compare_work(client_id: int, run: str = ""):
+    # THE READS of a comparison the owner opened with the typed word (start / live), in a request of their own: the
+    # service calls this itself. It runs only the run whose id is stored as queued, once. Plain `def`: blocking calls.
+    from core import serp_compare
+    return {"success": True, "data": serp_compare.work(client_id, run)}
 
 @app.post("/api/admin/serp-compare/{client_id}/start", dependencies=_admin_only)
 def admin_serp_compare_start(client_id: int, req: SerpCompareRequest):
     # REAL MONEY (a few cents at most; the ceiling is in core/serp_compare): only with the typed word SPEND.
-    # No audit: no stored audit is touched and no client is told. Plain `def`: blocking vendor calls.
+    # No audit: no stored audit is touched and no client is told. ANSWERS AT ONCE with the run id: the reads are
+    # background work (the /work route above); a run still working refuses a second one (409).
     from core import serp_compare
     if req.confirm != "SPEND":
         raise HTTPException(status_code=400, detail="the comparison spends real money: send confirm=SPEND")
     try:
         return {"success": True, "data": serp_compare.start(client_id, req.phrases, domain=req.domain)}
+    except serp_compare.InFlight as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

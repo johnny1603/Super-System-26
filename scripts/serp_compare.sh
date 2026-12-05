@@ -8,6 +8,8 @@
 #   bash scripts/serp_compare.sh 27 reread                             # fetch the QUEUED answers anew by task id (free), keep them whole
 #   bash scripts/serp_compare.sh 27 reparse                            # read the stored whole answers again (free, calls nobody)
 #   bash scripts/serp_compare.sh 27 live SPEND                         # REAL MONEY: only the live reads again, 0.004 USD a phrase
+# start and live ANSWER AT ONCE with a run id; the reads are background work on the server. The script then looks at
+# the stored run (free) every 10 seconds until it is finished, and prints how long each live read took.
 # A run reads each phrase three ways, all ten deep: live, the standard queue, the high-priority queue.
 # Every read asks the vendor to resolve poisoned result pages (resolve_poisoned_results), which adds the price of one
 # results page to each read. Listed cost: 0.0076 USD a phrase, 0.0228 USD for three; the code refuses anything listed above 0.20 USD.
@@ -64,15 +66,29 @@ fi
 
 OUT=$(mktemp)
 case "$MODE" in
-  start)   STATUS=$(curl -s -m 280 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" -H "Content-Type: application/json" --data-binary "@$BODY" "$URL/start") ;;
+  start)   STATUS=$(curl -s -m 60 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" -H "Content-Type: application/json" --data-binary "@$BODY" "$URL/start") ;;
   collect) STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$URL/collect") ;;
   reread)  STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$URL/collect?again=true") ;;
   reparse) STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" "$URL/collect?reparse=true") ;;
-  live)    STATUS=$(curl -s -m 280 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" -H "Content-Type: application/json" --data-binary "@$BODY" "$URL/live") ;;
+  live)    STATUS=$(curl -s -m 60 -o "$OUT" -w "%{http_code}" -X POST -H "X-Admin-Key: $AK" -H "Content-Type: application/json" --data-binary "@$BODY" "$URL/live") ;;
   *)       STATUS=$(curl -s -m 120 -o "$OUT" -w "%{http_code}" -H "X-Admin-Key: $AK" "$URL") ;;
 esac
-unset AK
 echo "HTTP $STATUS"
+if { [ "$MODE" = "start" ] || [ "$MODE" = "live" ]; } && [ "$STATUS" = "200" ]; then
+  # the reads are background work: look at the stored run (free) until it is finished - at most 12 minutes
+  for _ in $(seq 1 72); do
+    LINE=$(python3 -c 'import json, sys
+d = (json.load(open(sys.argv[1], encoding="utf-8")).get("data") or {})
+j = d.get("job") or {}
+print(("WORKING " if d.get("in_flight") else "FINISHED ") + "run " + str(j.get("id")) + " [" + str(j.get("state")) + "] " + str(j.get("doing") or ""))' "$OUT" 2>/dev/null)
+    echo "$LINE"
+    case "$LINE" in WORKING*) ;; *) break ;; esac
+    sleep 10
+    STATUS=$(curl -s -m 60 -o "$OUT" -w "%{http_code}" -H "X-Admin-Key: $AK" "$URL")
+  done
+  case "$LINE" in WORKING*) echo "Still working after 12 minutes. Nothing is lost: bash scripts/serp_compare.sh $ID show" ;; esac
+fi
+unset AK
 python3 - "$OUT" <<'PY'
 import json, sys
 try:
@@ -88,6 +104,21 @@ READS = tuple(n for n in TITLES if any(n in e for e in d.get("phrases") or []))
 W = 46
 print(f"\nStarted {d.get('started_at_israel')} (Israel time)   domain {d.get('domain')}   "
       f"cost: listed {d.get('listed_cost_usd')} USD, metered {d.get('metered_cost_usd')} USD   still queued: {d.get('waiting')}")
+j = d.get("job") or {}
+if j:
+    print(f"Run {j.get('id')} ({j.get('kind')}): {j.get('state')}"
+          + (f", finished {j.get('finished_at_israel')} (Israel time)" if j.get("finished_at_israel") else "")
+          + (f"   error: {j.get('error')}" if j.get("error") else "")
+          + ("   STILL WORKING: the reads below are not all in yet" if d.get("in_flight") else "")
+          + ("   STALE: it says it is working but started long ago; it can be started again" if d.get("stale") else ""))
+lr = d.get("live_read_seconds") or {}
+if lr.get("reads"):
+    print(f"HOW LONG EACH LIVE READ TOOK (our own cut-off is {lr.get('cut_off')} s):")
+    for r in lr["reads"]:
+        print(f"   {r.get('seconds'):>6} s   [{r.get('state')}]   {r.get('phrase')}")
+    print(f"   longest: {lr.get('longest')} s of {lr.get('cut_off')} s")
+else:
+    print("How long each live read took: not stored for this run (stored from the next run on).")
 print("POSITION = place among the organic results; abs = place among all elements of the page.")
 for name in READS:
     print(f"   sent, {TITLES[name]:17}: " + ", ".join(f"{k}={v}" for k, v in ((d.get('sent') or {}).get(name) or {}).items()))
@@ -119,6 +150,8 @@ for e in d.get("phrases") or []:
     for n in READS:
         r, m = reads[n], (reads[n].get("meta") or {})
         line = f"   {TITLES[n]:17} [{r.get('state')}] {r.get('detail') or (r.get('last') or {}).get('said') or ''}"
+        if r.get("seconds") is not None:
+            line += f" (the call took {r.get('seconds')} s)"
         if r.get("state") == "measured":
             a = r.get("addresses") or {}
             line += (f" domain={m.get('se_domain')} pages={m.get('pages_count')} elements={m.get('items_count')} "

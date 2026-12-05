@@ -9,6 +9,11 @@ sys.path.insert(0, ROOT)
 
 from core import dataforseo_connector as dfs, seo_audit as sa, seo_method as sm, serp_compare as sc      # noqa: E402
 
+# In these tests the background work runs at once, in line: `start` then answers with the finished run. What `start`
+# answers BEFORE the work, and that the work is taken once: class TheReadsAreBackgroundWork below.
+REAL_HAND_OVER = sc._hand_over
+sc._hand_over = lambda cid, run_id: sc.work(cid, run_id)
+
 AT = "2026-12-05T08:00:00+00:00"
 MAIN, PLATFORM = "shin-se-kai.co.il", "shin-se-kai.mymvn.app"
 HOSTS = {"main": MAIN, "own": [MAIN, PLATFORM]}
@@ -319,6 +324,85 @@ class TheComparison(unittest.TestCase):
         text = _src("core", "serp_compare.py")
         for word in ("seo_audit._store", "_store_pending", "_say("):
             self.assertNotIn(word, text)                                                     # no audit is touched, no client is told
+
+
+class TheReadsAreBackgroundWork(unittest.TestCase):
+    def setUp(self):
+        TheComparison.setUp(self)                          # the same seams; here the work is NOT run in line
+        self.handed = []
+        p = mock.patch.object(sc, "_hand_over", lambda cid, run_id: self.handed.append((cid, run_id)))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_start_answers_at_once_with_a_run_id_and_sends_nothing_itself(self):
+        out = sc.start(27, ["a", "b"])
+        job = out["job"]
+        self.assertEqual((job["state"], job["kind"], out["in_flight"]), ("queued", "start", True))
+        self.assertEqual(self.handed, [(27, job["id"])])
+        self.assertEqual(self.calls, [])                                                    # no vendor call inside the caller's request
+        self.assertEqual({out["phrases"][0][n]["state"] for n in sc.READS}, {"pending"})
+        with self.assertRaises(sc.InFlight):                                                # a second run is refused while one works
+            sc.start(27, ["c"])
+        with self.assertRaises(sc.InFlight):
+            sc.live_again(27)
+        self.assertEqual(self.calls, [])
+
+    def test_the_work_is_taken_once_and_stored_after_every_read(self):
+        stores = []
+        real = sc._store
+        with mock.patch.object(sc, "_store", lambda cid, run: stores.append(sc._job(run).get("doing")) or real(cid, run)):
+            run_id = sc.start(27, ["a"])["job"]["id"]
+            self.assertEqual(sc.work(27, "another-run"), {"ran": False, "code": "not_this_run"})
+            self.assertEqual(sc.work(27, run_id), {"ran": True, "state": "done"})
+            self.assertEqual(sc.work(27, run_id), {"ran": False, "code": "not_this_run"})    # never twice: the reads cost money
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual([s for s in stores if s], ["a: queue_10 done", "a: queue_hi_10 done", "a: live_10 done"])
+        out = sc.view(27)
+        self.assertEqual((out["job"]["state"], out["in_flight"], out["metered_cost_usd"]), ("done", False, 0.0038))
+        self.assertTrue(out["job"]["finished_at"])
+
+    def test_how_long_each_live_read_took_is_stored_and_shown_against_the_cut_off(self):
+        clock = iter([0.0, 0.4, 1.0, 1.5, 10.0, 97.3,          # phrase a: two queue posts, then a live read of 87.3 s
+                      100.0, 100.2, 101.0, 101.1, 200.0, 350.0])     # phrase b: its live read is cut off after 150 s
+        answers = iter([{"cost": 0.002, **dfs.full_items(body(PAGE))}, TimeoutError("timed out")])
+
+        def live(p, lang):
+            got = next(answers)
+            if isinstance(got, Exception):
+                raise got
+            return got
+        with mock.patch.object(sc.time, "monotonic", lambda: next(clock)), mock.patch.object(dfs, "compare_live", live):
+            sc.work(27, sc.start(27, ["a", "b"])["job"]["id"])
+        out = sc.view(27)
+        a, b = out["phrases"][0]["live_10"], out["phrases"][1]["live_10"]
+        self.assertEqual((a["state"], a["seconds"]), ("measured", 87.3))
+        self.assertEqual((b["state"], b["seconds"]), ("error", 150.0))                       # a failed read says how long it waited too
+        self.assertIn("TimeoutError", b["detail"])
+        self.assertEqual(out["live_read_seconds"], {"reads": [{"phrase": "a", "seconds": 87.3, "state": "measured"},
+                                                              {"phrase": "b", "seconds": 150.0, "state": "error"}],
+                                                    "longest": 150.0, "cut_off": dfs.LIVE_TIMEOUT_SECONDS})
+        self.assertEqual(out["phrases"][0]["queue_10"]["seconds"], 0.4)
+        script = _src("scripts", "serp_compare.sh")
+        self.assertIn("HOW LONG EACH LIVE READ TOOK", script)
+        self.assertIn("longest:", script)
+
+    def test_a_run_that_stopped_answering_is_stale_and_can_be_started_again(self):
+        sc.start(27, ["a"])
+        self.stored["run"]["job"]["started_at"] = "2026-12-04T20:59:00+00:00"
+        out = sc.view(27)
+        self.assertEqual((out["in_flight"], out["stale"]), (False, True))
+        self.assertEqual(sc.start(27, ["b"])["phrases"][0]["phrase"], "b")
+
+    def test_the_script_and_the_route_do_not_wait_for_the_reads(self):
+        script = _src("scripts", "serp_compare.sh")
+        self.assertNotIn("-m 280", script)                                                  # the call that read "HTTP 000" after minutes
+        self.assertIn("sleep 10", script)
+        self.assertLess(script.index("sleep 10"), script.index("unset AK"))                  # the key is dropped only after the last look
+        server = _src("core", "api_server.py")
+        work = server.split('@app.post("/api/admin/serp-compare/{client_id}/work", dependencies=_admin_only)', 1)[1].split("\n@app.", 1)[0]
+        self.assertIn("serp_compare.work(client_id, run)", work)
+        self.assertIn("/api/admin/serp-compare/{int(client_id)}/work", _src("core", "serp_compare.py"))
+        self.assertEqual(REAL_HAND_OVER.__name__, "_hand_over")
 
 
 class AHostAboveTheMainDomain(unittest.TestCase):
