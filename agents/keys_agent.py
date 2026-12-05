@@ -50,6 +50,9 @@ KEYS = {
     # (core/agent_characters) — generated from the reference images the
     # manager set, on uallak's own Higgsfield key (id:secret)
     "HIGGSFIELD_AGENTS_KEY": os.environ.get("HIGGSFIELD_AGENTS_KEY", ""),
+    # Voice conversation + read aloud (core/voice_agents): uallak's OWN vendor key, never a client's. Absent is a
+    # SUPPORTED state: the voice buttons answer "not set up" and nothing else changes.
+    "ELEVENLABS_AGENTS_KEY": os.environ.get("ELEVENLABS_AGENTS_KEY", ""),
     "INSTAWP_API_KEY": os.environ.get("INSTAWP_API_KEY", ""),
     "GREEN_API_INSTANCE_ID": os.environ.get("GREEN_API_INSTANCE_ID", ""),
     "GREEN_API_TOKEN": os.environ.get("GREEN_API_TOKEN", ""),

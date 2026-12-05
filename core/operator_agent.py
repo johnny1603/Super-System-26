@@ -43,6 +43,7 @@ Storage: operator_messages (migrations/2026-11-01-operator.sql), pruned after
 HISTORY_DAYS. Without the table the operator still answers; it just has no
 memory of earlier turns.
 """
+import contextvars
 import json
 import os
 import re
@@ -708,6 +709,8 @@ def _report_text(r: dict) -> str:
 
 def _store(role: str, kind: str, content: str, cards: list, meta: dict, client_id=None):
     from core.redaction import redact
+    if _voice.get():
+        meta = {**(meta or {}), "voice": True}          # ONE record: a spoken turn is in the same history, marked
     try:
         rows = _db().table(TABLE).insert({"role": role, "kind": kind, "content": redact(content)[:20000],
                                           "cards": cards or [], "meta": meta or {},
@@ -899,6 +902,34 @@ def model_for(kind: str) -> str:
     return _model() if kind == "write" else TIER_MODELS[PROFILES[kind]["tier"]]
 
 
+# ─── A SPOKEN turn (core/voice_session, docs/VOICE.md) ───────────────────────
+# The same loop, the same state - and NOTHING can be approved, submitted, cancelled or changed by voice: speech is
+# misheard. Enforced in ask(): no change tools, no draft submit / cancel, no "continue". This note only shapes the words.
+_voice = contextvars.ContextVar("operator_voice", default=False)
+VOICE_NOTE = """THIS MESSAGE WAS SPOKEN and transcribed by a machine: a word, a name or a number may have been
+misheard. Your answer is READ ALOUD exactly as you write it: 1-3 short sentences of plain spoken Hebrew, no lists, no
+markdown, no code, no web addresses; say a number the way a person says it. If a name or a number you need is
+unclear, ask him to repeat it - never guess it. VOICE APPROVES NOTHING: a spoken yes is not an approval, and in this
+message you cannot propose, submit, change or cancel anything. If something needs his approval or a change, say in one
+sentence that it waits for him in writing in the chat. When the full answer is long, say the conclusion and offer to
+write the details when he asks for them in writing."""
+
+
+def voice_note(line: str):
+    """A fixed line the voice layer spoke in his name (the first line, "still working"): on the record, marked."""
+    return _store("operator", "message", line, [], {"voice": True, "fixed": True})
+
+
+def message_text(message_id) -> str:
+    """One of HIS stored messages, by id - what the read-aloud button reads. The page never sends text."""
+    try:
+        rows = (_db().table(TABLE).select("content").eq("id", int(message_id)).eq("role", "operator").limit(1)
+                .execute().data or [])
+        return str(rows[0].get("content") or "") if rows else ""
+    except Exception:
+        return ""
+
+
 QUICK_SYSTEM = """You are Itzik (איציק), the personal operator of uallak (an AI marketing agency for Israeli small
 businesses). The person writing is Johnny, the OWNER — the whole team. Calm, sharp, concise, a dry light touch;
 first person, masculine; plain short Hebrew. This message is SHORT (an acknowledgement or a quick question):
@@ -915,6 +946,8 @@ proposed or changed anything."""
 
 def _system_for(kind: str) -> list:
     from core.claude_json import cached_system
+    if _voice.get() and kind in ("simple", "status"):
+        return cached_system(QUICK_SYSTEM, *((STATUS_NOTE,) if kind == "status" else ()), dynamic=VOICE_NOTE)
     if kind == "simple":
         return cached_system(QUICK_SYSTEM)
     if kind == "status":
@@ -932,6 +965,8 @@ def _system_for(kind: str) -> list:
         note = "\n\n".join(t for t in (note, draft_block()) if t)
     except Exception:
         pass
+    if _voice.get():
+        note = "\n\n".join(t for t in (note, VOICE_NOTE) if t)
     if kind == "read":
         return cached_system(SYSTEM, READ_NOTE, dynamic=note)
     return cached_system(SYSTEM, dynamic=note)
@@ -1609,10 +1644,21 @@ def _settle_draft(kind: str, message: str, reply: str, turn, had: dict) -> str:
         return reply
 
 
-def ask(message: str, who: str, continue_task: str = "") -> dict:
+def ask(message: str, who: str, continue_task: str = "", voice: bool = False) -> dict:
     """One owner message → classified → investigation within its budget →
     reply (+ cards). continue_task = the owner tapped "continue" on a paused
-    task. Never raises."""
+    task. `voice` = the message was SPOKEN (core/voice_session): the same loop, but nothing is approved,
+    submitted, cancelled or changed by it. Never raises."""
+    if not voice:
+        return _ask(message, who, continue_task)
+    token = _voice.set(True)
+    try:
+        return _ask(message, who, "", voice=True)        # a spoken word never continues a paused task
+    finally:
+        _voice.reset(token)
+
+
+def _ask(message: str, who: str, continue_task: str = "", voice: bool = False) -> dict:
     from core.redaction import redact
     started, started_iso = time.perf_counter(), _now()
     message = redact(str(message or "")).strip()[:4000]
@@ -1629,10 +1675,10 @@ def ask(message: str, who: str, continue_task: str = "") -> dict:
     if not continue_task:
         from core import operator_drafts as drafts
         draft = drafts.current()
-        if draft and drafts.CANCEL_RX.match(message):
+        if draft and not voice and drafts.CANCEL_RX.match(message):
             drafts.clear()
             return _quick(message, drafts.DRAFT_DROPPED, started, "write", "change draft cancelled")
-        if drafts.submittable(draft) and (draft.get("pending_submit") or drafts.SUBMIT_RX.match(message)):
+        if not voice and drafts.submittable(draft) and (draft.get("pending_submit") or drafts.SUBMIT_RX.match(message)):
             done = _submit_first(message, started)
             if done:
                 return done
@@ -1651,6 +1697,9 @@ def ask(message: str, who: str, continue_task: str = "") -> dict:
         last_reply = next((r["content"] for r in reversed(rows) if r["role"] == "operator"
                            and r["kind"] == "message"), "")
         kind, reason = classify(message, last_reply)
+        if voice and kind == "write":
+            # VOICE APPROVES NOTHING: a spoken "yes" / "fix it" gets the read tools only (no change tools exist there)
+            kind, reason = "read", reason + " (spoken: nothing is changed by voice)"
         task_id = uuid.uuid4().hex[:12]
     _store("owner", "message", message, [], {})
     _prune_tasks()

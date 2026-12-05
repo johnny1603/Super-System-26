@@ -32,6 +32,7 @@ class ElevenLabsError(RuntimeError):
     def __init__(self, status: int, code: str = "", what: str = ""):
         super().__init__(f"elevenlabs {what} failed: {status} {code}".strip())
         self.status, self.code, self.what = int(status or 0), code or "", what
+        self.said = ""                     # the vendor's own refusal text: set only by save_agent, for the owner
 
     @property
     def key_rejected(self) -> bool:
@@ -133,3 +134,63 @@ def text_to_speech(api_key: str, voice_id: str, text: str,
     if response.status_code != 200:
         raise _error(response, "tts")
     return response.content
+
+
+# ─── Voice conversation + read aloud, on uallak's OWN key (core/voice_session, core/voice_meter) ─────────────
+# Written against the vendor's API reference as read on 2026-12-06 (docs/VOICE.md lists each page). NEVER RUN LIVE.
+
+def conversation_signed_url(api_key: str, agent_id: str) -> str:
+    """The short-lived address ONE conversation is opened with. Asked for by our server only."""
+    response = httpx.get(f"{API_BASE}/v1/convai/conversation/get-signed-url", params={"agent_id": agent_id},
+                         headers=_headers(api_key), timeout=30)
+    if response.status_code != 200:
+        raise _error(response, "signed_url")
+    url = (response.json() or {}).get("signed_url")
+    if not url:
+        raise ElevenLabsError(response.status_code, "no_signed_url", "signed_url")
+    return url
+
+
+def save_agent(api_key: str, body: dict, agent_id: str = "") -> str:
+    """Creates a voice agent, or updates the one we created. Returns its id. A refusal carries the vendor's own
+    words in `.said` (for the owner's script only) - with every header value of ours taken out first."""
+    if agent_id:
+        response = httpx.patch(f"{API_BASE}/v1/convai/agents/{agent_id}", headers=_headers(api_key), json=body, timeout=60)
+    else:
+        response = httpx.post(f"{API_BASE}/v1/convai/agents/create", headers=_headers(api_key), json=body, timeout=60)
+    if response.status_code != 200:
+        error = _error(response, "save_agent")
+        said = (response.text or "")[:800]
+        try:
+            for value in body["conversation_config"]["agent"]["prompt"]["custom_llm"]["request_headers"].values():
+                said = said.replace(str(value), "(hidden)")
+        except Exception:
+            pass
+        error.said = said
+        raise error
+    return agent_id or str((response.json() or {}).get("agent_id") or "")
+
+
+def conversation_details(api_key: str, conversation_id: str) -> dict:
+    """The vendor's own record of one conversation (its status, duration and what it charged)."""
+    response = httpx.get(f"{API_BASE}/v1/convai/conversations/{conversation_id}", headers=_headers(api_key), timeout=30)
+    if response.status_code != 200:
+        raise _error(response, "conversation_details")
+    return response.json() or {}
+
+
+def speech(api_key: str, voice_id: str, text: str, model_id: str) -> tuple:
+    """(MP3 bytes, what the vendor's answer says it charged or None). The charge is read from the answer's
+    `character-cost` header WHEN it is there and is a number - it is never worked out by us."""
+    response = httpx.post(f"{API_BASE}/v1/text-to-speech/{voice_id}",
+                          headers={**_headers(api_key), "Content-Type": "application/json"},
+                          json={"text": text, "model_id": model_id}, timeout=TIMEOUT)
+    if response.status_code != 200:
+        raise _error(response, "speech")
+    charged = None
+    try:
+        raw = response.headers.get("character-cost")
+        charged = float(raw) if raw not in (None, "") else None
+    except Exception:
+        charged = None
+    return response.content, charged

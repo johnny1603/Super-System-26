@@ -1436,6 +1436,16 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   open decision. The privacy policy must mention it before it is promoted (TODO in
   `docs/SYSTEM-REVIEW.md`; the policy text is frozen until Google answers).
   `tests/test_voice_input.py`.
+- **Voice conversation, stage 1 = Itzik (2026-12-06, `docs/VOICE.md`, NEVER RUN LIVE)**: ONE BRAIN - the vendor's voice
+  agent has no model and no tools; its model is our `/api/voice/llm/v1` (`core/voice_session`), which runs the real
+  agent (`operator_agent.ask(voice=True)`) and returns the words spoken, word for word. Identity = the signed address +
+  OUR token minted in `voice_session.start` after the admin check (the page names nothing); the vendor's call needs the
+  header secret AND the token (`authorize`, fails closed). VOICE APPROVES NOTHING: write is capped to read, no draft
+  submit/cancel, no continue. One record: turns are stored by the agent's own entry point (`meta.voice`). One template
+  for every vendor agent (`core/voice_agents.config`; client agents are `stage: 2` and CLOSED until the privacy policy
+  covers voice - do not open them). `core/voice_meter`: conversations + the read-aloud button (`/api/admin/operator/speak`,
+  message id only, content cache) metered in the `voice` bucket; figures are the vendor's own or "not measured".
+  Scripts: `set_elevenlabs_agents_key.sh`, `voice_setup.sh`, `voice_report.sh`. `tests/test_voice.py`.
 - `core/export_service.py` — .xlsx written with stdlib `zipfile` (no openpyxl), a
   print-styled HTML view the browser turns into a PDF (Hebrew needs an embedded font +
   bidi shaping the container lacks), and Google Doc HTML for `drive_service`. Adding an

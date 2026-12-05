@@ -6,7 +6,7 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
@@ -8985,6 +8985,103 @@ def operator_progress(request: Request):
     _operator_admin(request)
     from core import operator_agent
     return {"success": True, "data": operator_agent.progress()}
+
+# ─── Voice: a real conversation with איציק, and "read this aloud" (core/voice_session, core/voice_meter,
+# docs/VOICE.md). ONE BRAIN: the vendor's agent has no model of its own - its model is /api/voice/llm below, which
+# runs the real agent and returns the words that are spoken. Stage 1 = the owner's operator only.
+class VoiceEndRequest(BaseModel):
+    session: str = ""
+    conversation_id: str = ""
+
+class SpeakRequest(BaseModel):
+    message_id: int = 0
+
+class VoiceSetupRequest(BaseModel):
+    dry_run: bool = True
+    settings: dict = {}
+
+def _voice_error(e) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": e.code, "detail": getattr(e, "detail", "")})
+
+@app.post("/api/admin/operator/voice/start")
+def operator_voice_start(request: Request):
+    # The signed address AND our token are minted here, after the admin session check. Nothing from the page.
+    _, who = _operator_admin(request)
+    from core import voice_session
+    try:
+        return {"success": True, "data": voice_session.start("itzik", who)}
+    except voice_session.VoiceError as e:
+        raise _voice_error(e)
+
+@app.post("/api/admin/operator/voice/end")
+def operator_voice_end(req: VoiceEndRequest, request: Request):
+    _, who = _operator_admin(request)
+    from core import voice_session
+    try:
+        return {"success": True, "data": voice_session.end(req.session, who, req.conversation_id)}
+    except voice_session.VoiceError as e:
+        raise _voice_error(e)
+
+@app.post("/api/admin/operator/speak")
+def operator_speak(req: SpeakRequest, request: Request):
+    # The page sends a message ID only: the text is read from his stored messages, in his own voice
+    _operator_admin(request)
+    from core import operator_agent, voice_meter, voice_session
+    text = operator_agent.message_text(req.message_id)
+    if not text:
+        raise HTTPException(status_code=404, detail={"code": "ERR_VOICE_NOTHING_TO_READ"})
+    try:
+        audio = voice_meter.speak("itzik", text)
+    except voice_session.VoiceError as e:
+        raise _voice_error(e)
+    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
+
+@app.get("/api/admin/operator/voice/report")
+def operator_voice_report(request: Request):
+    _operator_admin(request)
+    from core import voice_agents, voice_meter
+    return {"success": True, "data": {"report": voice_meter.report(), "status": voice_agents.status()}}
+
+@app.get("/api/admin/voice/report", dependencies=[Depends(_require_admin_key)])
+def admin_voice_report():
+    # The owner's script (scripts/voice_report.sh): cost per minute, cost per 1,000 characters, turn times
+    from core import voice_agents, voice_meter
+    return {"success": True, "data": {"report": voice_meter.report(), "status": voice_agents.status()}}
+
+@app.post("/api/admin/voice/setup", dependencies=[Depends(_require_admin_key)])
+def admin_voice_setup(req: VoiceSetupRequest):
+    # scripts/voice_setup.sh: builds / updates the vendor-side voice agent from THE template (dry run by default),
+    # and sets the voice settings named in core/admin_service (nothing else is writable here)
+    from core import admin_service, voice_agents
+    allowed = ("voice_daily_minutes_cap", "voice_usd_per_credit", "voice_tts_model", "voice_agent_tts_model")
+    changes = {k: v for k, v in (req.settings or {}).items() if k in allowed}
+    if changes:
+        admin_service.update_settings(changes)
+        for key in changes:
+            admin_service._setting_cache.pop(key, None)
+    return {"success": True, "data": {"settings_saved": sorted(changes), "sync": voice_agents.sync("itzik", dry_run=bool(req.dry_run)),
+                                      "status": voice_agents.status()}}
+
+def _voice_llm(request: Request, body: dict):
+    # PUBLIC by necessity (the vendor calls it), so it carries its own two locks: the header secret the vendor's
+    # agent was configured with, and OUR signed token for this one conversation (core/voice_session.authorize).
+    # A cookie, a client id or an agent name in the request is never read.
+    from fastapi.responses import StreamingResponse
+    from core import voice_session
+    try:
+        sid, row, _ = voice_session.authorize(request.headers.get(voice_session.HEADER, ""), body)
+    except voice_session.VoiceError as e:
+        raise HTTPException(status_code=401, detail={"code": e.code})
+    return StreamingResponse(voice_session.turn(sid, row, body), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"})
+
+@app.post("/api/voice/llm/v1/chat/completions")
+def voice_llm_v1(request: Request, body: dict = Body(...)):
+    return _voice_llm(request, body)
+
+@app.post("/api/voice/llm/chat/completions")
+def voice_llm(request: Request, body: dict = Body(...)):
+    return _voice_llm(request, body)
 
 @app.get("/api/admin/operator/ideas")
 def operator_ideas(request: Request):

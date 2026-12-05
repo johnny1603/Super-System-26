@@ -135,8 +135,10 @@ INTERNAL = "internal"
 _owner = contextvars.ContextVar("cost_owner", default=None)
 
 # Coarse buckets for later credit metering
-METER_CATEGORIES = ("chat", "proposal", "content", "media", "seo", "research", "infra")
+METER_CATEGORIES = ("chat", "proposal", "content", "media", "seo", "research", "infra", "voice")
 _METER_RULES = (
+    # voice conversation minutes and read-aloud characters (core/voice_meter): their own bucket from day one
+    ("voice_conversation", "voice"), ("voice_read_aloud", "voice"),
     # (substring of the fine category or action, bucket) — first match wins.
     # gmail_agent first: its LLM drafts run inside chat turns, and they belong
     # to the package's cost budget, not to chat

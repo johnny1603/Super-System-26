@@ -56,7 +56,11 @@
     ERR_OWNER_TAP_ONLY: 'רק בלחיצה שלך', ERR_NO_PREVIOUS_REVISION: 'אין גרסה קודמת מוכנה', ERR_FLAG_OWNER_ONLY: 'את זה אפשר רק לכבות מכאן',
     ERR_MESSAGE_TRUNCATED: 'ההודעה נשמרה מקוצרת (לפני 1.11) — לא שולח שוב', ERR_AUDIT_UNAVAILABLE: 'יומן הפעולות לא זמין — לא בוצע כלום',
     ERR_NOTHING_TO_ARCHIVE: 'אין עדיין מה לשמור בארכיון', ERR_NO_SUCH_CONVERSATION: 'השיחה הזו כבר לא בארכיון',
-    ERR_CONFIRM_PHRASE: 'כדי למחוק צריך להקליד: מחק', ERR_NOT_ARCHIVED: 'אפשר למחוק רק שיחה מהארכיון'
+    ERR_CONFIRM_PHRASE: 'כדי למחוק צריך להקליד: מחק', ERR_NOT_ARCHIVED: 'אפשר למחוק רק שיחה מהארכיון',
+    ERR_VOICE_NOT_CONFIGURED: 'הקול עוד לא הוגדר: חסר המפתח (scripts/set_elevenlabs_agents_key.sh)',
+    ERR_VOICE_NOT_SET_UP: 'הקול עוד לא הוגדר: צריך להריץ scripts/voice_setup.sh run', ERR_VOICE_DAILY_CAP: 'הגענו לתקרת דקות השיחה להיום',
+    ERR_VOICE_VENDOR: 'שירות הקול לא ענה כרגע', ERR_VOICE_SDK: 'רכיב השיחה לא נטען', ERR_VOICE_MIC: 'אין גישה למיקרופון בדפדפן',
+    ERR_VOICE_NOTHING_TO_READ: 'אין בהודעה הזו טקסט להקראה', ERR_VOICE_SESSION: 'השיחה הזו כבר נסגרה'
   };
   function errCode(e) { return String((e && e.message) || e || '').split(' — ')[0]; }
   // After these the SAME emailed code still works (nothing consumed it); after anything else it is dead
@@ -326,6 +330,13 @@
   border-radius:8px; overflow-x:auto; max-height:300px; margin-top:6px; white-space:pre; }
 .itz-diff .a { color:#7be3a7; } .itz-diff .d { color:#ff8b8b; } .itz-diff .h { color:#8ab4ff; }
 .itz-root details summary { cursor:pointer; color:var(--itz-gray); font-size:12.5px; margin-top:6px; }
+.itz-btn.live { border-color:var(--itz-red); color:var(--itz-red); }
+.itz-voice { padding:6px 14px; border-bottom:1px solid var(--itz-border); background:rgba(255,76,31,.08); font-size:12.5px; }
+.itz-voice[hidden] { display:none; }
+.itz-speak { display:inline-block; margin-inline-start:6px; padding:0 4px; border:0; background:none; cursor:pointer; font-size:13px;
+  opacity:.55; vertical-align:baseline; }
+.itz-speak:hover, .itz-speak.playing { opacity:1; }
+.itz-speak:disabled { opacity:.25; cursor:default; }
 .itz-thinking { padding:0 14px 8px; color:var(--itz-gray); font-size:12.5px; }
 .itz-thinking[hidden] { display:none; }
 .itz-threads { padding:10px 12px; border-bottom:1px solid var(--itz-border); background:#121212; max-height:55%; overflow-y:auto; }
@@ -369,7 +380,10 @@
     const min = el('button', 'itz-btn', '–'); min.type = 'button'; min.setAttribute('aria-label', 'מזעור');
     const th = el('button', 'itz-btn', '🗂'); th.type = 'button'; th.title = 'שיחות: חדשה, ארכיון, מחיקה';
     th.setAttribute('aria-label', 'שיחות'); th.setAttribute('aria-expanded', 'false');
-    head.appendChild(th); head.appendChild(ws); head.appendChild(min); win.appendChild(head);
+    const talk = el('button', 'itz-btn', '🎙'); talk.type = 'button'; talk.title = 'שיחה קולית עם ' + NAME;
+    talk.setAttribute('aria-label', 'שיחה קולית עם ' + NAME);
+    head.appendChild(talk); head.appendChild(th); head.appendChild(ws); head.appendChild(min); win.appendChild(head);
+    const voiceLine = el('div', 'itz-voice'); voiceLine.hidden = true; voiceLine.setAttribute('role', 'status'); win.appendChild(voiceLine);
     const threads = el('div', 'itz-threads'); threads.hidden = true; win.appendChild(threads);
     const attention = el('div', 'itz-attention'); attention.hidden = true; win.appendChild(attention);
     const log = el('div', 'itz-messages'); log.setAttribute('aria-live', 'polite'); win.appendChild(log);
@@ -382,7 +396,8 @@
     input.appendChild(ta); input.appendChild(stop); input.appendChild(send); win.appendChild(input);
 
     root.appendChild(win); document.body.appendChild(root);
-    parts = { stage, badge, say, attention, log, thinking, ta, send, stop, min, threads, th };
+    parts = { stage, badge, say, attention, log, thinking, ta, send, stop, min, threads, th, talk, voiceLine };
+    talk.addEventListener('click', () => { if (voice) endVoice(voice); else startVoice(); });
     th.addEventListener('click', toggleThreads);
     stop.addEventListener('click', requestStop);
 
@@ -394,8 +409,9 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !win.classList.contains('minimized')) minimize(); });
   }
 
-  function addMessage(role, text, cards, extraCls) {
+  function addMessage(role, text, cards, extraCls, id) {
     const box = el('div', 'itz-msg ' + (role === 'owner' ? 'owner' : 'operator') + (extraCls ? ' ' + extraCls : ''), text);
+    if (role !== 'owner' && id && text) box.appendChild(speakButton(id));
     (cards || []).forEach(c => { const n = renderCard(c); if (n) box.appendChild(n); });
     parts.log.appendChild(box);
     return box;
@@ -410,7 +426,7 @@
     const frag = document.createDocumentFragment();
     const hold = parts.log; parts.log = frag;
     if (!rows.length) addMessage('operator', 'היי, אני ' + NAME + '. ספר לי מה קרה — אני בודק גרסאות ופריסות, לוגים, התראות, מצב לקוח וקוד, ואומר לך מה מצאתי, מה הראיות ומה אני ממליץ. רוצה את הרשימה המלאה? כתוב "מה אתה יכול לעשות".');
-    rows.forEach(m => addMessage(m.role, m.content, m.cards, m.kind === 'report' ? 'report' : ''));
+    rows.forEach(m => addMessage(m.role, m.content, m.cards, m.kind === 'report' ? 'report' : '', m.kind === 'message' ? m.id : 0));
     parts.log = hold; hold.insertBefore(frag, first);
     scrollDown();
   }
@@ -572,7 +588,7 @@
     addMessage('owner', ownerText); scrollDown();
     try {
       const d = await post('/ask', body);
-      const m = addMessage('operator', d.reply, d.cards);
+      const m = addMessage('operator', d.reply, d.cards, '', d.message_id);
       (d.cards || []).filter(c => c.type === 'report').forEach(c => addMessage('operator', reportText(c.report), [], 'report'));
       m.scrollIntoView({ block: 'start' });
       changed();
@@ -599,6 +615,94 @@
     out.textContent = '';
     await runAsk({ message: 'המשך', continue_task: taskId }, 'המשך');
   }
+
+  // ─── Read aloud (core/voice_meter.speak): the page sends the message ID only - never text ───
+  let playing = null;
+  function speakButton(id) {
+    const b = el('button', 'itz-speak', '🔊'); b.type = 'button'; b.title = 'להקריא בקול של ' + NAME; b.setAttribute('aria-label', b.title);
+    b.addEventListener('click', async () => {
+      if (playing) { const mine = playing.btn === b; playing.audio.pause(); playing.btn.classList.remove('playing'); playing = null; if (mine) return; }
+      b.disabled = true;
+      try {
+        const r = await fetch(API + '/speak', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message_id: id }) });
+        if (!r.ok) { let d = {}; try { d = (await r.json()).detail || {}; } catch (e) { /* empty */ } throw new Error(d.code || ('HTTP ' + r.status)); }
+        const url = URL.createObjectURL(await r.blob()), audio = new Audio(url);
+        playing = { audio, btn: b }; b.classList.add('playing');
+        audio.addEventListener('ended', () => { URL.revokeObjectURL(url); b.classList.remove('playing'); if (playing && playing.btn === b) playing = null; });
+        await audio.play();
+      } catch (e) { b.title = errText(e); b.classList.remove('playing'); }
+      b.disabled = false;
+    });
+    return b;
+  }
+
+  // ─── A real conversation (core/voice_session, docs/VOICE.md) ───────────────
+  // The server mints the signed address and OUR token after the admin check; this page only carries them. What is
+  // shown while talking is a live view - the RECORD is the server's, and the log is reloaded from it at the end.
+  // Voice approves nothing: a card he opens waits here, in writing.
+  const VOICE_SDK = '/assets/vendor/elevenlabs-client.iife.js';
+  let voice = null, sdkLoading = null;
+  function loadVoiceSdk() {
+    if (window.ElevenLabsClient) return Promise.resolve();
+    if (!sdkLoading) sdkLoading = new Promise((ok, bad) => {
+      const s = document.createElement('script'); s.src = VOICE_SDK; s.onload = () => ok();
+      s.onerror = () => { sdkLoading = null; bad(new Error('ERR_VOICE_SDK')); }; document.head.appendChild(s);
+    });
+    return sdkLoading;
+  }
+  function voiceUi(on, line) {
+    parts.talk.textContent = on ? '⏹' : '🎙'; parts.talk.classList.toggle('live', !!on);
+    parts.talk.title = on ? 'סיום השיחה' : 'שיחה קולית עם ' + NAME;
+    parts.voiceLine.hidden = !line; parts.voiceLine.textContent = line || '';
+  }
+  async function startVoice() {
+    if (voice || busy) return;
+    parts.talk.disabled = true; voiceUi(false, 'מתחבר…');
+    const session = { id: '', conv: null, ended: false, timer: null };
+    try {
+      const d = await post('/voice/start', {});
+      session.id = d.session; voice = session;
+      await loadVoiceSdk();
+      session.conv = await window.ElevenLabsClient.Conversation.startSession({
+        signedUrl: d.signed_url, connectionType: 'websocket', customLlmExtraBody: { token: d.token },
+        onMessage: (m) => { if (voice === session && m && m.message) { addMessage(m.source === 'user' ? 'owner' : 'operator', m.message); scrollDown(); } },
+        onModeChange: (m) => { if (voice === session) voiceUi(true, m && m.mode === 'speaking' ? NAME + ' מדבר…' : 'מקשיב… (אישורים נשארים בכתב)'); },
+        onDisconnect: () => endVoice(session),
+        onError: () => endVoice(session),
+      });
+      if (session.ended) { try { session.conv.endSession(); } catch (e) { /* closed */ } }
+      else {
+        voiceUi(true, 'מקשיב… (אישורים נשארים בכתב)');
+        session.timer = setTimeout(() => endVoice(session), (d.max_seconds || 900) * 1000);
+        window.__uallakBusy = (window.__uallakBusy || 0) + 1;        // no reload in the middle of a conversation
+        session.counted = true;
+      }
+    } catch (e) {
+      const mic = e && /NotAllowed|Permission|denied/i.test(String(e.name || '') + String(e.message || ''));
+      await endVoice(session, true);
+      addMessage('operator', mic ? '⚠ ' + ERR_HE.ERR_VOICE_MIC : errText(e)); scrollDown();
+    }
+    parts.talk.disabled = false;
+  }
+  async function endVoice(session, quiet) {
+    if (!session || session.ended) return;
+    session.ended = true;
+    if (session.timer) clearTimeout(session.timer);
+    if (session.counted) window.__uallakBusy = Math.max(0, (window.__uallakBusy || 0) - 1);
+    let conversationId = '';
+    try { if (session.conv) { conversationId = session.conv.getId() || ''; await session.conv.endSession(); } } catch (e) { /* already closed */ }
+    if (voice === session) voice = null;
+    voiceUi(false, '');
+    if (session.id) { try { await post('/voice/end', { session: session.id, conversation_id: conversationId }); } catch (e) { /* metered by the cap */ } }
+    if (!quiet) { parts.log.textContent = ''; await loadHistory(); changed(); }      // the record, as the server stored it
+  }
+  window.addEventListener('pagehide', () => {
+    if (voice && voice.id && navigator.sendBeacon) {
+      let id = ''; try { id = voice.conv ? voice.conv.getId() || '' : ''; } catch (e) { /* none */ }
+      navigator.sendBeacon(API + '/voice/end', new Blob([JSON.stringify({ session: voice.id, conversation_id: id })], { type: 'application/json' }));
+    }
+  });
 
   // Admin-only: draw NOTHING until the presence call proves the admin session.
   async function mount() {

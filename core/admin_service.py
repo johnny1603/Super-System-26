@@ -80,6 +80,14 @@ DEFAULT_SETTINGS = {
     # idle animation from drawn pose frames (a test before the other six get sets).
     # false = today's layered animation for him too. Every other agent ignores it.
     "uri_pose_frames_enabled": True,
+    # Voice (core/voice_session, core/voice_meter; docs/VOICE.md). The daily cap is an internal safety valve, in
+    # minutes of conversation per owner per day. `voice_usd_per_credit` = what ONE vendor credit costs us, typed by
+    # the owner (0 = not set: money is then shown only where the vendor's own record gives it). The two models:
+    # empty = the read-aloud default in code / the vendor's own default for conversation agents.
+    "voice_daily_minutes_cap": 60,
+    "voice_usd_per_credit": 0,
+    "voice_tts_model": "",
+    "voice_agent_tts_model": "",
 }
 
 
@@ -453,6 +461,8 @@ def get_settings() -> dict:
                                        "drive_pull:", "drive_pull_lock:", "media_seen:",
                                        # branding attempts + brand kit (core/branding)
                                        "branding:", "brand_kit:", "seo_report:", "seo_audit:", "seo_audit_pending:", "seo_audit_held:", "seo_research:", "seo_newsite:", "seo_newsite_dry:", "seo_cycle:", "serp_compare:", "client_services:", "content_plan:", "social_queue:", "post_drafts:", "slide_templates:", "drive_folders:", "drive_assets:", "drive_assets_lock:", "asset_feedback:", "brand_brief:", "governance:", "media_library:", "media_deletions:", "working_copies:", "pose_approvals:", "business_avatars:", "media_orders:", "google_page:", "target_inputs:", "conversion_measurement:", "search_reports:", "intake_reset:", "intake_sla", "domain_key:", "domain_file:", "domain_settings", "reported_sales:", "campaign_watch:",
+                                       # voice: sessions, the measurement log, the vendor agent ids (core/voice_session)
+                                       "voice_session:", "voice_log", "voice_agents",
                                        "avatar_photos:", "invite_resume:", "quarter_goals:", "manager_initiative:",
                                        "organic_plan:", "competitor_watch:", "production_progress:")):
             continue

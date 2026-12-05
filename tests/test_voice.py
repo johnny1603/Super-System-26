@@ -1,0 +1,330 @@
+"""Voice conversation and read-aloud (docs/VOICE.md): one brain, identity minted by the server, nothing approved by
+voice, one record, metered from the first version.
+
+    python tests/test_voice.py
+"""
+import json
+import os
+import sys
+import time
+import types
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+_httpx = sys.modules.setdefault("httpx", types.ModuleType("httpx"))
+if not hasattr(_httpx, "Response"):
+    _httpx.Response = type("Response", (), {})
+
+from core import elevenlabs_service, voice_agents, voice_meter, voice_session as vs   # noqa: E402
+
+
+def _src(*parts) -> str:
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.store, self.asked, self.notes, self.costs, self.settings = {}, [], [], [], {}
+        self.reply = {"reply": "הכול תקין. הגרסה האחרונה עלתה לפני שעה.", "cards": [], "metrics": {"kind": "status"}}
+        self._env("SESSION_SECRET_KEY", "test-secret")
+        self._env(voice_agents.KEY_ENV, "vendor-key")
+        self._patch(vs, "_read", lambda key: json.loads(json.dumps(self.store.get(key))) if key in self.store else None)
+        self._patch(vs, "_write", lambda key, value: self.store.__setitem__(key, json.loads(json.dumps(value))))
+        self._patch(vs, "_brain", self._brain)
+        self._patch(vs, "_brain_note", lambda agent, line, who, cid: self.notes.append(line))
+        self._patch(voice_meter, "_record_cost", lambda cat, cid, usd, details: self.costs.append((cat, cid, usd, details)))
+        self._patch(voice_meter, "_setting", lambda key, default="": self.settings.get(key, default))
+        self._patch(vs, "daily_cap_minutes", lambda: 60)
+        self._patch(elevenlabs_service, "conversation_signed_url", lambda key, agent_id: f"wss://vendor.example/{agent_id}?sig=1")
+        self._patch(elevenlabs_service, "conversation_details", lambda key, cid: {"status": "processing"})
+        self.store[voice_agents.STORE] = {"itzik": {"agent_id": "agent_1"}}
+        vs._running.clear()
+        voice_meter._cache.clear()
+
+    def _brain(self, agent, text, who, client_id):
+        self.asked.append((agent, text, who, client_id))
+        return self.reply() if callable(self.reply) else self.reply
+
+    def _env(self, name, value):
+        old = os.environ.get(name)
+        os.environ[name] = value
+        self.addCleanup(lambda: os.environ.__setitem__(name, old) if old is not None else os.environ.pop(name, None))
+
+    def _patch(self, obj, name, value):
+        saved = getattr(obj, name)
+        setattr(obj, name, value)
+        self.addCleanup(lambda: setattr(obj, name, saved))
+
+    def _open(self):
+        return vs.start("itzik", "admin-1")
+
+    def _call(self, started, text, history=()):
+        body = {"model": "uallak-itzik", "stream": True, "elevenlabs_extra_body": {"token": started["token"]},
+                "messages": [{"role": "system", "content": "x"}] + [{"role": "user", "content": t} for t in history]
+                + [{"role": "user", "content": text}]}
+        sid, row, _ = vs.authorize(vs.llm_secret(), body)
+        return list(vs.turn(sid, row, body))
+
+    @staticmethod
+    def _said(stream) -> str:
+        data = [json.loads(line[6:]) for line in stream if line.startswith("data: {")]
+        return "".join(c["choices"][0]["delta"].get("content", "") for c in data)
+
+
+class Identity(Base):
+    def test_the_token_is_ours_and_nothing_else_names_the_speaker(self):
+        started = self._open()
+        data = vs.read_token(started["token"])
+        self.assertEqual((data["a"], data["c"], data["s"]), ("itzik", None, started["session"]))
+        payload, sig = started["token"].split(".")
+        for forged in (payload + "." + "0" * len(sig), "x" + started["token"], "", "a.b"):
+            with self.assertRaises(vs.VoiceError):
+                vs.read_token(forged)
+        with self.assertRaises(vs.VoiceError) as late:
+            vs.read_token(vs.make_token("s", "itzik", None, time.time() - 5))
+        self.assertEqual(late.exception.code, "ERR_VOICE_EXPIRED")
+        os.environ["SESSION_SECRET_KEY"] = "another"
+        with self.assertRaises(vs.VoiceError):
+            vs.read_token(started["token"])
+
+    def test_the_vendors_call_needs_both_locks(self):
+        started = self._open()
+        body = {"elevenlabs_extra_body": {"token": started["token"]}, "messages": []}
+        for header in ("", "wrong", vs.llm_secret()[:-1]):
+            with self.assertRaises(vs.VoiceError) as e:
+                vs.authorize(header, body)
+            self.assertEqual(e.exception.code, "ERR_VOICE_CALLER")
+        with self.assertRaises(vs.VoiceError):
+            vs.authorize(vs.llm_secret(), {"messages": []})                                 # no token
+        with self.assertRaises(vs.VoiceError) as e:                                          # a token for no stored session
+            vs.authorize(vs.llm_secret(), {"elevenlabs_extra_body": {"token": vs.make_token("f" * 32, "itzik", None, time.time() + 60)}})
+        self.assertEqual(e.exception.code, "ERR_VOICE_SESSION")
+        with self.assertRaises(vs.VoiceError):                                               # a real session, another client in the token
+            vs.authorize(vs.llm_secret(), {"elevenlabs_extra_body": {"token": vs.make_token(started["session"], "itzik", 27, time.time() + 60)}})
+        self.assertEqual(vs.authorize(vs.llm_secret(), {"custom_llm_extra_body": {"token": started["token"]}})[0], started["session"])
+
+    def test_only_stage_one_opens_and_only_when_set_up(self):
+        for agent in ("johnny", "nissim", "elinor", "uri", "yoav", "maya", "lior"):
+            with self.assertRaises(vs.VoiceError) as e:
+                vs.start(agent, "admin-1", client_id=27)
+            self.assertEqual(e.exception.code, "ERR_VOICE_NOT_OPEN")                         # the privacy policy first
+        self.store[voice_agents.STORE] = {}
+        with self.assertRaises(vs.VoiceError) as e:
+            self._open()
+        self.assertEqual(e.exception.code, "ERR_VOICE_NOT_SET_UP")
+        os.environ[voice_agents.KEY_ENV] = ""
+        with self.assertRaises(vs.VoiceError) as e:
+            self._open()
+        self.assertEqual(e.exception.code, "ERR_VOICE_NOT_CONFIGURED")
+
+    def test_the_first_line_is_on_the_record_and_the_daily_valve_closes(self):
+        self._open()
+        self.assertEqual(self.notes, [voice_agents.AGENTS["itzik"]["first_message"]])
+        self._patch(voice_meter, "minutes_today", lambda owner: 60.0)
+        with self.assertRaises(vs.VoiceError) as e:
+            self._open()
+        self.assertEqual(e.exception.code, "ERR_VOICE_DAILY_CAP")
+
+    def test_the_routes(self):
+        api = _src("core", "api_server.py")
+        for route in ('"/api/admin/operator/voice/start"', '"/api/admin/operator/voice/end"', '"/api/admin/operator/speak"',
+                      '"/api/admin/operator/voice/report"'):
+            body = api.split(f"@app.post({route})" if "report" not in route else f"@app.get({route})", 1)[1].split("\n@app.", 1)[0]
+            self.assertIn("_operator_admin(request)", body, route)
+        self.assertIn('voice_session.start("itzik", who)', api)                               # the agent is the server's, never the page's
+        llm = api.split("def _voice_llm(", 1)[1].split("\n@app.", 1)[0]
+        self.assertIn("voice_session.authorize(request.headers.get(voice_session.HEADER", llm)
+        self.assertNotIn("cookies", llm)
+        speak = api.split('@app.post("/api/admin/operator/speak")', 1)[1].split("\n@app.", 1)[0]
+        self.assertIn("operator_agent.message_text(req.message_id)", speak)                   # an id, never text from the page
+        self.assertLess(api.index('"/api/voice/llm/v1/chat/completions"'), api.rindex("app.mount("))
+
+
+class OneBrain(Base):
+    def test_what_is_spoken_is_our_text_word_for_word(self):
+        started = self._open()
+        stream = self._call(started, "מה המצב?")
+        self.assertEqual(self.asked, [("itzik", "מה המצב?", "admin-1", None)])
+        self.assertEqual(self._said(stream), self.reply["reply"])
+        self.assertEqual(stream[-1], "data: [DONE]\n\n")
+        self.assertEqual(json.loads(stream[-2][6:])["choices"][0]["finish_reason"], "stop")
+        again = self._call(started, "מה המצב?")                                             # the vendor asks the same turn again
+        self.assertEqual(self._said(again), self.reply["reply"])
+        self.assertEqual(len(self.asked), 1)                                                 # never a second run
+        self._call(started, "ומה עם ההתראות?", history=["מה המצב?"])
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_card_waits_in_the_chat(self):
+        self.reply = {"reply": "מצאתי את הבעיה.", "cards": [{"type": "action"}]}
+        self.assertEqual(self._said(self._call(self._open(), "תבדוק את האתר")), "מצאתי את הבעיה. " + vs.CARD_IN_CHAT)
+
+    def test_only_what_can_be_said_is_removed_and_a_long_answer_is_cut_at_a_sentence(self):
+        self.assertEqual(vs.spoken("**שלום** `x` ראה https://a.example/b\n- אחד\n- שניים"), "שלום x ראה אחד שניים")
+        long = " ".join(f"משפט מספר {i} נגמר כאן." for i in range(80))
+        said = vs.spoken(long)
+        self.assertTrue(said.endswith(vs.REST_IN_CHAT))
+        self.assertTrue(long.startswith(said[:-len(vs.REST_IN_CHAT)].strip()))               # a prefix of his own words
+        self.assertLessEqual(len(said), vs.SPOKEN_MAX_CHARS + len(vs.REST_IN_CHAT) + 1)
+
+    def test_nothing_heard_and_time_up_never_reach_the_brain(self):
+        started = self._open()
+        self.assertEqual(self._said(self._call(started, "  ")), vs.NOT_HEARD)
+        row = self.store[vs.PREFIX + started["session"]]
+        row["started"] = time.time() - vs.MAX_SESSION_SECONDS - 5
+        self.assertEqual(self._said(self._call(started, "עוד שאלה")), vs.TIME_IS_UP)
+        self.assertEqual(self.asked, [])
+        self.assertIn(vs.TIME_IS_UP, self.notes)                                             # a fixed line we spoke is stored
+
+    def test_a_slow_brain_gets_the_fixed_line_and_keeps_working(self):
+        self._patch(vs, "WAIT_SECONDS", 0.15)
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.03)
+        release = []
+
+        def slow():
+            while not release:
+                time.sleep(0.01)
+            return {"reply": "סיימתי."}
+        self.reply = slow
+        started = self._open()
+        stream = self._call(started, "תבדוק את כל הלוגים")
+        self.assertEqual(self._said(stream), vs.STILL_WORKING)
+        self.assertTrue(any(line.startswith(": ") for line in stream))                       # kept alive, nothing spoken meanwhile
+        self.assertIn(vs.STILL_WORKING, self.notes)
+        self.assertEqual(self._said(self._call(started, "נו?", history=["תבדוק את כל הלוגים"])), vs.STILL_ON_PREVIOUS)
+        self.assertEqual(len(self.asked), 1)
+        release.append(1)
+
+    def test_the_vendors_agent_has_no_model_and_no_tools_of_its_own(self):
+        body = voice_agents.config("itzik")
+        prompt = body["conversation_config"]["agent"]["prompt"]
+        self.assertEqual(prompt["llm"], "custom-llm")
+        self.assertEqual(prompt["tool_ids"], [])
+        self.assertTrue(prompt["custom_llm"]["url"].endswith(voice_agents.LLM_PATH))
+        self.assertEqual(prompt["custom_llm"]["request_headers"], {vs.HEADER: vs.llm_secret()})
+        self.assertEqual(body["conversation_config"]["agent"]["language"], "he")
+        self.assertEqual(body["conversation_config"]["tts"]["voice_id"], "gO1BelrHumqvhEQhR5eo")
+        self.assertFalse(body["conversation_config"]["turn"]["soft_timeout_config"]["use_llm_generated_message"])
+        self.assertTrue(body["platform_settings"]["auth"]["enable_auth"])
+        self.assertTrue(body["platform_settings"]["overrides"]["custom_llm_extra_body"])
+        self.assertFalse(body["platform_settings"]["privacy"]["record_voice"])
+        self.assertNotIn(vs.llm_secret(), json.dumps(voice_agents.redacted(body)))
+        self.assertEqual({a: s["voice_id"] for a, s in voice_agents.AGENTS.items()}, {
+            "itzik": "gO1BelrHumqvhEQhR5eo", "johnny": "rnJHph3Xoi3TM0HQ6D3C", "nissim": "3127MrgX9FYDd2e8R2aa",
+            "elinor": "Dedwlgg5dKEIOUaCKC3l", "uri": "TjmbECNKhs6TWi6qkDNQ", "yoav": "FKpFOSrbMaCTBKeQXMGM",
+            "maya": "D8QJ2omN9dwWjqKcr2tO", "lior": "viKUfvi5zuqFykR2CBa8"})
+        self.assertEqual([a for a, s in voice_agents.AGENTS.items() if s["stage"] == 1], ["itzik"])
+
+
+class VoiceApprovesNothing(unittest.TestCase):
+    def test_a_spoken_turn_can_change_nothing(self):
+        op = _src("core", "operator_agent.py")
+        ask = op.split("\ndef ask(", 1)[1].split("\ndef _ask(", 1)[0]
+        self.assertIn('return _ask(message, who, "", voice=True)', ask)                       # never continues a paused task
+        body = op.split("\ndef _ask(", 1)[1].split("\ndef metrics(", 1)[0]
+        self.assertIn("if draft and not voice and drafts.CANCEL_RX.match(message):", body)
+        self.assertIn("if not voice and drafts.submittable(draft) and (", body)
+        self.assertIn('if voice and kind == "write":', body)
+        self.assertIn('kind, reason = "read", reason +', body)
+        tools = op.split("\ndef tools_for(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('if kind == "read":\n        return [t for t in TOOLS if t["name"] not in CHANGE_TOOLS]', tools)
+        self.assertIn('CHANGE_TOOLS = ("propose_code_change", "change_draft", "run_reaper")', op)
+        self.assertIn("VOICE APPROVES NOTHING", op.split('VOICE_NOTE = """', 1)[1].split('"""', 1)[0])
+        store = op.split("\ndef _store(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('meta = {**(meta or {}), "voice": True}', store)                        # one record, marked
+        self.assertIn("return operator_agent.ask(text, who, voice=True)", _src("core", "voice_session.py"))
+
+    def test_the_page_carries_and_never_names(self):
+        js = _src("dashboard", "assets", "itzik-chat.js")
+        voice = js.split("// ─── A real conversation", 1)[1].split("// Admin-only:", 1)[0]
+        self.assertIn("const d = await post('/voice/start', {});", voice)                    # nothing is sent to mint a session
+        self.assertIn("signedUrl: d.signed_url, connectionType: 'websocket', customLlmExtraBody: { token: d.token }", voice)
+        for word in ("client_id", "agentId", "agent:"):
+            self.assertNotIn(word, voice)
+        self.assertIn("parts.log.textContent = ''; await loadHistory();", voice)             # the record is the server's
+        speak = js.split("// ─── Read aloud", 1)[1].split("// ─── A real conversation", 1)[0]
+        self.assertIn("body: JSON.stringify({ message_id: id })", speak)
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "dashboard", "assets", "vendor", "elevenlabs-client.iife.js")))
+        self.assertNotIn("cdn.", js)                                                          # served by us
+
+    def test_no_client_page_has_it_yet(self):
+        client = _src("dashboard", "client", "index.html")
+        for word in ("elevenlabs-client", "/voice/start", "/api/voice/"):
+            self.assertNotIn(word, client)
+
+
+class Metered(Base):
+    def test_a_conversation_is_measured_twice_and_charged_once(self):
+        started = self._open()
+        self._call(started, "מה המצב?")
+        self.store[vs.PREFIX + started["session"]]["started"] = time.time() - 120
+        out = vs.end(started["session"], "admin-1", "conv_1")
+        self.assertAlmostEqual(out["seconds"], 120, delta=3)
+        self.assertEqual(self.costs, [])                                                     # the vendor's record is not closed yet
+        self._patch(elevenlabs_service, "conversation_details", lambda key, cid: {
+            "status": "done", "metadata": {"call_duration_secs": 118, "cost": 590}})
+        self.settings[voice_meter.RATE_SETTING] = 0.0002
+        report = voice_meter.report()
+        self.assertEqual(len(self.costs), 1)
+        category, client_id, usd, details = self.costs[0]
+        self.assertEqual((category, client_id, details["credits"], details["vendor_seconds"]), ("voice_conversation", None, 590, 118))
+        self.assertAlmostEqual(usd, 0.118)
+        self.assertEqual(report["conversation"]["credits_per_minute"], 300.0)
+        self.assertEqual(report["conversation"]["usd_per_minute_from_typed_rate"], 0.06)
+        self.assertIsNone(report["conversation"]["usd_per_minute_vendor_figure"])            # their record gave no money figure
+        self.assertEqual(report["conversation"]["turns"], 1)
+        voice_meter.report()
+        self.assertEqual(len(self.costs), 1)                                                 # once
+        vs.end(started["session"], "admin-1", "conv_1")
+        self.assertEqual(len(self.store[voice_meter.LOG]["conversations"]), 1)
+
+    def test_no_rate_no_money_and_nothing_measured_is_not_zero(self):
+        report = voice_meter.report()
+        for value in (report["conversation"]["credits_per_minute"], report["conversation"]["turn_seconds_median"],
+                      report["read_aloud"]["credits_per_1000_chars_without_cache"], report["read_aloud"]["usd_per_1000_chars_with_cache"]):
+            self.assertIsNone(value)
+
+    def test_read_aloud_with_and_without_the_cache(self):
+        sent = []
+
+        def speech(key, voice_id, text, model):
+            sent.append((voice_id, text, model))
+            return b"mp3", float(len(text))                                                  # the vendor's own charge figure
+        self._patch(elevenlabs_service, "speech", speech)
+        text = "א" * 500
+        self.assertEqual(voice_meter.speak("itzik", text), b"mp3")
+        self.assertEqual(voice_meter.speak("itzik", text), b"mp3")                           # the same words: from the cache
+        voice_meter.speak("itzik", "ב" * 500)
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0][0], "gO1BelrHumqvhEQhR5eo")
+        self.assertEqual([c[0] for c in self.costs], ["voice_read_aloud"] * 2)               # a cached read costs nothing
+        self.assertIsNone(self.costs[0][2])                                                  # no typed rate: no money invented
+        read = voice_meter.report()["read_aloud"]
+        self.assertEqual((read["requests"], read["from_cache"], read["characters_read"], read["characters_sent"]), (3, 1, 1500, 1000))
+        self.assertEqual(read["credits_per_1000_chars_without_cache"], 1000.0)
+        self.assertEqual(read["credits_per_1000_chars_with_cache"], 666.67)
+        with self.assertRaises(vs.VoiceError):
+            voice_meter.speak("maya", "שלום", client_id=27)                                  # stage 2: not before the policy
+
+    def test_voice_has_its_own_cost_bucket_and_settings(self):
+        costs = _src("core", "cost_tracker.py")
+        self.assertIn('"voice")', costs.split("METER_CATEGORIES = ", 1)[1].split("\n", 1)[0])
+        self.assertIn('("voice_conversation", "voice"), ("voice_read_aloud", "voice"),', costs)
+        self.assertIn('cost_category="voice"', _src("core", "voice_meter.py"))
+        admin = _src("core", "admin_service.py")
+        for key in ("voice_daily_minutes_cap", "voice_usd_per_credit", "voice_tts_model", "voice_agent_tts_model"):
+            self.assertIn(f'"{key}":', admin)
+        self.assertIn('"ELEVENLABS_AGENTS_KEY"', _src("agents", "keys_agent.py"))
+
+    def test_the_scripts(self):
+        for name in ("voice_setup.sh", "voice_report.sh", "set_elevenlabs_agents_key.sh"):
+            with open(os.path.join(ROOT, "scripts", name), "rb") as f:
+                raw = f.read()
+            self.assertNotIn(b"\r\n", raw, name)
+        for name in ("voice_setup.sh", "voice_report.sh"):
+            self.assertIn("load_admin_key", _src("scripts", name))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,92 @@
+# Voice: a real conversation with an agent, and "read this aloud"
+
+Built 2026-12-06. Stage 1 = Itzik (admin only). **Nothing here has run against the live vendor.**
+
+## The one rule: one brain
+
+The vendor's voice agent is the voice layer only (speech in, speech out, turn taking, interruption). It has no model
+of its own and no tools. Its "model" is our server: the vendor's documented *custom LLM* setting points at
+`/api/voice/llm/v1`, an OpenAI-style chat-completions endpoint that answers as a stream. Every spoken turn arrives
+there as text, runs the REAL agent (`operator_agent.ask(..., voice=True)`), and the text we return is what is spoken,
+word for word. There is no second prompt, memory or tool set to maintain.
+
+Why custom LLM and not "a tool the vendor's model calls": with a tool, their model rewrites our answer before
+speaking it, so a spoken number can differ from the stored one. That breaks the honesty rules of
+`knowledge/client-governance.md`.
+
+## What is enforced in code
+
+| Requirement | Where |
+|---|---|
+| Identity is minted by the server | `voice_session.start` after the admin session check: the vendor's signed address + OUR signed token (session, agent, client, expiry). The page sends nothing to mint it and only carries the token. |
+| The vendor's call is ours | `voice_session.authorize`: the header secret configured on the vendor agent AND a valid token for a stored session. Both derived from `SESSION_SECRET_KEY`. |
+| One record | The agent's own entry point stores the heard text and the answer in `operator_messages` (`meta.voice`). Fixed lines we speak (first line, "still working") are stored too. The page reloads the log from the server when the conversation ends. |
+| Voice approves nothing | `operator_agent.ask(voice=True)`: no change tools (write is capped to read), no draft submit / cancel, no "continue". A card waits in the chat in writing. |
+| A cap | 15 minutes a conversation; admin setting `voice_daily_minutes_cap` (60) a day, said only when hit. |
+| Metered | `voice_meter`: every conversation and every read-aloud is a log line and a `client_costs` row (bucket `voice`). |
+| Client agents are closed | `voice_agents.AGENTS` stage 2: no session and no read-aloud until the privacy policy covers voice. |
+
+## The wait
+
+Our round trip sits inside the conversation. Three layers: (1) the vendor agent's fixed bridge lines after 2 s of
+silence (`soft_timeout_config`, fixed Hebrew words, never generated); (2) our stream keeps the connection alive with
+comments while the brain works; (3) after 25 s we answer the fixed line "still working, the answer will appear in the
+chat", the brain keeps working and stores its answer in the chat; a new turn meanwhile gets a fixed line, never a
+second run.
+
+## Read aloud
+
+`POST /api/admin/operator/speak {message_id}`: the server reads the text of that stored message (the page never sends
+text), strips what cannot be said, and returns MP3 in Itzik's voice. The same text in the same voice is sent to the
+vendor once per server instance (content cache in memory).
+
+## Cost: what is measured and how
+
+- Conversation: our clock (start to end) + the vendor's own record of the conversation (duration, charge in its
+  credits, a money figure when the record carries one), read after it closes.
+- Read aloud: characters requested, characters actually sent (not from cache), and the charge the vendor's answer
+  reports in its `character-cost` header when present.
+- We hold no price list. Money for a credits figure appears only when the owner typed what a credit costs him:
+  `bash scripts/voice_setup.sh rate 0.0002`.
+- `bash scripts/voice_report.sh`: cost per minute of conversation; cost per 1,000 characters read aloud with and
+  without the cache; median and longest turn time. "not measured" is printed, never zero.
+
+Hebrew quality (names, numbers, professional terms) is judged by ear; the report gives the times and the cost.
+
+## To try it (owner)
+
+1. `bash scripts/set_elevenlabs_agents_key.sh` (uallak's own key: text to speech + agents permissions).
+2. Deploy.
+3. `bash scripts/voice_setup.sh` (dry run: prints the body), then `bash scripts/voice_setup.sh run`.
+4. Any admin page, Itzik's window: the microphone button starts a conversation, the speaker on a message reads it.
+5. `bash scripts/voice_report.sh`.
+
+## Verified in the vendor's docs / SDK source vs. assumed (2026-12-06)
+
+Read in the docs or the SDK source, never run:
+- custom LLM = chat-completions URL, stream of `data:` chunks ending `data: [DONE]`;
+- the page passes `customLlmExtraBody` at session start (SDK source) and the agent needs
+  `platform_settings.overrides.custom_llm_extra_body`;
+- `custom_llm.request_headers`, `auth.enable_auth`, signed-URL endpoint, conversation details with duration and cost,
+  `privacy.record_voice` / `retention_days`.
+
+Assumed, the first live run decides:
+- that the extra body reaches our server under `elevenlabs_extra_body` (we also accept `custom_llm_extra_body`).
+  **If the token does not arrive, the conversation fails closed (401) and the fallback is the tool approach - the
+  owner's decision, no workaround.**
+- that `language: "he"` is accepted and which speech model reads Hebrew well;
+- that the bridge lines play while our server is working;
+- that the text-to-speech answer carries a `character-cost` header;
+- the exact create-agent body (a refusal is printed in the vendor's own words by `voice_setup.sh run`).
+
+## Before any client speaks (stage 2)
+
+- The privacy policy is frozen for Google's round 2 and does not mention voice. Stage 2 is blocked until it does.
+- What the vendor keeps: its docs say conversation data (transcript and audio) is retained two years by default;
+  per agent there are settings for retention days, not recording audio, deleting audio, deleting transcript and PII,
+  and a zero-retention mode. The zero-retention page could not be read, so **whether it is available on our plan is
+  not known** - check in the workspace or with the vendor.
+- Itzik's agent is created with audio recording off and 30-day retention (our choice).
+- The policy will have to say: voice audio and its transcript are sent to a voice vendor for processing; what that
+  vendor keeps and for how long; that the transcript is stored in the chat history with us; that no approval is
+  taken by voice; and that read-aloud sends the message text to the same vendor.
