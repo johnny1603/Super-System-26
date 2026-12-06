@@ -57,6 +57,7 @@ see the try/except in core/api_server.py's checkout handler) would make this
 exact; until that column exists, the fallback below is used and the match
 method is always reported alongside the data, never hidden.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import json
 import os
 import re
@@ -654,7 +655,7 @@ def run_weekly_scan() -> dict:
                 if _already_alerted(client_id, issue_key):
                     continue
                 _log_activity(client_id, "budget_deviation_flagged", {"issue_key": issue_key})
-                agent_alert(AGENT_NAME, [message])
+                agent_alert(AGENT_NAME, [business(message)])
                 summary["alerts_raised"] += 1
 
             # Cross-platform recommendation to Johnny (never an automatic
@@ -705,7 +706,7 @@ def run_weekly_scan() -> dict:
                                "metric": comparison["metric"],
                                "better": comparison["better"], "worse": comparison["worse"],
                                "gap_ratio": comparison["gap_ratio"]})
-                agent_alert(AGENT_NAME, lines)
+                agent_alert(AGENT_NAME, [business(line) for line in lines])
                 summary["alerts_raised"] += 1
         except Exception as e:
             summary["errors"] += 1

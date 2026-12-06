@@ -15,6 +15,7 @@ Four cards, one decision each:
 `build(aa)` gets the agent_actions module itself, so this file imports
 nothing from it at import time (agent_actions imports us).
 """
+from core.alert_kinds import broken, business  # noqa: F401
 from core import branding
 
 LANGS = ("he", "en", "fr", "ar", "ru")
@@ -208,8 +209,8 @@ def build(aa) -> dict:
             branding.approve(client_id, params["attempt"])
         except branding.BrandingError as e:
             raise ActionFailed(e.code if e.code in refusals else "error", str(e))
-        aa._alert(f"client {client_id}: approved a branding direction (attempt {params['attempt']}). The brand "
-                  "kit is saved. When they say what to produce, send the production quote from the admin.")
+        aa._alert(business(f"client {client_id}: approved a branding direction (attempt {params['attempt']}). The brand "
+                  "kit is saved. When they say what to produce, send the production quote from the admin."))
         return {"attempt": params["attempt"]}
 
     # ── request_logo_designer ───────────────────────────────────────────────

@@ -48,6 +48,7 @@ The counter FAILS OPEN (api_call_counters returns 0 when the database is
 down): on such a day nothing is counted, the alert does not fire and the
 admin page says the tally is unknown — never a guessed zero.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import time
 
 SERVICE_NAME = "google_ads_quota"
@@ -196,7 +197,7 @@ def after_call(count: int, alert=None):
             return
         if alert is None:
             from core.agent_base import agent_alert
-            alert = lambda text: agent_alert(SERVICE_NAME, [text])      # noqa: E731
+            alert = lambda text: agent_alert(SERVICE_NAME, [business(text)])      # noqa: E731
         alert(f"Google Ads operations on {day()}: half of the daily limit is used ({half} of {OPERATIONS_PER_DAY}; "
               f"our own guard, shared by all clients). Remaining operations and the live "
               f"count: /admin/connections/.")

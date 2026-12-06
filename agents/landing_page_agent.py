@@ -34,6 +34,7 @@ agent's (אורי) thread → the client's click publishes exactly that version 
 a "live" line with the URL. Nothing goes live without that click; a revert
 is one tap.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import json
 import os
 
@@ -813,10 +814,10 @@ def request_extra_page(client_id: int, reason: str = "") -> dict:
     _log_activity(client_id, "landing_page_extra_requested",
                   {"current_pages": used, "reason": reason[:500]})
     agent_alert(AGENT_NAME, [
-        f"client {client_id} has {used}/{landing_pages.MAX_PAGES_PER_CLIENT} landing pages "
+        business(f"client {client_id} has {used}/{landing_pages.MAX_PAGES_PER_CLIENT} landing pages "
         f"and asked for another. Reason: {reason[:200] or '(none given)'}. "
         f"THIS IS A PRICING DECISION — nothing was created or quoted. Decide, then either "
-        f"create it via POST /api/landing-pages/admin/create or reply to the client."])
+        f"create it via POST /api/landing-pages/admin/create or reply to the client.")])
     _chat(client_id,
           'קיבלתי את הבקשה לדף נחיתה נוסף 🙏 החבילה שלכם כוללת '
           f'{landing_pages.MAX_PAGES_PER_CLIENT} דפים, אז אני מעביר את זה לצוות '

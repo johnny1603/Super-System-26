@@ -362,6 +362,48 @@ class AFaultAnywhere(Patching):
         self.assertEqual(sum(1 for s in self.sent if s[2].startswith(te.UNCLASSIFIED)), te.UNCLASSIFIED_PER_HOUR)
         self.assertTrue(te.fault("store_agent", "client 5: orders read failed")["passed"])       # its own cap: faults still pass
 
+    def test_a_business_event_never_enters_his_pipeline_whatever_its_words(self):
+        from core.alert_kinds import broken, business, kind_of
+        line = business("client 27: PayPal payment failure (BILLING.SUBSCRIPTION.PAYMENT.FAILED) - lost-sale moment")
+        out = te.fault("engagement_agent", str(line), kind_of(line))
+        self.assertEqual((out["passed"], out["as"]), (False, "business"))                 # "failure" in it, and still not his
+        self.assertEqual(te.fault("lead_volume", "client 3 crossed a tier; the read failed")["as"], "business")   # by source
+        self.assertEqual(te.fault("capability_gap", "client 3 asked for something we cannot do")["as"], "business")
+        self.assertEqual(self.sent, [])
+        # a breakage INSIDE a business flow is a fault by source, whatever its words
+        quiet = broken("client 27: the mockup they asked for was NOT made; nothing recorded (buying signal)")
+        out = te.fault("brand_package", str(quiet), kind_of(quiet))
+        self.assertEqual((out["passed"], out["as"]), (True, "fault"))
+        self.assertFalse(self.sent[-1][2].startswith(te.UNCLASSIFIED))
+        # only what no source declared, from no business source, in unrecognised words, is unclassified
+        self.assertEqual(te.label("seo_agent", "the page list came back shorter than last week"), "unclassified")
+        self.assertEqual(te.label("seo_agent", "crawl failed"), "fault")
+        self.assertEqual(te.label("operator", "x", "broken"), "not_his")                  # the loop guard outranks everything
+
+    def test_the_declared_kind_travels_from_the_call_site_and_survives_redaction(self):
+        base = _src("core", "agent_base.py")
+        self.assertLess(base.index("kinds = [kind_of(i)"), base.index("issues = [redact(str(i))"))
+        self.assertIn("technical_escalation.fault(agent_name, issue, kind)", base)
+        self.assertNotIn("import", _src("core", "alert_kinds.py").split('"""')[2])        # no cycle is possible
+        declared = {"core/agent_actions.py": "team request ({params['topic']})","agents/engagement_agent.py": "PayPal payment failure",
+                    "agents/support_agent.py": "UPGRADE proposal", "agents/landing_page_agent.py": "asked for another",
+                    "core/google_ads_quota.py": "business(text)", "agents/budget_agent.py": "business(message)"}
+        for path, words in declared.items():
+            src = _src(*path.split("/"))
+            self.assertIn("from core.alert_kinds import", src, path)
+            at = src.index(words)
+            self.assertIn("business(", src[max(0, at - 200):at + len(words)], path)
+        self.assertIn('broken(f"client {client_id}: lead capture hit the daily cap', _src("core", "client_leads.py"))
+
+    def test_what_reached_him_is_counted_by_label_per_day(self):
+        state = {"queue": [], "shipping": [], "runs": [], "seen": {}}
+        te._count(state, "queued_fault")
+        te._count(state, "queued_unclassified")
+        te._count(state, "queued_fault")
+        day = next(iter(state["counts"]))
+        self.assertEqual(state["counts"][day], {"queued_fault": 2, "queued_unclassified": 1})
+        self.assertIn('"alerts_to_itzik": technical_escalation.counts()', _src("core", "api_server.py"))
+
     def test_faults_are_worked_before_unclassified_and_he_is_told_to_decide_first(self):
         state = {"queue": [{"request_id": "u1", "what": te.UNCLASSIFIED + "x", "unclassified": True, "agent": "maya"},
                            {"request_id": "f1", "what": "db failed", "agent": "uri"}], "shipping": [], "runs": [], "seen": {}}
@@ -399,7 +441,7 @@ class AFaultAnywhere(Patching):
         self.assertFalse(te.fault("seo_agent", "client 9: crawl failed")["passed"])
 
     def test_every_alert_data_read_and_dead_route_is_wired_to_it(self):
-        self.assertIn("technical_escalation.fault(agent_name, issue)", _src("core", "agent_base.py"))
+        self.assertIn("technical_escalation.fault(agent_name, issue, kind)", _src("core", "agent_base.py"))
         self.assertIn("technical_escalation.fault(SERVICE_NAME", _src("core", "client_state.py"))
         api = _src("core", "api_server.py")
         self.assertIn("technical_escalation.fault, \"route\"", api)

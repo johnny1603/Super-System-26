@@ -116,17 +116,25 @@ def report(agent: str, client_id, what: str) -> dict:
 
 # ─── A fault ANYWHERE reaches him, not only one inside a chat (2026-12-07) ───────────────────────
 # Every agent's failure already ends in ONE place: `agent_base.agent_alert`. That call now also hands the fault here.
-# NOTHING IS DROPPED ON ITS WORDING (2026-12-07): the word pattern (FAULT) only LABELS. An alert it recognises goes as
-# a fault; an alert it does not recognise goes to him all the same, as UNCLASSIFIED - he decides whether anything is
-# broken (a real failure worded differently used to slip past silently). Faults are worked first. The only alerts
-# that do not come in are his own and the audit trails (NOT_HIS, by SOURCE, never by wording): that is the loop guard.
+# THREE BUCKETS, AND THE SOURCE DECIDES (2026-12-07, core/alert_kinds):
+#   business      a business event - declared by its call site (`business(...)`) or raised by a source that is a
+#                 business source by definition (BUSINESS_SOURCES). It NEVER enters this pipeline, whatever words it
+#                 contains: it is the owner's, in the alerts table as always. (Without this his few runs a day went to
+#                 purchase signals while a real fault waited.)
+#   fault         its call site declared a breakage (`broken(...)` - a failure INSIDE a business flow still reaches
+#                 him), or nothing was declared and its wording says something broke (FAULT).
+#   unclassified  nothing declared, wording not recognised: it reaches him all the same and he decides first whether
+#                 anything is broken - never dropped. Faults are worked first.
+# His own alerts and the audit trails stay out (NOT_HIS, by SOURCE): that is the loop guard.
 # The same alert is passed once a day (memory first, then the stored fingerprint); a storm is capped per hour, each
 # label with its own cap, and what a cap held back is counted and printed - and is in the alerts table either way.
 FAULT = re.compile(r"\b(fail(ed|s|ure|ing)?|error|exception|timed? ?out|timeout|unreachable|could not|couldn't|cannot|"
                    r"can't|broke|broken|died|dead|crash(ed)?|lost|stuck|invalid_grant|not written|not saved|"
                    r"did not (run|finish|answer|load|return)|no answer|unreadable|HTTP 5\d\d|5\d\d)\b", re.I)
-NOT_HIS = ("operator", "technical_escalation", "chat_fallback", "work_requests", "capability_gap", "frustration", "credits",
-           "admin_view", "bulk_delete", "client_deletion", "governance", "intake_sla", "review")
+NOT_HIS = ("operator", "technical_escalation", "chat_fallback", "work_requests",
+           "admin_view", "bulk_delete", "client_deletion", "review")
+# Sources whose every alert is a business event (the rest declare it line by line with alert_kinds.business)
+BUSINESS_SOURCES = ("capability_gap", "frustration", "credits", "lead_volume", "paypal_webhook", "governance")
 OWNERS = (("website", "uri"), ("seo", "uri"), ("landing", "uri"), ("store", "uri"), ("wordpress", "uri"),
           ("media", "lior"), ("avatar", "lior"), ("production", "lior"), ("brand", "lior"), ("drive", "lior"),
           ("google_ads", "yoav"), ("meta_ads", "yoav"), ("campaign", "yoav"), ("search", "yoav"),
@@ -140,6 +148,7 @@ a business notice and nothing is broken, answer with one line saying so and stop
 prepare a change. If something IS broken, treat it like any reported problem."""
 _kinds = {}                                 # fingerprint -> "fault" | "unclassified" (this instance, for the caps)
 _held_back = {"fault": 0, "unclassified": 0}
+COUNT_DAYS = 14
 _passed = {}                                # fingerprint -> when (this instance)
 _busy = threading.local()
 
@@ -149,27 +158,56 @@ def owner_of(source: str) -> str:
     return next((agent for word, agent in OWNERS if word in source), "johnny")
 
 
-def label(source: str, issue: str) -> str:
-    """"fault" | "unclassified" | "not_his". Only the SOURCE can keep an alert out; the wording only labels it."""
+def _from(source: str, names: tuple) -> bool:
+    return any(source == s or source.startswith(s + "_") or source.startswith(s + ":") for s in names)
+
+
+def label(source: str, issue: str, kind: str = "") -> str:
+    """"fault" | "business" | "unclassified" | "not_his". The SOURCE decides (its name, or what its call site
+    declared: `kind` = "business" | "broken"); the wording labels only what no source declared."""
     source = str(source or "").lower()
-    if any(source == s or source.startswith(s + "_") or source.startswith(s + ":") for s in NOT_HIS):
+    if _from(source, NOT_HIS):
         return "not_his"
+    if kind == "broken":
+        return "fault"
+    if kind == "business" or _from(source, BUSINESS_SOURCES):
+        return "business"
     return "fault" if FAULT.search(str(issue or "")) else "unclassified"
 
 
-def is_fault(source: str, issue: str) -> bool:
-    return label(source, issue) == "fault"
+def is_fault(source: str, issue: str, kind: str = "") -> bool:
+    return label(source, issue, kind) == "fault"
 
 
-def fault(source: str, issue: str) -> dict:
+def _count(state: dict, what: str):
+    """How many alerts of each label entered his queue, and what his runs went to - per day, on the stored record."""
+    day = _now().date().isoformat()
+    counts = state.setdefault("counts", {})
+    counts.setdefault(day, {})[what] = int(counts.get(day, {}).get(what) or 0) + 1
+    for old in sorted(counts)[:-COUNT_DAYS]:
+        counts.pop(old, None)
+
+
+def counts() -> dict:
+    """{day: {"queued_fault", "queued_unclassified", "run_fault", "run_unclassified"}} - the last COUNT_DAYS days.
+    A business alert is not counted here: it never comes in."""
+    try:
+        return dict(_read().get("counts") or {})
+    except Exception:
+        return {}
+
+
+def fault(source: str, issue: str, kind: str = "") -> dict:
     """One failure, from anywhere: a connection that fails, data that will not load, a job that died. Never raises,
     never reaches a client. {"passed": bool, "why": str}."""
     try:
         if getattr(_busy, "on", False):
             return {"passed": False, "why": "inside his own work"}
-        kind = label(source, issue)
+        kind = label(source, issue, kind)
         if kind == "not_his":
-            return {"passed": False, "why": "his own or an audit trail"}
+            return {"passed": False, "why": "his own or an audit trail", "as": kind}
+        if kind == "business":
+            return {"passed": False, "why": "a business event: the owner's, never his pipeline", "as": kind}
         found = re.search(r"\bclient (\d+)\b", str(issue))
         client_id = int(found.group(1)) if found else None
         agent = owner_of(source)
@@ -215,6 +253,7 @@ def _queue(client_id, params: dict) -> dict:
     state["queue"].append({"request_id": current.get("id"), "agent": requester, "client_id": client_id or None,
                            "what": what[:WHAT_MAX], "at": _now().isoformat(),
                            **({"unclassified": True} if what.startswith(UNCLASSIFIED) else {})})
+    _count(state, "queued_unclassified" if what.startswith(UNCLASSIFIED) else "queued_fault")
     _write(state)
     return {"waiting": True}
 
@@ -345,6 +384,7 @@ def sweep() -> dict:
     at = next((i for i, q in enumerate(state["queue"]) if not q.get("unclassified")), 0)
     item = state["queue"].pop(at)
     state["runs"].append(_now().isoformat())
+    _count(state, "run_unclassified" if item.get("unclassified") else "run_fault")
     _write(state)
     try:
         _work(item)

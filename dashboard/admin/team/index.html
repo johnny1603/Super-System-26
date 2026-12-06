@@ -48,6 +48,7 @@ ul { list-style:none; } li { margin-top:6px; }
   <div class="card">
     <h2>איציק ושינויי קוד</h2>
     <div id="autonomy" class="muted">טוען…</div>
+    <div id="alertsToItzik" class="muted" style="margin-top:8px;"></div>
   </div>
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -125,6 +126,14 @@ async function load() {
   const data = (await res.json()).data || {};
   drawRequests(document.getElementById("requests"), data.requests || []);
   drawTeam(document.getElementById("team"), data.team || {});
+  const days = data.alerts_to_itzik || {};
+  const lines = Object.keys(days).sort().reverse().slice(0, 7).map(day => {
+    const d = days[day];
+    return day + ": נכנסו לתור " + (d.queued_fault || 0) + " תקלות ו-" + (d.queued_unclassified || 0) + " לא מסווגות; ריצות: "
+      + (d.run_fault || 0) + " על תקלות, " + (d.run_unclassified || 0) + " על לא מסווגות";
+  });
+  document.getElementById("alertsToItzik").textContent = lines.length
+    ? "התראות שהגיעו לאיציק (התראות עסקיות לא נכנסות): " + lines.join(" · ") : "עדיין לא נרשמה התראה שהגיעה לאיציק.";
   document.getElementById("autonomy").textContent = data.itzik_ships_without_owner
     ? "פועל: איציק מתקן קוד ופורס בלי קוד אישור ממך, ומדווח אחרי. מחיקת נתונים, מפתחות ופריסה שנכשלה - תמיד מחכים לך."
     : "כבוי: איציק חוקר ומכין את התיקון, והפריסה מחכה לקוד האישור שלך כמו תמיד. להפעלה: bash scripts/set_itzik_autonomy.sh on";

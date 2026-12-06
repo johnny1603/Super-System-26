@@ -31,6 +31,7 @@ new -> contacted -> qualified -> won | lost. Stored, not derived: unlike
 `leads.dropped_off`, these reflect a human decision the client made about a
 real person, so there is nothing to compute them from.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -188,9 +189,9 @@ def capture_lead(client_id: int, payload: dict, source: str = "website_form") ->
     try:
         if _captured_today(client_id) >= MAX_LEADS_PER_DAY:
             agent_alert(AGENT_NAME, [
-                f"client {client_id}: lead capture hit the daily cap "
+                broken(f"client {client_id}: lead capture hit the daily cap "
                 f"({MAX_LEADS_PER_DAY}) - further submissions today are being "
-                f"DROPPED. Check for a form loop or a scripted flood."])
+                f"DROPPED. Check for a form loop or a scripted flood.")])
             return {"stored": False, "id": None, "reason": "daily_cap"}
 
         row = _insert_lead(client_id, base_row, _attribution_fields(payload))

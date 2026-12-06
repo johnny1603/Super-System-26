@@ -9070,8 +9070,10 @@ def operator_work_requests(request: Request, client_id: int = None, limit: int =
     # the admin page /admin/team/ (the admin session)
     _operator_admin(request)
     from core import operator_changes, work_requests
+    from core import technical_escalation
     return {"success": True, "data": {"requests": work_requests.listing(client_id, limit), "team": work_requests.domains(),
-                                      "itzik_ships_without_owner": operator_changes.autonomy_enabled()}}
+                                      "itzik_ships_without_owner": operator_changes.autonomy_enabled(),
+                                      "alerts_to_itzik": technical_escalation.counts()}}
 
 @app.get("/api/work-requests/sweep", dependencies=_admin_only)
 def work_requests_sweep():

@@ -35,6 +35,7 @@ client's own capture endpoint automatically at provision time (see the
 snippet. That is the only supported install path for a site of ours; the
 manual snippet survives only for sites we don't manage.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import json
 import os
 import re
@@ -614,14 +615,14 @@ def request_migration(client_id: int) -> dict:
                       'תוך יום עסקים. בינתיים אין שום דבר שצריך לעשות, והאתר הקיים '
                       'שלכם ממשיך לעבוד כרגיל.')
     agent_alert(AGENT_NAME, [
-        f"client {client_id} requested a WordPress MIGRATION of {site_url} "
+        business(f"client {client_id} requested a WordPress MIGRATION of {site_url} "
         f"(detection confidence: {assessment.get('confidence')}). "
         f"MANUAL RUNBOOK — this is not automated: (1) provision the destination site "
         f"via POST /api/website/provision if one doesn't exist yet; (2) in the InstaWP "
         f"dashboard run InstaMigrate, entering {site_url} as source and authorising with "
         f"the client's WP admin login, then the destination site and authorise; "
         f"(3) confirm the migrated copy with the client BEFORE any DNS change. "
-        f"Note the destination is permanently overwritten. See .claude/skills/website/SKILL.md."])
+        f"Note the destination is permanently overwritten. See .claude/skills/website/SKILL.md.")])
     return {"success": True, "status": "requested", "site_url": site_url}
 
 

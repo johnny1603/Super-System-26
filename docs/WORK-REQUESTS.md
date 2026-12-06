@@ -98,3 +98,15 @@ whether anything is broken, and is worked after the recognised faults. Only his 
 out, by SOURCE (`NOT_HIS`) - never by wording. Caps: `FAULTS_PER_HOUR` and `UNCLASSIFIED_PER_HOUR` per instance; what a
 cap held back is printed with a count (and is in the alerts table like every alert). The daily cap on his runs is
 unchanged, so on a noisy day unclassified alerts wait in the queue (last `QUEUE_MAX` kept).
+
+**Three buckets, and the SOURCE decides (2026-12-07, `core/alert_kinds.py`).** `business` = a business event: its call
+site wraps the line in `business(...)`, or its source is in `technical_escalation.BUSINESS_SOURCES`. It never enters
+the operator's pipeline whatever words it contains (a client's failed card payment is a business event); it stays the
+owner's, in the alerts table as before. `fault` = the call site wrapped it in `broken(...)` (a failure inside a
+business flow: dropped leads, a brief-approval line that was not posted) or nothing was declared and the wording says
+something broke. `unclassified` = nothing declared, not a business source, wording not recognised. A new alert that
+is a business event must be wrapped at its call site - unwrapped, it is labelled by its wording. What entered his
+queue and what his runs went to is counted per day by label (`counts()`, shown on `/admin/team/`).
+Known gap: an alert raised with `master_agent.alert` directly (not through `agent_base.agent_alert`) never reaches
+this pipeline at all, in any bucket - the PayPal webhook, the branding page's buying signals, governance and the
+manager's promise tracker are raised that way.

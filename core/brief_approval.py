@@ -19,6 +19,7 @@ work is never blocked on it.
 characterisation is done and a brief exists, the client is asked ONCE — one line
 in the manager's chat, and the approval block on the branding page.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 from datetime import datetime, timezone
 
 from core import brand_brief
@@ -195,8 +196,8 @@ def approve_on_behalf(client_id: int, name: str = "") -> dict:
     who = " ".join(str(name or "").split())[:30]
     brand_brief.approve(client_id, by=f"owner:{who}" if who else "owner", grant="owner_on_behalf")
     try:
-        _alert([f"client {client_id}: the brand brief was approved ON THE CLIENT'S BEHALF by {who or 'the owner'} after "
-                f"{rule['silent_hours']} hours of silence. The client's branding page says so. The client can still change it."])
+        _alert([business(f"client {client_id}: the brand brief was approved ON THE CLIENT'S BEHALF by {who or 'the owner'} after "
+                f"{rule['silent_hours']} hours of silence. The client's branding page says so. The client can still change it.")])
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: on-behalf approval not alerted ({type(e).__name__})")
     return state(client_id)
@@ -214,8 +215,8 @@ def present(client_id: int) -> bool:
     try:
         _post_chat(client_id, pick(TEXT["chat"], _lang(client_id)))
     except Exception as e:
-        _alert([f"client {client_id}: the brand brief is waiting for the client's approval on the branding page, but the chat "
-                f"line asking for it was not posted ({type(e).__name__})."])
+        _alert([broken(f"client {client_id}: the brand brief is waiting for the client's approval on the branding page, but the chat "
+                f"line asking for it was not posted ({type(e).__name__}).")])
     return True
 
 

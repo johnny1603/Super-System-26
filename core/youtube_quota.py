@@ -32,6 +32,7 @@ The counter FAILS OPEN (api_call_counters returns 0 when the database is
 down): on such a day nothing is counted, the alert does not fire and the page
 says the tally is unknown.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 from datetime import datetime, timedelta, timezone
 
 SERVICE_NAME = "youtube_quota"
@@ -136,7 +137,7 @@ def after_call(bucket: str, count: int, alert=None):
             return
         if alert is None:
             from core.agent_base import agent_alert
-            alert = lambda text: agent_alert(SERVICE_NAME, [text])      # noqa: E731
+            alert = lambda text: agent_alert(SERVICE_NAME, [business(text)])      # noqa: E731
         alert(f"YouTube {LABEL[bucket]} on {pacific_day()} (Pacific): half of the daily limit is used ({half} of "
               f"{cap}; the limit is shared by all clients). Remaining calls and the live count: /admin/connections/. "
               f"Raising the limit needs the YouTube API compliance audit.")

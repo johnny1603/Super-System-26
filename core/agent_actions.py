@@ -33,6 +33,7 @@ Control Room: proposed from the client chat they become a staff request
 what happens next). "admin_proposable": a client action the Control Room
 chat may also propose — staff then approve it there.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import json
 import re
 import time
@@ -3660,8 +3661,8 @@ def open_team_request(client_id: int, persona: str, topic: str, request: str, or
     row = rows[0]
     _log(f"client {client_id}: team request opened ({params['topic']}) from {origin}/{persona}",
          client_id=client_id, proposal=row.get("id"), action="team_request")
-    _alert(f"client {client_id}: team request ({params['topic']}) — \"{params['request'][:300]}\" — "
-           f"handle it and mark it handled in the Control Room (request {row.get('id')})")
+    _alert(business(f"client {client_id}: team request ({params['topic']}) — \"{params['request'][:300]}\" — "
+           f"handle it and mark it handled in the Control Room (request {row.get('id')})"))
     _forget_state(client_id)
     return {"card": card(row, "client", lang), "status": "awaiting_staff", "already": False}
 

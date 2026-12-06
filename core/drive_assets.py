@@ -47,6 +47,7 @@ moved is marked "missing" and skipped (verify_usable / mark_missing).
 Storage: app_settings `drive_assets:<client_id>` (+ a lease row
 `drive_assets_lock:<client_id>`); cleared with the client.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import base64
 import io
 import re
@@ -576,7 +577,7 @@ def _cap_reached(client_id: int, state: dict, conns: list, hidden: set):
         cap["request_already_open"] = bool(opened.get("already"))
     except Exception as e:
         cap["request_error"] = type(e).__name__
-    _alert([f"client {client_id}: {text}"])
+    _alert([business(f"client {client_id}: {text}")])
     state["cap"] = cap
     _log(f"client {client_id}: free cap reached ({limit}); {q['remaining']} left, quote ${q['quote_usd']}")
 

@@ -25,6 +25,7 @@ a proposal. Changed HERE only.
 
 The day is the server's date (UTC on Cloud Run).
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import time
 
 SERVICE_NAME = "dataforseo_budget"
@@ -235,8 +236,8 @@ def note_balance(usd, now: float = None) -> dict:
         value = {"usd": usd, "at": datetime.now(timezone.utc).isoformat(), "read_at": now or time.time(),
                  "alerted": bool(before.get("alerted")) and low}
         if low and not value["alerted"]:
-            _alert(f"DataForSEO balance is ${usd:.2f} — below the ${BALANCE_ALERT_USD:.2f} line. Paid calls stop by themselves "
-                   f"when it reaches zero; top it up in the DataForSEO account.")
+            _alert(business(f"DataForSEO balance is ${usd:.2f} — below the ${BALANCE_ALERT_USD:.2f} line. Paid calls stop by themselves "
+                   f"when it reaches zero; top it up in the DataForSEO account."))
             value["alerted"] = True
         _write(BALANCE_KEY, value)
         return value

@@ -12,6 +12,7 @@ Two parts, both must pass:
 A failed review BLOCKS release and alerts the owner with the reasons. A review that could not run is a failed
 review: nothing reaches a client unreviewed. This module produces nothing and changes nothing in the work.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import json
 import os
 from datetime import datetime, timezone
@@ -261,8 +262,8 @@ def review(kind: str, client_id: int, research: dict = None, audit: dict = None)
             reasons.append({"check": "review_failed", "reason": f"the reviewer could not be asked ({type(e).__name__})"})
     out = {"passed": not reasons, "reasons": reasons, "reviewer": REVIEWER, "kind": kind, "at": at, "at_israel": seo_audit.israel_time(at)}
     if reasons:
-        _alert(f"client {client_id}: the SEO {kind} did not pass review and is NOT released. "
-               + "; ".join(r["reason"] for r in reasons[:8]))
+        _alert(business(f"client {client_id}: the SEO {kind} did not pass review and is NOT released. "
+               + "; ".join(r["reason"] for r in reasons[:8])))
     return out
 
 
@@ -492,7 +493,7 @@ def _review_work(kind: str, client_id: int, work: dict, find, alert: bool) -> di
             reasons.append({"check": "review_failed", "reason": f"the reviewer could not be asked ({type(e).__name__})"})
     out = {"passed": not reasons, "reasons": reasons, "reviewer": REVIEWER, "kind": kind, "at": at, "at_israel": seo_audit.israel_time(at)}
     if reasons and alert:
-        _alert(f"client {client_id}: the SEO {kind} did not pass review and is NOT released. " + "; ".join(r["reason"] for r in reasons[:8]))
+        _alert(business(f"client {client_id}: the SEO {kind} did not pass review and is NOT released. " + "; ".join(r["reason"] for r in reasons[:8])))
     return out
 
 

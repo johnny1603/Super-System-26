@@ -36,6 +36,7 @@ Storage: everything lives under the client's existing media Drive root
 character images (appProperties uallak_character = own_photo | generated),
 finished videos land in `videos/avatar/`.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import json
 import os
 from datetime import datetime, timezone
@@ -548,8 +549,8 @@ def generate_avatar_video(client_id: int, script_text: str = "", avatar_id: str 
                            "(this add-on is never part of standard management)"]}
     usage = get_monthly_usage(client_id)
     if usage["minutes_remaining"] is not None and usage["minutes_remaining"] <= 0:
-        agent_alert(AGENT_NAME, [f"client {client_id}: avatar tier '{tier['id']}' minutes exhausted "
-                                 f"({usage['minutes_used']}/{usage['minutes_cap']}) - upsell moment"])
+        agent_alert(AGENT_NAME, [business(f"client {client_id}: avatar tier '{tier['id']}' minutes exhausted "
+                                 f"({usage['minutes_used']}/{usage['minutes_cap']}) - upsell moment")])
         return {"success": False, "code": "minutes_cap", "errors": [
             f"monthly minutes cap reached ({usage['minutes_used']}/{usage['minutes_cap']} min) - "
             f"generation blocked until next month or a tier upgrade"]}

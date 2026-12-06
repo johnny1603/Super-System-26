@@ -28,6 +28,7 @@ ONE store per client: app_settings `google_page:{client_id}` = {"strategy":
 (`_orders`, `_activity`, `_daily`, `_per_campaign`, `_budget`) are the only
 doors to other modules, so tests replace them and touch no database.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import hashlib
 import json
 import uuid
@@ -856,8 +857,8 @@ def flag(client_id: int, campaign: str, term: str, reason: str) -> dict:
         _write(client_id, kept)
     except Exception as e:
         raise PageError("storage", type(e).__name__)
-    _alert([f"client {client_id}: the client flagged the search phrase \"{term[:80]}\" on the Google page — \"{reason[:200]}\". "
-            f"It waits for the strategy to be rewritten (write_google_strategy), which decides it."])
+    _alert([business(f"client {client_id}: the client flagged the search phrase \"{term[:80]}\" on the Google page — \"{reason[:200]}\". "
+            f"It waits for the strategy to be rewritten (write_google_strategy), which decides it.")])
     return row
 
 
@@ -1111,13 +1112,13 @@ def write_strategy(client_id: int, lang: str = "he", reason: str = "", call=None
     kept["excluded"] = ((kept.get("excluded") or []) + removed)[-200:]
     _write(client_id, kept)
     if added:
-        _alert([f"client {client_id}: Yoav decided to ADD {len(added)} search phrase(s) from what people actually searched — "
+        _alert([business(f"client {client_id}: Yoav decided to ADD {len(added)} search phrase(s) from what people actually searched — "
                 + "; ".join(f"\"{r['text'][:60]}\"" for r in added)
-                + ". Nothing was changed in the Google account: add them there, the page says it is not done yet."])
+                + ". Nothing was changed in the Google account: add them there, the page says it is not done yet.")])
     if removed:
-        _alert([f"client {client_id}: Yoav decided to EXCLUDE {len(removed)} search phrase(s) (client notes and search-terms waste) — "
+        _alert([business(f"client {client_id}: Yoav decided to EXCLUDE {len(removed)} search phrase(s) (client notes and search-terms waste) — "
                 + "; ".join(f"\"{r['text'][:60]}\"" for r in removed)
-                + ". Nothing was changed in the Google account: apply it there, the page says it is not done yet."])
+                + ". Nothing was changed in the Google account: apply it there, the page says it is not done yet.")])
     return {"version": version["n"], "decided": len(cleaned["decisions"]), "removed": len(removed), "explained": len(cleaned["terms"]),
             "to_add": len(added), "term_decisions": len(cleaned.get("term_decisions") or [])}
 

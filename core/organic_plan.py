@@ -29,6 +29,7 @@ Only then may the 3-month goals card (`agree_quarter_goals`) be offered with
 the organic track; its click starts the clock and captures the dated
 BASELINE (core/quarter_goals.capture_baseline).
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import json
 import math
 import re
@@ -241,8 +242,8 @@ def audit_gate(client_id: int, lang: str) -> str:
         # not sent and nothing in flight: it is the owner's to start
         try:
             from core.agent_base import agent_alert
-            agent_alert(SERVICE_NAME, [f"client {client_id}: the organic plan waits for the SEO audit — run it "
-                                       f"(scripts/seo_audit_run.sh {client_id}); no target is proposed before it"])
+            agent_alert(SERVICE_NAME, [business(f"client {client_id}: the organic plan waits for the SEO audit — run it "
+                                       f"(scripts/seo_audit_run.sh {client_id}); no target is proposed before it")])
         except Exception:
             pass
     # sent and still collecting, or waiting for the owner: the client reads the same calm line, never a half report

@@ -13,6 +13,7 @@ has settled it is switched to automatic from the admin page, no code change.
 Stores: `domain_key:<client_id>` (cleared with the client) and the one global
 `domain_settings` row.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import re
 from datetime import datetime, timezone
 
@@ -202,10 +203,10 @@ def propose_due() -> dict:
             where = key["domain"] + " / " + key["country"] + (" / " + key["city"] if key["city"] else "")
             if rec["status"] == "approved":
                 research(client_id)
-                _alert([f"client {client_id}: filed automatically under {where} (domain layer, automatic setting on)."])
+                _alert([business(f"client {client_id}: filed automatically under {where} (domain layer, automatic setting on).")])
             else:
-                _alert([f"client {client_id}: proposed trade and place {where}. Nothing uses it until you approve or "
-                        f"correct it on /admin/connections/ (the domain layer card)."])
+                _alert([business(f"client {client_id}: proposed trade and place {where}. Nothing uses it until you approve or "
+                        f"correct it on /admin/connections/ (the domain layer card).")])
         except Exception as e:
             errors += 1
             print(f"[{SERVICE_NAME}] client {client_id}: key not proposed ({type(e).__name__})")

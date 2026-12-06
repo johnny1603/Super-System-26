@@ -63,6 +63,7 @@ else above stands. A handoff to a person is a TRACKED team request
 (agent_actions.open_team_request: a Control Room item + a card with its
 status + one fixed sentence on what happens and when), never just an alert.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import json
 import os
 import re
@@ -1613,10 +1614,10 @@ def _build_upgrade_proposal(client_id: int, client: dict, lead: dict,
                  {"request": upgrade_request},
                  {"packages": [{"name": p.get("name"), "monthly": p.get("monthly_management_total"),
                                 "setup": p.get("setup_fee_total")} for p in packages]})
-    agent_alert(AGENT_NAME, [f"client {client_id} got an in-chat UPGRADE proposal "
+    agent_alert(AGENT_NAME, [business(f"client {client_id} got an in-chat UPGRADE proposal "
                              f"({upgrade_request}) — follow up to close and adjust billing. WHEN IT IS CLOSED, tick "
                              "the service on the client's card in admin (services in the package): until then the "
-                             "system treats it as NOT in the package and refuses to serve it"])
+                             "system treats it as NOT in the package and refuses to serve it")])
     from core import client_language
     return _format_proposal_reply(proposal, client_language.of(client_id))
 

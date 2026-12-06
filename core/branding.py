@@ -31,6 +31,7 @@ Storage: two app_settings rows per client — `branding:<id>` (attempts,
 approval, quote) and `brand_kit:<id>` (the kit). No migration. Both prefixes
 are cleared by client_deletion and covered by deletion_guard.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 import math
 import re
 from datetime import datetime, timezone
@@ -647,8 +648,8 @@ def request_designer(client_id: int) -> bool:
     if first:
         value["designer_requested"] = _now()
         _save(client_id, value)
-        _alert([f"client {client_id}: asked to design the logo with the human designer "
-                                   "(branding). Contact them; the price is given by a person, before any work."])
+        _alert([business(f"client {client_id}: asked to design the logo with the human designer "
+                                   "(branding). Contact them; the price is given by a person, before any work.")])
     return first
 
 
@@ -694,10 +695,10 @@ def approve_quote(client_id: int) -> dict:
     current["approved_at"] = _now()
     value["quote"] = current
     _save(client_id, value)
-    _alert([f"client {client_id}: APPROVED the branding production quote — "
+    _alert([business(f"client {client_id}: APPROVED the branding production quote — "
                                f"{current.get('total_ils')} ILS for "
                                f"{', '.join(i['item'] for i in current.get('items') or [])}. "
-                               "Send the payment request and start production once it is paid."])
+                               "Send the payment request and start production once it is paid.")])
     return current
 
 

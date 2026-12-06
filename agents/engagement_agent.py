@@ -42,6 +42,7 @@ team — v1 fulfillment is human; agents pick approved work up as their
 execution surfaces grow. Future client-facing AI avatars will reuse this
 same suggestion/approval pipe — don't fold approval UX into chat replies.
 """
+from core.alert_kinds import broken, business  # noqa: F401
 from core import vendor_names
 import json
 import os
@@ -147,8 +148,8 @@ def decide_suggestion(client_id: int, suggestion_id: int, decision: str, backgro
                  {"suggestion_id": suggestion_id, "title": suggestion.get("title", "")}, {})
     if decision == "approved":
         outcome = _dispatch_approved(client_id, suggestion, background_tasks)
-        agent_alert(AGENT_NAME, [f"client {client_id} APPROVED suggestion "
-                                 f"'{suggestion.get('title', '')}' (#{suggestion_id}) — {outcome}"])
+        agent_alert(AGENT_NAME, [business(f"client {client_id} APPROVED suggestion "
+                                 f"'{suggestion.get('title', '')}' (#{suggestion_id}) — {outcome}")])
     return {"success": True, "id": suggestion_id, "status": decision}
 
 
@@ -782,8 +783,8 @@ def store_feedback(client_id: int, message: str, rating=None,
     from agents.client_agent import log_activity
     log_activity(client_id, AGENT_NAME, "feedback_received",
                  {"rating": rating, "chars": len(text)}, {})
-    agent_alert(AGENT_NAME, [f"client {client_id} left platform feedback"
-                             f"{f' (rating {rating}/5)' if rating else ''}: {text[:300]}"])
+    agent_alert(AGENT_NAME, [business(f"client {client_id} left platform feedback"
+                             f"{f' (rating {rating}/5)' if rating else ''}: {text[:300]}")])
     return {"success": True, "id": (row.data or [{}])[0].get("id")}
 
 
@@ -850,8 +851,8 @@ def notify_payment_failure(client_id: int, event_type: str) -> dict:
         return {"success": True, "skipped": "already notified today"}
 
     # The team hears about it too — a failing charge often ends in churn
-    agent_alert(AGENT_NAME, [f"client {client_id}: PayPal payment failure "
-                             f"({event_type}) — lost-sale moment, follow up"])
+    agent_alert(AGENT_NAME, [business(f"client {client_id}: PayPal payment failure "
+                             f"({event_type}) — lost-sale moment, follow up")])
     from core import client_language
     result = notify_client_urgent(client_id, PAYMENT_FAILURE_MESSAGE[client_language.of(client_id)])
     log_activity(client_id, AGENT_NAME, "payment_failure_notified",
