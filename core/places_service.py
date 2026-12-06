@@ -141,12 +141,45 @@ def _paid(client_id: int, endpoint: str, fields, send, admin_view: bool = False,
     return response.json()
 
 
-def search_text(client_id: int, query: str, center: dict = None, radius_m: int = None,
-                fields=DISCOVERY_FIELDS, language: str = "he", feature: str = None) -> list:
-    body = {"textQuery": query[:200], "languageCode": language, "regionCode": "IL",
-            "pageSize": MAX_RESULTS}
+def text_search_body(query: str, language: str = "he", center: dict = None, radius_m: int = None,
+                     region: str = "IL", service_area: bool = False) -> dict:
+    """THE body of a Text Search request - search_text sends exactly this, and the owner's trace shows exactly this.
+    Every search of ours names the language (he) and the region (IL). `service_area` adds Google's documented
+    `includePureServiceAreaBusinesses` (businesses with no address shown, left out by default) - used ONLY by the
+    trace until a live run shows what it changes. Empty `language` / `region` leave the key out (the trace's comparison)."""
+    body = {"textQuery": query[:200]}
+    if language:
+        body["languageCode"] = language
+    if region:
+        body["regionCode"] = region
+    body["pageSize"] = MAX_RESULTS
     if center and radius_m:
         body["locationBias"] = {"circle": {"center": center, "radius": float(min(radius_m, MAX_RADIUS_M))}}
+    if service_area:
+        body["includePureServiceAreaBusinesses"] = True
+    return body
+
+
+def search_text_trace(client_id: int, body: dict, fields, feature: str = None) -> dict:
+    """ONE Text Search with what was sent and what came back, AS IS, for the owner's eyes (scripts/reviews_trace.sh).
+    Same daily brake and cost record as any request. The key is never part of what is returned; nothing is stored."""
+    from core import gmail_agent_plan as plan
+    from core.cost_tracker import record_cost
+    mask = ",".join(f"places.{f}" for f in fields)
+    sku = sku_for("text_search", mask.split(","))
+    nis, usd = request_cost(sku)
+    plan.take_places_request(client_id, admin_view=True)
+    response = _post("places:searchText", body, mask)
+    if response.status_code == 200:
+        record_cost("places_api", nis, client_id, {"sku": sku, "endpoint": "text_search",
+                                                    "feature": feature or plan.ADMIN_FEATURE}, usd=usd)
+    return {"url": f"{BASE}/places:searchText", "field_mask": mask, "body": body, "http_status": response.status_code,
+            "raw_response": (response.text or "")[:8000], "sku": sku, "list_price_usd": usd}
+
+
+def search_text(client_id: int, query: str, center: dict = None, radius_m: int = None,
+                fields=DISCOVERY_FIELDS, language: str = "he", feature: str = None) -> list:
+    body = text_search_body(query, language, center, radius_m)
     data = _paid(client_id, "text_search", [f"places.{f}" for f in fields],
                  lambda mask: _post("places:searchText", body, mask), feature=feature)
     return data.get("places") or []

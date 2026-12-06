@@ -213,6 +213,39 @@ def check(client_id: int, query: str = "") -> dict:
             "kept": remembered(client_id), "site_on_file": domain(_site_safe(client_id))}
 
 
+TRACE_FIELDS = ("id", "displayName", "formattedAddress")
+
+
+def trace(client_id: int, query: str = "") -> dict:
+    """scripts/reviews_trace.sh: is an empty search OUR request or Google's answer? The name is searched four ways and
+    each request body and raw answer is returned as it was: (1) exactly what `read` sends (ids only); (2) the same
+    body, asking for names too; (3) WITHOUT the region and the language; (4) with businesses that show no address.
+    Nothing is stored - not even the place id - and nothing reaches the client. Never raises."""
+    from core import places_service as ps
+    client_id = int(client_id)
+    if not enabled():
+        return {"available": False, "why": "no_key"}
+    try:
+        name = " ".join(str(query or _client(client_id).get("business_name") or "").split())
+    except Exception as e:
+        return {"available": False, "why": "failed", "detail": f"{type(e).__name__}: {str(e)[:200]}"}
+    if not name:
+        return {"available": False, "why": "no_name"}
+    sent = ps.text_search_body(name)
+    variants = (("as_sent_today", sent, ("id",)),
+                ("as_sent_today_with_names", sent, TRACE_FIELDS),
+                ("without_region_and_language", ps.text_search_body(name, language="", region=""), TRACE_FIELDS),
+                ("with_businesses_that_show_no_address", ps.text_search_body(name, service_area=True), TRACE_FIELDS))
+    runs = []
+    for label, body, fields in variants:
+        try:
+            runs.append(dict(ps.search_text_trace(client_id, body, fields, feature=FEATURE), variant=label))
+        except Exception as e:
+            runs.append({"variant": label, "body": body, "error": f"{type(e).__name__}: {str(e)[:300]}"})
+    return {"available": True, "searched_for": name, "site_on_file": domain(_site_safe(client_id)),
+            "we_send": {"regionCode": sent.get("regionCode"), "languageCode": sent.get("languageCode")}, "runs": runs}
+
+
 def _site_safe(client_id: int) -> str:
     try:
         return _site(client_id)

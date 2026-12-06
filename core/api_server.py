@@ -9082,6 +9082,13 @@ def admin_reviews_check(req: ReviewsCheckRequest):
     from core import google_reviews
     return {"success": True, "data": google_reviews.check(int(req.client_id), query=str(req.query or "")[:200])}
 
+@app.post("/api/admin/reviews/trace", dependencies=[Depends(_require_admin_key)])
+def admin_reviews_trace(req: ReviewsCheckRequest):
+    # scripts/reviews_trace.sh: the exact Text Search bodies we send for this client's business and the raw answers,
+    # four ways (core/google_reviews.trace). Nothing is stored. One request is free on the price list, three are not.
+    from core import google_reviews
+    return {"success": True, "data": google_reviews.trace(int(req.client_id), query=str(req.query or "")[:200])}
+
 
 # ─── Voice for the CLIENT agents (core/voice_agents.open_for: per client, default client 27 only) ───
 # Never trust a client id or an agent named by the page: the client is the SESSION's, and which agent speaks in a

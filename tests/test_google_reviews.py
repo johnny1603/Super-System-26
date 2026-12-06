@@ -63,6 +63,96 @@ class Base(unittest.TestCase):
             setattr(gr, name, value)
 
 
+class TheSearchWeSend(unittest.TestCase):
+    """An empty search is ours to rule out first: what we send is one function, and the owner can see it and the answer."""
+
+    def setUp(self):
+        self.saved = (ps._post, ps.request_cost, gr.enabled, gr._client, gr._site)
+        self.sent, self.costs = [], []
+        outer = self
+
+        class Answer:
+            status_code = 200
+            text = '{"places": [{"id": "X"}]}'
+
+        def post(path, body, mask):
+            outer.sent.append((path, dict(body), mask))
+            return Answer()
+
+        ps._post = post
+        ps.request_cost = lambda sku: (0.1, 0.032)
+        plan = types.ModuleType("core.gmail_agent_plan")
+        plan.take_places_request = lambda cid, admin_view=False: None
+        plan.ADMIN_FEATURE, plan.FEATURE = "admin", "gmail_agent"
+        costs = types.ModuleType("core.cost_tracker")
+        costs.record_cost = lambda *a, **k: outer.costs.append((a, k))
+        self.modules = {n: sys.modules.get(n) for n in ("core.gmail_agent_plan", "core.cost_tracker")}
+        sys.modules["core.gmail_agent_plan"], sys.modules["core.cost_tracker"] = plan, costs
+        gr.enabled = lambda: True
+        gr._client = lambda cid: {"business_name": "  שין   סקאי "}
+        gr._site = lambda cid: "https://shin-sekai.co.il"
+
+    def tearDown(self):
+        ps._post, ps.request_cost, gr.enabled, gr._client, gr._site = self.saved
+        for name, module in self.modules.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+    def test_every_search_names_the_region_and_the_language(self):
+        body = ps.text_search_body("שין סקאי")
+        self.assertEqual(body, {"textQuery": "שין סקאי", "languageCode": "he", "regionCode": "IL", "pageSize": ps.MAX_RESULTS})
+        src = open(ps.__file__, encoding="utf-8").read()
+        search = src.split("def search_text(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("body = text_search_body(query, language, center, radius_m)", search)   # the one body, not a second copy
+        self.assertNotIn("includePureServiceAreaBusinesses", search)                         # the trace only, until run live
+
+    def test_the_trace_shows_each_body_and_each_raw_answer_and_stores_nothing(self):
+        stored = []
+        saved_write, gr._setting_write = gr._setting_write, lambda key, value: stored.append(key)
+        try:
+            got = gr.trace(27)
+        finally:
+            gr._setting_write = saved_write
+        self.assertEqual(got["searched_for"], "שין סקאי")
+        self.assertEqual(got["we_send"], {"regionCode": "IL", "languageCode": "he"})
+        runs = {r["variant"]: r for r in got["runs"]}
+        self.assertEqual(list(runs), ["as_sent_today", "as_sent_today_with_names", "without_region_and_language",
+                                      "with_businesses_that_show_no_address"])
+        exact = runs["as_sent_today"]
+        self.assertEqual(exact["body"], ps.text_search_body("שין סקאי"))               # what read() sends, to the letter
+        self.assertEqual(exact["field_mask"], "places.id")
+        self.assertEqual(exact["raw_response"], '{"places": [{"id": "X"}]}')           # as it came back
+        self.assertEqual(exact["url"], "https://places.googleapis.com/v1/places:searchText")
+        bare = runs["without_region_and_language"]["body"]
+        self.assertNotIn("regionCode", bare)
+        self.assertNotIn("languageCode", bare)
+        self.assertIs(runs["with_businesses_that_show_no_address"]["body"]["includePureServiceAreaBusinesses"], True)
+        self.assertEqual(len(self.sent), 4)
+        self.assertEqual(len(self.costs), 4)                                           # metered like any request
+        self.assertEqual(stored, [])                                                   # not even the place id
+        self.assertNotIn("Api-Key", str(got))
+        self.assertNotIn("key", " ".join(k.lower() for r in got["runs"] for k in r))   # no key in what is returned
+
+    def test_a_failed_request_is_shown_not_raised(self):
+        def boom(path, body, mask):
+            raise RuntimeError("down")
+        ps._post = boom
+        got = gr.trace(27, query="Shin Sekai Tel Aviv")
+        self.assertEqual(got["searched_for"], "Shin Sekai Tel Aviv")
+        self.assertTrue(all("RuntimeError: down" in r["error"] for r in got["runs"]))
+
+    def test_the_route_is_the_admin_keys_and_the_script_reads_the_key_one_way(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        server = open(os.path.join(root, "core", "api_server.py"), encoding="utf-8").read()
+        self.assertIn('@app.post("/api/admin/reviews/trace", dependencies=[Depends(_require_admin_key)])', server)
+        script = open(os.path.join(root, "scripts", "reviews_trace.sh"), encoding="utf-8", newline="").read()
+        self.assertNotIn("\r", script)
+        self.assertIn("load_admin_key", script)
+        self.assertIn("/api/admin/reviews/trace", script)
+
+
 class Finding(Base):
     def test_the_place_is_the_one_that_names_the_clients_site(self):
         got = gr.read(27)
