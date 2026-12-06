@@ -32,7 +32,7 @@
   const WORKSPACE = '/admin/operator/';
   // The build of THIS file. Every admin page asks for /assets/itzik-chat.js?v=<BUILD> (tests keep them equal), so a
   // copy kept anywhere between the server and the screen is never the one that runs; the window shows it on hover.
-  const BUILD = '20261206b';
+  const BUILD = '20261206c';
   const SIZE_KEY = 'itzik_size';             // localStorage: the window's size, as he dragged it
   const TZ = 'Asia/Jerusalem';
   const SEEN_KEY = 'itzik_seen_at';          // localStorage: alerts older than this were seen
@@ -415,9 +415,18 @@
 .itz-titles { flex:1; min-width:0; }
 .itz-title { display:block; font-size:14px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .itz-sub { display:block; font-size:11px; color:var(--itz-green); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.itz-btn { min-width:30px; height:30px; padding:0 8px; border-radius:8px; background:var(--itz-bg2); border:1px solid var(--itz-border);
-  color:var(--itz-gray); cursor:pointer; font-size:12px; font-family:inherit; display:flex; align-items:center; justify-content:center;
-  flex-shrink:0; text-decoration:none; white-space:nowrap; }
+.itz-btn { min-width:34px; height:34px; padding:0 9px; border-radius:9px; background:var(--itz-bg2); border:1px solid var(--itz-border);
+  color:var(--itz-gray); cursor:pointer; font-size:15px; font-family:inherit; display:flex; align-items:center; justify-content:center;
+  flex-shrink:0; text-decoration:none; white-space:nowrap; gap:5px; }
+.itz-btn span { font-size:12px; font-weight:700; }
+/* TOP = managing the conversation (wraps under the name when the window is narrow). BOTTOM = talking to him. */
+.itz-head { flex-wrap:wrap; }
+.itz-head .itz-titles { min-width:110px; }
+.itz-input { flex-wrap:wrap; }
+.itz-input textarea { flex:1 1 100% !important; }
+.itz-input .itz-send { margin-inline-start:auto; }
+.itz-btn.itz-talk { height:38px; border-radius:19px; padding:0 13px; font-size:13px; }
+.itz-window .cw-input-area.recording .itz-talk { display:none; }
 .itz-btn:hover { border-color:var(--itz-accent); color:var(--itz-accent); }
 .itz-attention { padding:8px 12px; border-bottom:1px solid var(--itz-border); background:rgba(255,59,59,.07); font-size:12.5px; }
 .itz-attention[hidden] { display:none; }
@@ -467,8 +476,8 @@
 .itz-input { --border:var(--itz-border); --panel:var(--itz-bg); --panel-2:var(--itz-bg2); --accent:var(--itz-accent); --gray:var(--itz-gray); }
 .itz-voice { padding:6px 14px; border-bottom:1px solid var(--itz-border); background:rgba(255,76,31,.08); font-size:12.5px; }
 .itz-voice[hidden] { display:none; }
-.itz-speak { padding:2px 9px; border:1px solid var(--itz-border); border-radius:100px; background:var(--itz-bg); color:var(--itz-text);
-  cursor:pointer; font-family:inherit; font-size:11.5px; line-height:1.5; }
+.itz-speak { padding:5px 13px; border:1px solid var(--itz-border); border-radius:100px; background:var(--itz-bg); color:var(--itz-text);
+  cursor:pointer; font-family:inherit; font-size:13px; font-weight:700; line-height:1.4; }
 .itz-speak:hover, .itz-speak.playing { border-color:var(--itz-accent); color:var(--itz-accent); }
 .itz-speak:disabled { opacity:.45; cursor:default; }
 .itz-thinking { padding:0 14px 8px; color:var(--itz-gray); font-size:12.5px; }
@@ -512,15 +521,15 @@
     const titles = el('span', 'itz-titles'); titles.appendChild(el('span', 'itz-title', NAME));
     titles.appendChild(el('span', 'itz-sub', 'השותף הטכני שלך · רק אתה רואה אותו')); head.appendChild(titles);
     titles.title = 'גרסת החלון: ' + BUILD;
-    const ws = el('a', 'itz-btn', '📋'); ws.href = WORKSPACE; ws.title = 'הדף שלי: דוחות, יומן פעולות, אישורים וחזרה לאחור';
+    const ws = el('a', 'itz-btn', '📋 '); ws.appendChild(el('span', '', 'הדף שלי')); ws.href = WORKSPACE; ws.title = 'הדף שלי: דוחות, יומן פעולות, אישורים וחזרה לאחור';
     ws.setAttribute('aria-label', 'הדף שלי');
-    const dl = el('button', 'itz-btn', '⬇'); dl.type = 'button'; dl.title = 'הורדת השיחה כקובץ טקסט'; dl.setAttribute('aria-label', dl.title);
+    const dl = el('button', 'itz-btn', '⬇ '); dl.appendChild(el('span', '', 'הורדה')); dl.type = 'button'; dl.title = 'הורדת השיחה כקובץ טקסט'; dl.setAttribute('aria-label', dl.title);
     const min = el('button', 'itz-btn', '–'); min.type = 'button'; min.setAttribute('aria-label', 'מזעור');
-    const th = el('button', 'itz-btn', '🗂'); th.type = 'button'; th.title = 'שיחות: חדשה, ארכיון, מחיקה';
+    const th = el('button', 'itz-btn', '🗂 '); th.appendChild(el('span', '', 'שיחות')); th.type = 'button'; th.title = 'שיחות: חדשה, ארכיון, מחיקה';
     th.setAttribute('aria-label', 'שיחות'); th.setAttribute('aria-expanded', 'false');
     const talk = el('button', 'itz-btn itz-talk', TALK_OFF); talk.type = 'button'; talk.title = 'שיחה קולית עם ' + NAME;
     talk.setAttribute('aria-label', 'שיחה קולית עם ' + NAME);
-    head.appendChild(talk); head.appendChild(th); head.appendChild(dl); head.appendChild(ws); head.appendChild(min); win.appendChild(head);
+    head.appendChild(th); head.appendChild(dl); head.appendChild(ws); head.appendChild(min); win.appendChild(head);
     const voiceLine = el('div', 'itz-voice'); voiceLine.hidden = true; voiceLine.setAttribute('role', 'status'); win.appendChild(voiceLine);
     const threads = el('div', 'itz-threads'); threads.hidden = true; win.appendChild(threads);
     const attention = el('div', 'itz-attention'); attention.hidden = true; win.appendChild(attention);
@@ -533,7 +542,8 @@
     send.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
     const stop = el('button', 'itz-b stop', '⏹ עצור'); stop.type = 'button'; stop.hidden = true;
     stop.setAttribute('aria-label', 'לעצור את ' + NAME + ' אחרי הצעד הנוכחי');
-    input.appendChild(ta); input.appendChild(stop); input.appendChild(send); win.appendChild(input);
+    // the box on its own line, then everything for TALKING to him: dictation (added by attachDictation), voice call, stop, send
+    input.appendChild(ta); input.appendChild(talk); input.appendChild(stop); input.appendChild(send); win.appendChild(input);
 
     ['y', 'x', 'xy'].forEach(dir => { const h = el('div', 'itz-resize'); h.dataset.dir = dir; win.appendChild(h); wireResize(h, dir); });
     applySize(readSize());
@@ -602,7 +612,7 @@
     const go = () => {
       if (!window.uallakVoice || !window.uallakVoice.supported() || parts.dictation) return;
       parts.dictation = window.uallakVoice.attach({ area: parts.input, input: parts.ta, before: parts.send,
-        t: key => DICTATE_HE[key] || key, lang: () => 'he', setText: setInput });
+        t: key => DICTATE_HE[key] || key, lang: () => 'he', word: () => 'הכתבה', setText: setInput });
     };
     if (window.uallakVoice) { go(); return; }
     const s = document.createElement('script'); s.src = '/assets/voice-input.js'; s.onload = go; document.head.appendChild(s);
@@ -862,20 +872,32 @@
 
   // ─── Read aloud (core/voice_meter.speak): the page sends the message ID only - never text ───
   let playing = null;
+  const SAY = { idle: '▶ הקראה', loading: 'טוען…', playing: '⏸ השהיה', paused: '▶ המשך' };
+  function sayState(b, state) {
+    b.dataset.state = state; b.textContent = SAY[state]; b.classList.toggle('playing', state === 'playing');
+    b.setAttribute('aria-pressed', state === 'playing' ? 'true' : 'false');
+  }
   function speakButton(id) {
-    const b = el('button', 'itz-speak', '🔊 הקראה'); b.type = 'button'; b.title = 'להקריא בקול של ' + NAME; b.setAttribute('aria-label', b.title);
+    // A PLAYER: the button says what pressing it does now - play, pause while he speaks, resume
+    const b = el('button', 'itz-speak', SAY.idle); b.type = 'button'; b.title = 'להקריא בקול של ' + NAME; b.setAttribute('aria-label', b.title);
     b.addEventListener('click', async () => {
-      if (playing) { const mine = playing.btn === b; playing.audio.pause(); playing.btn.classList.remove('playing'); playing = null; if (mine) return; }
-      b.disabled = true;
+      if (playing && playing.btn === b) {
+        if (playing.audio.paused) { try { await playing.audio.play(); sayState(b, 'playing'); } catch (e) { sayState(b, 'paused'); } }
+        else { playing.audio.pause(); sayState(b, 'paused'); }
+        return;
+      }
+      if (playing) { playing.audio.pause(); sayState(playing.btn, 'idle'); playing = null; }      // one voice at a time
+      b.disabled = true; sayState(b, 'loading');
       try {
         const r = await fetch(API + '/speak', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message_id: id }) });
         if (!r.ok) { let d = {}; try { d = (await r.json()).detail || {}; } catch (e) { /* empty */ } throw new Error(d.code || ('HTTP ' + r.status)); }
         const url = URL.createObjectURL(await r.blob()), audio = new Audio(url);
-        playing = { audio, btn: b }; b.classList.add('playing');
-        audio.addEventListener('ended', () => { URL.revokeObjectURL(url); b.classList.remove('playing'); if (playing && playing.btn === b) playing = null; });
+        playing = { audio, btn: b };
+        audio.addEventListener('ended', () => { URL.revokeObjectURL(url); sayState(b, 'idle'); if (playing && playing.btn === b) playing = null; });
         await audio.play();
-      } catch (e) { b.title = errText(e); b.classList.remove('playing'); }
+        sayState(b, 'playing');
+      } catch (e) { b.title = errText(e); sayState(b, 'idle'); if (playing && playing.btn === b) playing = null; }
       b.disabled = false;
     });
     return b;
@@ -887,7 +909,7 @@
   // Voice approves nothing: a card he opens waits here, in writing.
   const VOICE_SDK = '/assets/vendor/voice-sdk.iife.js';
   let voice = null, sdkLoading = null;
-  const TALK_OFF = '🎙 שיחה', TALK_ON = '⏹ סיום';
+  const TALK_OFF = '📞 שיחה', TALK_ON = '⏹ סיום';
   function loadVoiceSdk() {
     if (window.ElevenLabsClient) return Promise.resolve();
     if (!sdkLoading) sdkLoading = new Promise((ok, bad) => {

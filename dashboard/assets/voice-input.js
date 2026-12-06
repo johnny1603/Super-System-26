@@ -54,6 +54,7 @@
     'color:inherit;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center;padding:0;',
     'font-family:inherit;-webkit-tap-highlight-color:transparent;}',
     '.cw-mic:hover{border-color:var(--accent);color:var(--accent);}',
+    '.cw-mic.worded{width:auto;height:38px;border-radius:19px;padding:0 13px;gap:6px;font-size:13px;font-weight:700;}',
     '.cw-mic:focus-visible,.cw-rec button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}',
     '.cw-rec{display:none;align-items:center;gap:6px;flex-shrink:0;}',
     '.cw-input-area.recording .cw-rec{display:flex;}',
@@ -70,7 +71,7 @@
     '@media (prefers-reduced-motion: no-preference){.cw-input-area.recording .cw-rec-dot{animation:cwRecPulse 1.2s ease-in-out infinite;}',
     '@keyframes cwRecPulse{0%,100%{opacity:1;}50%{opacity:0.35;}}}'
   ].join('');
-  var MIC_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+  var MIC_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/>' +
     '<path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="22"/></svg>';
 
@@ -126,6 +127,12 @@
 
     function label() {
       mic.title = t('voice_start'); mic.setAttribute('aria-label', t('voice_start'));
+    // opts.word() = the short word shown beside the icon, so the button is understood without a tooltip
+    var word = typeof opts.word === 'function' ? String(opts.word() || '') : '';
+    if (word) {
+      var span = mic.querySelector('span') || mic.appendChild(document.createElement('span'));
+      span.textContent = word; mic.classList.add('worded');
+    }
       cancelBtn.textContent = t('voice_cancel'); doneBtn.textContent = t('voice_done');
       strip.setAttribute('aria-label', t('voice_listening'));
     }

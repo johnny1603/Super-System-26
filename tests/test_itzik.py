@@ -87,7 +87,7 @@ class AdminOnly(unittest.TestCase):
     def test_the_window_has_what_the_client_windows_have(self):
         # times and day lines, download, resize, dictation, Enter to send - and the two voice controls in words
         for piece in ("'itz-day'", "'itz-time'", "downloadConversation", "'itz-resize'", "/assets/voice-input.js",
-                      "TALK_OFF = '🎙 שיחה'", "'🔊 הקראה'", "e.key !== 'Enter' || e.shiftKey", "titles.title = 'גרסת החלון: ' + BUILD"):
+                      "TALK_OFF = '📞 שיחה'", "idle: '▶ הקראה'", "playing: '⏸ השהיה'", "e.key !== 'Enter' || e.shiftKey", "titles.title = 'גרסת החלון: ' + BUILD"):
             self.assertIn(piece, _src(JS), piece)
 
     def test_no_client_surface_mentions_him(self):

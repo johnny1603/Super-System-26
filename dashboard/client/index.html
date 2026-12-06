@@ -568,9 +568,9 @@ body {
 .chat-window.resizing .cw-resize[data-dir="xy"]::after { border-color: var(--accent); opacity: 1; }
 /* Upload: the "+" next to the input, and the drop overlay (built with the
    window; dragging only toggles a class) */
-.cw-attach { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border);
-  background: var(--panel-2); color: inherit; font-size: 20px; line-height: 1; cursor: pointer;
-  flex-shrink: 0; display: flex; align-items: center; justify-content: center; padding: 0; font-family: inherit; }
+.cw-attach { height: 38px; border-radius: 19px; border: 1px solid var(--border);
+  background: var(--panel-2); color: inherit; font-size: 13px; font-weight: 700; line-height: 1; cursor: pointer; gap: 6px;
+  flex-shrink: 0; display: flex; align-items: center; justify-content: center; padding: 0 13px; font-family: inherit; white-space: nowrap; }
 .cw-attach:hover { border-color: var(--accent); color: var(--accent); }
 .cw-file { display: none; }
 .cw-drop { position: absolute; inset: 0; z-index: 4; display: none; align-items: center; justify-content: center;
@@ -590,9 +590,23 @@ body {
    .cw-titles and painted over the header buttons instead of ellipsising. */
 .cw-title { display: block; font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cw-sub { display: block; font-size: 11px; color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cw-btn { width: 25px; height: 25px; border-radius: 7px; background: var(--panel-2);
-  border: 1px solid var(--border); color: var(--gray); cursor: pointer; font-size: 12px;
+.cw-btn { width: 32px; height: 32px; border-radius: 9px; background: var(--panel-2);
+  border: 1px solid var(--border); color: var(--gray); cursor: pointer; font-size: 16px;
   display: flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 0; font-family: inherit; }
+/* TOP = managing the conversation. An icon that is not self-evident carries its word. */
+.cw-btn.worded { width: auto; padding: 0 9px; gap: 5px; white-space: nowrap; }
+.cw-btn.worded span { font-size: 12px; font-weight: 700; }
+/* BOTTOM = talking to the agent: the box on its own line, then file / dictation / voice call ... send */
+.chat-window .cw-input-area { flex-wrap: wrap; }
+.chat-window .cw-input-area .support-input { flex: 1 1 100%; }
+.chat-window .cw-input-area .support-send { margin-inline-start: auto; }
+.cw-tool { height: 38px; border-radius: 19px; border: 1px solid var(--border); background: var(--panel-2); color: inherit;
+  cursor: pointer; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 13px; font-family: inherit;
+  font-size: 13px; font-weight: 700; white-space: nowrap; }
+.cw-tool:hover { border-color: var(--accent); color: var(--accent); }
+.cw-tool:disabled { opacity: .45; cursor: default; }
+.cw-tool.live { border-color: #E5484D; color: #E5484D; }
+.cw-input-area.recording .cw-tool { display: none; }
 .cw-btn:hover { border-color: var(--accent); color: var(--accent); }
 .cw-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 /* flex-end: the send button stays at the bottom as the textarea grows */
@@ -4138,6 +4152,16 @@ const DASH_I18N = {
   chat_available: { he:'זמין עכשיו', en:'Available now', fr:'Disponible', ar:'متاح الآن', ru:'На связи' },
   new_chat: { he:'שיחה חדשה', en:'New chat', fr:'Nouvelle discussion', ar:'محادثة جديدة', ru:'Новый чат' },
   // Voice with the agents (assets/agent-voice.js): drawn only for a client the server opened it for
+  // Chat window controls: an icon WITH its word (understood on sight, no tooltip needed)
+  cw_new_word: { he:'חדשה', en:'New', fr:'Nouveau', ar:'جديدة', ru:'Новый' },
+  cw_dl_word: { he:'הורדה', en:'Save', fr:'Exporter', ar:'تنزيل', ru:'Скачать' },
+  cw_attach_word: { he:'קובץ', en:'File', fr:'Fichier', ar:'ملف', ru:'Файл' },
+  voice_word: { he:'הכתבה', en:'Dictate', fr:'Dicter', ar:'إملاء', ru:'Диктовка' },
+  vc_call_word: { he:'שיחה', en:'Call', fr:'Appel', ar:'مكالمة', ru:'Звонок' },
+  vc_end_word: { he:'סיום', en:'End', fr:'Fin', ar:'إنهاء', ru:'Конец' },
+  vc_pause: { he:'השהיה', en:'Pause', fr:'Pause', ar:'إيقاف مؤقت', ru:'Пауза' },
+  vc_resume: { he:'המשך', en:'Resume', fr:'Reprendre', ar:'متابعة', ru:'Продолжить' },
+  vc_loading: { he:'טוען…', en:'Loading…', fr:'Chargement…', ar:'جارٍ التحميل…', ru:'Загрузка…' },
   vc_start: { he:'שיחה קולית', en:'Voice conversation', fr:'Conversation vocale', ar:'محادثة صوتية', ru:'Голосовой разговор' },
   vc_end: { he:'סיום השיחה הקולית', en:'End the voice conversation', fr:'Terminer la conversation vocale', ar:'إنهاء المحادثة الصوتية', ru:'Завершить голосовой разговор' },
   vc_connecting: { he:'מתחבר…', en:'Connecting…', fr:'Connexion…', ar:'جارٍ الاتصال…', ru:'Соединение…' },
@@ -7162,8 +7186,8 @@ function buildWindow(id) {
     + `<span class="cw-titles"><span class="cw-title" data-role="title">${esc(p.name)}</span>`
     + `<span class="cw-sub" data-role="sub">${esc(uallakI18n.t(p.roleKey))}</span></span>`
     + (id === 'media' ? `<button class="cw-btn cw-brand" data-act="brand" title="${esc(uallakI18n.t('bs_title'))}" aria-label="${esc(uallakI18n.t('bs_title'))}">🎨</button>` : '')
-    + `<button class="cw-btn" data-act="dl" title="${esc(uallakI18n.t('chat_download'))}">⬇</button>`
-    + `<button class="cw-btn" data-act="new" title="${esc(uallakI18n.t('new_chat'))}">✎</button>`
+    + `<button class="cw-btn worded" data-act="new" title="${esc(uallakI18n.t('new_chat'))}">✎ <span>${esc(uallakI18n.t('cw_new_word'))}</span></button>`
+    + `<button class="cw-btn worded" data-act="dl" title="${esc(uallakI18n.t('chat_download'))}">⬇ <span>${esc(uallakI18n.t('cw_dl_word'))}</span></button>`
     + `<button class="cw-btn" data-act="min" title="${esc(uallakI18n.t('chat_minimize'))}">–</button>`
     + `<button class="cw-btn" data-act="close" title="${esc(uallakI18n.t('chat_close'))}">✕</button>`;
   const msgs = document.createElement('div');
@@ -7192,7 +7216,8 @@ function buildWindow(id) {
                 + '.odt,.ods,.odp,.rtf,.txt,.csv';
     file.onchange = () => { const picked = Array.from(file.files || []); file.value = ''; uploadFilesInWindow(id, picked); };
     const attach = document.createElement('button');
-    attach.type = 'button'; attach.className = 'cw-attach'; attach.textContent = '+';
+    attach.type = 'button'; attach.className = 'cw-attach';
+    attach.textContent = '📎 '; attach.appendChild(document.createElement('span')).textContent = uallakI18n.t('cw_attach_word');
     attach.title = uallakI18n.t('chat_attach');
     attach.setAttribute('aria-label', uallakI18n.t('chat_attach'));
     attach.onclick = () => file.click();
@@ -7207,11 +7232,12 @@ function buildWindow(id) {
     VOICE_HANDLES[id] = uallakVoice.attach({
       area: inputArea, input: input, before: send,
       t: key => uallakI18n.t(key), lang: () => uallakI18n.current(),
+      word: () => uallakI18n.t('voice_word'),
       setText: text => setChatInput(input, text),
     });
   }
   head.querySelector('[data-act="dl"]').onclick = () => downloadWindowConversation(id);
-  if (typeof addVoiceCall === 'function') addVoiceCall(id, head);
+  if (typeof addVoiceCall === 'function') addVoiceCall(id, inputArea);
   head.querySelector('[data-act="new"]').onclick = () => newChatInWindow(id);
   const brandBtnInChat = head.querySelector('[data-act="brand"]');
   if (brandBtnInChat) brandBtnInChat.onclick = () => openBrandStudio(brandBtnInChat);
@@ -7758,23 +7784,25 @@ async function initAgentVoice() {
     AGENT_VOICE = true;
     Object.keys(CHAT_WINDOWS).forEach(id => {
       const w = CHAT_WINDOWS[id];
-      addVoiceCall(id, w.root.querySelector('.cw-head'));
+      addVoiceCall(id, w.root.querySelector('.cw-input-area'));
       w.msgsEl.querySelectorAll(':scope > .support-msg.bot').forEach(addReadAloud);
     });
   } catch (e) { /* closed: nothing is drawn */ }
 }
-function addVoiceCall(id, head) {
-  if (!AGENT_VOICE || !head || head.querySelector('[data-act="talk"]')) return;
+function addVoiceCall(id, area) {
+  // Talking to the agent lives at the BOTTOM, beside the box: file, dictation, voice call, send
+  if (!AGENT_VOICE || !area || area.querySelector('[data-act="talk"]')) return;
   const b = document.createElement('button');
-  b.type = 'button'; b.className = 'cw-btn cw-brand'; b.dataset.act = 'talk';
+  b.type = 'button'; b.className = 'cw-tool cw-call'; b.dataset.act = 'talk';
   const label = () => {
     const on = uallakAgentVoice.live() === id;
-    b.textContent = on ? '⏹' : '🎙';
+    b.textContent = (on ? '⏹ ' : '📞 ') + uallakI18n.t(on ? 'vc_end_word' : 'vc_call_word');
+    b.classList.toggle('live', on);
     b.title = uallakI18n.t(on ? 'vc_end' : 'vc_start'); b.setAttribute('aria-label', b.title);
   };
   label();
   b.onclick = () => toggleVoiceCall(id, b, label);
-  head.insertBefore(b, head.querySelector('[data-act="dl"]'));
+  area.insertBefore(b, area.querySelector('.support-send'));
 }
 async function toggleVoiceCall(id, b, label) {
   const V = uallakAgentVoice, w = CHAT_WINDOWS[id];
@@ -7799,8 +7827,11 @@ async function toggleVoiceCall(id, b, label) {
 function addReadAloud(msg) {
   if (!AGENT_VOICE || !msg || !msg._raw || msg.dataset.role === 'intro' || msg.querySelector(':scope > .cw-say')) return;
   const b = document.createElement('button');
-  b.type = 'button'; b.className = 'cw-say'; b.textContent = '🔊 ' + uallakI18n.t('vc_read');
-  b.onclick = () => { const win = msg.closest('.chat-window'); if (win) uallakAgentVoice.speak(win.dataset.persona, msg._raw, b); };
+  // A player, not a toggle to guess at: play -> pause while it speaks -> resume
+  const words = { idle: '▶ ' + uallakI18n.t('vc_read'), loading: uallakI18n.t('vc_loading'),
+                  playing: '⏸ ' + uallakI18n.t('vc_pause'), paused: '▶ ' + uallakI18n.t('vc_resume') };
+  b.type = 'button'; b.className = 'cw-say'; b.textContent = words.idle;
+  b.onclick = () => { const win = msg.closest('.chat-window'); if (win) uallakAgentVoice.speak(win.dataset.persona, msg._raw, b, words); };
   msg.appendChild(b);
 }
 function endVoiceCallOf(id) { if (window.uallakAgentVoice && uallakAgentVoice.live() === id) uallakAgentVoice.stop(); }

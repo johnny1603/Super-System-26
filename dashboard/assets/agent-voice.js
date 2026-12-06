@@ -19,8 +19,8 @@
   var sdkLoading = null, live = null, playing = null;
 
   var style = document.createElement('style');
-  style.textContent = '.cw-say{display:inline-block;margin-top:6px;padding:2px 9px;border:1px solid var(--border);border-radius:100px;'
-    + 'background:transparent;color:inherit;cursor:pointer;font-family:inherit;font-size:11.5px;line-height:1.5;opacity:.8;}'
+  style.textContent = '.cw-say{display:inline-block;margin-top:7px;padding:5px 13px;border:1px solid var(--border);border-radius:100px;'
+    + 'background:transparent;color:inherit;cursor:pointer;font-family:inherit;font-size:13px;font-weight:700;line-height:1.4;}'
     + '.cw-say:hover,.cw-say.playing{opacity:1;border-color:var(--accent);color:var(--accent);}'
     + '.cw-say:disabled{opacity:.4;cursor:default;}';
   document.head.appendChild(style);
@@ -91,25 +91,41 @@
     return Array.prototype.map.call(new Uint8Array(bytes), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
   }
 
-  async function speak(persona, text, button) {
-    if (playing) {
-      var mine = playing.button === button;
-      playing.audio.pause(); playing.button.classList.remove('playing'); playing = null;
-      if (mine) return;
+  // READ ALOUD IS A PLAYER: the button says what pressing it does now - play, pause while it speaks, resume.
+  // words: { idle, loading, playing, paused } in the reader's language (the page's own table).
+  function show(button, state) {
+    var words = button._words || {};
+    button.dataset.state = state;
+    if (words[state]) button.textContent = words[state];
+    button.classList.toggle('playing', state === 'playing');
+    button.setAttribute('aria-pressed', state === 'playing' ? 'true' : 'false');
+  }
+
+  async function speak(persona, text, button, words) {
+    button._words = words || button._words || { idle: '▶', loading: '…', playing: '⏸', paused: '▶' };
+    if (playing && playing.button === button) {
+      if (playing.audio.paused) { try { await playing.audio.play(); show(button, 'playing'); } catch (e) { show(button, 'paused'); } }
+      else { playing.audio.pause(); show(button, 'paused'); }
+      return;
     }
-    button.disabled = true;
+    if (playing) { playing.audio.pause(); show(playing.button, 'idle'); playing = null; }     // one voice at a time
+    button.disabled = true; show(button, 'loading');
     try {
       var r = await fetch(API + '/speak', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ persona: persona, digest: await digest(text) }) });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       var url = URL.createObjectURL(await r.blob()), audio = new Audio(url);
-      playing = { audio: audio, button: button }; button.classList.add('playing');
+      playing = { audio: audio, button: button };
       audio.addEventListener('ended', function () {
-        URL.revokeObjectURL(url); button.classList.remove('playing');
+        URL.revokeObjectURL(url); show(button, 'idle');
         if (playing && playing.button === button) playing = null;
       });
       await audio.play();
-    } catch (e) { button.classList.remove('playing'); }
+      show(button, 'playing');
+    } catch (e) {
+      show(button, 'idle');
+      if (playing && playing.button === button) playing = null;
+    }
     button.disabled = false;
   }
 

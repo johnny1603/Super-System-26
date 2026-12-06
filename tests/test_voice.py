@@ -440,7 +440,7 @@ class VoiceApprovesNothing(unittest.TestCase):
         self.assertIn("let AGENT_VOICE = false;", block)
         self.assertIn("if (!(d && d.success && d.data && d.data.open)) return;", block)      # closed: not even the script
         self.assertLess(block.index("d.data.open)) return;"), block.index("/assets/agent-voice.js"))
-        for fn in ("function addVoiceCall(id, head) {\n  if (!AGENT_VOICE", "function addReadAloud(msg) {\n  if (!AGENT_VOICE"):
+        for fn in ("function addVoiceCall(id, area) {\n  // Talking to the agent lives at the BOTTOM, beside the box: file, dictation, voice call, send\n  if (!AGENT_VOICE", "function addReadAloud(msg) {\n  if (!AGENT_VOICE"):
             self.assertIn(fn, block)
         for word in ("voice-sdk", "/api/voice/", "client_id", "signed_url"):
             self.assertNotIn(word, client)                                                   # the page never mints or names anything
