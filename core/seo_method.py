@@ -346,6 +346,12 @@ def _business_inputs(client_id: int) -> dict:
         from core import brand_brief
         return str(brand_brief.text(client_id) or "")[:6000]
 
+    def characterization():
+        # THE DEEP CHARACTERIZATION: each field in the owner's own words, with its basis (agents/interview_agent)
+        from agents import interview_agent
+        fields = (interview_agent.captured_facts(client_id) or {}).get("fields") or {}
+        return {k: {"words": _text(v.get("words"), 600), "basis": v.get("basis")} for k, v in fields.items() if _text(v.get("words"), 600)} or None
+
     def business():
         from core import organic_plan
         return organic_plan._business(client_id)
@@ -360,7 +366,7 @@ def _business_inputs(client_id: int) -> dict:
         return {k: got.get(k) for k in ("days", "reported_count", "reported_revenue", "channels", "unknown")}
 
     for name, read in (("business", business), ("store", store), ("reported_sales", reported), ("client_file", knowledge),
-                       ("brand_brief", brief), ("channels", channels)):
+                       ("brand_brief", brief), ("characterization", characterization), ("channels", channels)):
         take(name, read)
     out["not_read"] = missing
     return out
@@ -375,6 +381,21 @@ def stated_lines(brief: str) -> list:
             if text and text not in out:
                 out.append(text)
     return out[:60]
+
+
+CHARACTERIZATION_ORDER = ("to_whom", "what_is_sold", "different", "strong_weak", "area_served", "price_range", "site_role",
+                          "past_advertising", "social_goal")
+
+
+def characterization_lines(fields: dict) -> list:
+    """The characterization as lines the OWNER stated ("to_whom: ..."), who buys first. Every basis the conversation
+    keeps is the owner's: what he said, what he wrote in the sales chat, a finding of ours he confirmed."""
+    out = []
+    for key in CHARACTERIZATION_ORDER:
+        words = _text(((fields or {}).get(key) or {}).get("words"), 300)
+        if words:
+            out.append(f"{key}: {words}")
+    return out
 
 
 def sales_seen(store: dict, reported: dict) -> dict:
@@ -395,8 +416,10 @@ def sales_seen(store: dict, reported: dict) -> dict:
 
 BUSINESS_SYSTEM = f"""You are a senior SEO strategist studying ONE business before any keyword work. You are given what we hold:
 its catalogue and categories, AGGREGATES of the orders placed ON ITS SITE (what sold, when, order sizes, peak days), the
-sales its owner reported from OUTSIDE the site, its client file, its brand brief, the lines of that brief the OWNER STATED
-(stated_by_owner, numbered) and its connected channels. Some sources may be missing (not_read): work from what is there and say so.
+sales its owner reported from OUTSIDE the site, its client file, its brand brief, its CHARACTERIZATION (the deep
+conversation with the owner: each field in his own words), the lines the OWNER STATED in the brief and in the
+characterization (stated_by_owner, numbered) and its connected channels. Some sources may be missing (not_read): work
+from what is there and say so.
 
 TWO RULES OF EVIDENCE.
 A. WHAT THE OWNER STATED OUTRANKS WHAT YOU INFER. An audience that a line of stated_by_owner names is not a hypothesis:
@@ -406,6 +429,11 @@ B. THE SITE'S ORDERS ARE NOT ALL THE SALES. sales_seen says which sales we saw. 
    a chat or in person, and none of those is in the order data. Never rank audiences as if the site's orders were the
    whole business. The picture must say which part of the sales was seen, and when sales_seen.visible_share is
    "unknown" it must say that the share of all sales is not known.
+C. THE BUYER IS NOT ALWAYS THE USER. When the owner's words or the data say people buy this as a GIFT or for someone
+   else, the audience is the BUYER - named by who they buy for and for which occasion - and not the person who will
+   wear or use it. Who buys and who uses are two different people with two different searches. The characterization's
+   `to_whom` is the owner's own answer to "who buys": an audience it names is stated, and is never replaced by the
+   product's literal user.
 
 Produce:
 1. picture: at most 110 words - what the business sells, to whom it visibly sells, what the order data shows, and which
@@ -416,11 +444,12 @@ Produce:
    businesses buying for staff or customers, and any other pattern the data shows.
    Each: key (short latin slug), who (at most 12 words), why (at most 18 words: why they buy THIS business's products),
    evidence (ONE line quoting what supports it: the owner's line, a product name, a count, a date, a share), strength
-   (strong | some | weak), stated_line (the number of the owner's line that names this audience, or null).
+   (strong | some | weak), stated_line (the number of the owner's line that names this audience, or null), buys_for
+   (at most 10 words: who the product is FOR - "themselves", or the person it is bought for; "" when not known).
    An audience with neither an owner's line nor a line of evidence in the data is not listed.
 Never invent a product, a number or a date. Never use knowledge of the business that is not in the data.
 Write who / why / picture in the language given as `language`; evidence may quote the data as it is.
-Return JSON only: {{"picture": "", "audiences": [{{"key": "", "who": "", "why": "", "evidence": "", "strength": "", "stated_line": null}}]}}"""
+Return JSON only: {{"picture": "", "audiences": [{{"key": "", "who": "", "why": "", "evidence": "", "strength": "", "stated_line": null, "buys_for": ""}}]}}"""
 
 DEMAND_SYSTEM = f"""You are a senior SEO strategist. For each audience of ONE business, list how THAT audience searches Google
 in Israel, in Hebrew, BEYOND the product's name. Work audience by audience, and for each cover every one of these kinds:
@@ -429,6 +458,8 @@ in Israel, in Hebrew, BEYOND the product's name. Work audience by audience, and 
 - intent: the way it asks for what it wants ("original gift", "personal gift", "custom ...");
 - need: the problem or wish behind the purchase;
 - product: the kind of product, in the words a buyer who does not know the business would use.
+An audience with `buys_for` buys for someone else: its seeds are how the BUYER searches (the gift, the occasion, the
+recipient), never how the person who will use the product would search for it.
 Per audience: intents (up to 4, each at most 10 words: what they are trying to do) and seeds (up to {SEEDS_PER_AUDIENCE},
 each a search phrase of 1-5 words the way people type, with its kind). Seeds must be things this business's catalogue
 can answer. No competitor brand names. No phrase that only restates one product's exact name.
@@ -477,6 +508,8 @@ def clean_audiences(raw: dict, stated: list = None) -> list:
         row = {"key": key, "who": _text(item["who"], 120), "why": _text(item.get("why"), 180), "evidence": evidence,
                "strength": item.get("strength") if item.get("strength") in ("strong", "some", "weak") else "some",
                "status": STATED if line else HYPOTHESIS}
+        if _text(item.get("buys_for"), 90):
+            row["buys_for"] = _text(item.get("buys_for"), 90)
         if line:
             row.update(stated_text=stated[line - 1], shown_as="stated by the owner", strength="strong")
         out.append(row)
@@ -1231,10 +1264,13 @@ def research(client_id: int, lang: str = None, run_id: str = None) -> dict:
         _stage(client_id, run_id, "business", {"hosts": out["hosts"]})
         inputs = _business_inputs(client_id)
         stated = stated_lines(inputs.get("brand_brief"))
+        from_talk = [line for line in characterization_lines(inputs.get("characterization")) if line not in stated]
+        stated = (stated + from_talk)[:60]
         seen = sales_seen(inputs.get("store"), inputs.get("reported_sales"))
         business = _ask(BUSINESS_SYSTEM, {"language": lang, **inputs, "sales_seen": seen,
                                           "stated_by_owner": [{"line": n, "text": t} for n, t in enumerate(stated, 1)]}, client_id, 2800)
         out["business"] = {"picture": _text(business.get("picture"), 800), "sales_seen": seen, "stated_lines_read": len(stated),
+                           "characterization_lines_read": len(from_talk),
                            "sources_read": sorted(k for k in inputs if k != "not_read"), "not_read": inputs["not_read"], "at": _now()}
         confirmed = {a["key"]: a for a in (before.get("audiences") or []) if a.get("status") == CONFIRMED}
         out["audiences"] = [({**a, "status": CONFIRMED, **{k: confirmed[a["key"]][k] for k in ("confirmed_by", "confirmed_at", "confirmed_at_israel")

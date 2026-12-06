@@ -7680,13 +7680,13 @@ def client_seo_audit_view(request: Request):
     return HTMLResponse(seo_audit.page_html(view), headers=seo_report.page_headers())
 
 def _designed_organic_page(client_id: int):
-    # The report in the approved design INSTEAD of the old page: only when the owner switched it on (admin setting
-    # organic_report_design_enabled, default off). Anything missing or failing = None = the old page stays.
+    # The report in the approved design INSTEAD of the old page: only for a client the owner opened it for (admin
+    # setting organic_report_design_client_ids, default 27) or once he switched it on for everyone
+    # (organic_report_design_enabled, default off). Anything missing or failing = None = the old page stays.
     try:
-        from core import admin_service
-        if admin_service.get_setting("organic_report_design_enabled") is not True:
-            return None
         from core import client_language, organic_report_page as _page
+        if not _page.organic_report.design_open_for(client_id):
+            return None
         report = _page.organic_report.view(client_id)
         if not report.get("available"):
             return None

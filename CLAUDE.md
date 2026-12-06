@@ -1198,6 +1198,17 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   for a client only with the client setting `organic_report_forecast` (OFF). Never an invented source address, never a
   [slot] of the design, never a stage name, never a number of articles a week. Owner preview:
   `scripts/organic_report_preview.sh ID page [held]`. `tests/test_organic_report.py`.
+- **Four reports, one base (2026-12-07, `docs/REPORTS.md`)**: SEO (אורי, built), Google Ads (יואב), social (מאיה), business
+  (ג'וני) - the last three RECORDED, not built. A channel report stays inside its channel; only the business report spans;
+  every report's header says which report it is and what it covers, and every report reads the characterization.
+  `core/report_base.py` is THE shared look (palette, fonts, 880 px, cards, agent cards, headline row, tables, print, the
+  page policy): it holds no copy and knows no motif - a report passes its own (`motif_css` / `motif_defs` / `motif_side`;
+  the organic one is the vine from the design file). Never copy the shell into a second report. The designed organic page
+  serves the clients in the admin setting `organic_report_design_client_ids` (default 27; the old renderer stays behind
+  it), the forecast those in `organic_report_forecast_client_ids`. Uri's research reads the characterization
+  (`seo_method.characterization_lines` = stated lines; rule C: the buyer is not always the user, `buys_for`) and the
+  report's proposal half shows each audience's measured phrases by occasion / recipient / intent
+  (`organic_report.BUYER_KINDS`) - only after the research runs again and is signed. `tests/test_report_base.py`.
 - **The "no site" track of Uri's method (2026-12-05, docs/SEO-METHOD.md §The four starting points)**: `core/seo_newsite`
   classifies every client A (no site) / B (writable site) / C (site we cannot write to) / D (new site) / unknown, from
   evidence, never a form. A and D: the characterization gate (the owner's verbatim words; REQUIRED = what is sold, to

@@ -266,7 +266,13 @@ class TheRest(unittest.TestCase):
         try:
             for value, ok in (({orp.FORECAST_SETTING: True}, True), ({orp.FORECAST_SETTING: False}, False), ({}, False), ({orp.FORECAST_SETTING: "yes"}, False)):
                 client_settings.get = lambda client_id, v=value: v
-                self.assertEqual(orp._forecast_on(27), ok, value)
+                self.assertEqual(orp._forecast_on(28), ok, value)                     # a client outside the owner's list
+            # ...and the owner's list (default: his own test account) draws it for that client alone
+            from core import admin_service
+            self.assertEqual(admin_service.DEFAULT_SETTINGS[orp.FORECAST_CLIENTS_SETTING], "27")
+            client_settings.get = lambda client_id: {}
+            self.assertTrue(orp._listed(orp.FORECAST_CLIENTS_SETTING, 27))
+            self.assertFalse(orp._listed(orp.FORECAST_CLIENTS_SETTING, 2))            # "27" never opens client 2 or 7
             client_settings.get = lambda client_id: (_ for _ in ()).throw(RuntimeError("down"))
             self.assertFalse(orp._forecast_on(27))
         finally:
@@ -295,7 +301,16 @@ class TheRest(unittest.TestCase):
         from core import admin_service
         self.assertIs(admin_service.DEFAULT_SETTINGS["organic_report_design_enabled"], False)
         swap = server.split("def _designed_organic_page(", 1)[1].split("\n@app.", 1)[0]
-        self.assertIn('admin_service.get_setting("organic_report_design_enabled") is not True', swap)
+        self.assertIn("if not _page.organic_report.design_open_for(client_id):", swap)
+        self.assertEqual(admin_service.DEFAULT_SETTINGS["organic_report_design_client_ids"], "27")    # one client, the owner's own
+        saved = admin_service.get_setting
+        try:
+            admin_service.get_setting = lambda key, default=None: {"organic_report_design_client_ids": "27"}.get(key, False)
+            self.assertEqual((orp.design_open_for(27), orp.design_open_for(28), orp.design_open_for(127)), (True, False, False))
+            admin_service.get_setting = lambda key, default=None: (_ for _ in ()).throw(RuntimeError("down"))
+            self.assertFalse(orp.design_open_for(27))                                                 # any doubt = the old page
+        finally:
+            admin_service.get_setting = saved
         self.assertNotIn("include_held", swap)
         self.assertNotIn("show_forecast", swap)
         module = _src("core", "organic_report.py")
@@ -336,6 +351,43 @@ class ThePage(unittest.TestCase):
         self.assertIn("@media (max-width:1100px){.vines{display:none}}", html)        # the side vine is hidden on a narrow screen
         self.assertIn("prefers-reduced-motion:reduce", html)
         self.assertIn("@media (max-width:640px)", html)
+
+    def test_the_proposal_stands_on_who_the_buyer_is(self):
+        r = {"audiences": [{"key": "gift", "who": "קונים מתנה", "why": "מתנה אישית שלא שוכחים", "buys_for": "בן או בת הזוג", "status": "stated_by_owner"},
+                           {"key": "guess", "who": "אספנים", "status": "hypothesis"}],
+             "topics": [],
+             "demand_seeds": {"gift": {"seed_kinds": {"מתנה ליום הולדת": "occasion", "מתנה לחבר": "recipient", "מתנה מקורית": "intent",
+                                                      "נעליים": "product", "מתנה לחג": "occasion", "לא נמדד": "occasion"}},
+                              "guess": {"seed_kinds": {"פיגורות": "need"}}},
+             "demand": {"rows": [{"phrase": "מתנה ליום הולדת", "volume": 900}, {"phrase": "מתנות לחבר", "variants": ["מתנה לחבר"], "volume": 400},
+                                 {"phrase": "מתנה מקורית", "volume": 700}, {"phrase": "נעליים", "volume": 5000}, {"phrase": "מתנה לחג", "volume": 0},
+                                 {"phrase": "פיגורות", "volume": 300}]}}
+        cards = orp._audiences(r)
+        self.assertEqual([c["key"] for c in cards], ["gift"])                          # a hypothesis is still not shown
+        card = cards[0]
+        self.assertEqual(card["kinds"], {"occasion": [{"phrase": "מתנה ליום הולדת", "monthly_searches": 900}],
+                                         "recipient": [{"phrase": "מתנות לחבר", "monthly_searches": 400}],
+                                         "intent": [{"phrase": "מתנה מקורית", "monthly_searches": 700}]})   # measured only; never the product noun
+        self.assertEqual((card["monthly_searches"], card["buys_for"], card["why"]), (2000, "בן או בת הזוג", "מתנה אישית שלא שוכחים"))
+        html = pg._audiences({"audiences": {"cards": cards}}, "he")
+        for said in (pg.t("k_occasion", "he"), pg.t("k_recipient", "he"), pg.t("k_intent", "he"), pg.t("aud_buys_for", "he"), "מתנה ליום הולדת", "בן או בת הזוג"):
+            self.assertIn(said, html)
+        self.assertNotIn(pg.t("k_need", "he"), html)
+        # the research reads the characterization, and the owner's words there are STATED lines
+        from core import seo_method as sm
+        lines = sm.characterization_lines({"to_whom": {"words": "בעיקר אנשים שקונים מתנה", "basis": "stated_by_owner"},
+                                           "what_is_sold": {"words": "נעליים בעיצוב אישי"}, "logo": {"words": "יש"}})
+        self.assertEqual(lines, ["to_whom: בעיקר אנשים שקונים מתנה", "what_is_sold: נעליים בעיצוב אישי"])
+        got = sm.clean_audiences({"audiences": [{"key": "wearers", "who": "מי שנועל", "evidence": "product name"},
+                                                {"key": "gift", "who": "קוני מתנות", "stated_line": 1, "buys_for": "בן הזוג"}]}, lines)
+        self.assertEqual([(a["key"], a["status"]) for a in got], [("gift", "stated_by_owner"), ("wearers", "hypothesis")])
+        self.assertEqual(got[0]["buys_for"], "בן הזוג")
+        src = _src("core", "seo_method.py")
+        for said in ('("characterization", characterization)', "characterization_lines(inputs.get(\"characterization\"))",
+                     '"characterization_lines_read": len(from_talk)', "THE BUYER IS NOT ALWAYS THE USER"):
+            self.assertIn(said, src)
+        # a research that did not read it is said to the owner, never passed off as built on the buyer
+        self.assertIn("characterization", build()["owner"]["hidden"])
 
     def test_the_drawings_are_the_design_files_own(self):
         art = pg.design()

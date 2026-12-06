@@ -52,6 +52,11 @@ DEFAULT_SETTINGS = {
     # The client's organic report in the approved design (core/organic_report_page) INSTEAD of the old page. OFF:
     # the owner sees it through the preview first and turns this on when he says so.
     "organic_report_design_enabled": False,
+    # ...and for THESE clients only while it stays off for everyone (ids, comma separated; default the owner's own
+    # test account): the owner reviews the designed report live before any other client sees it. "" = nobody.
+    "organic_report_design_client_ids": "27",
+    # the forecast ("where this can reach", an estimate, never a promise) is drawn for these clients (core/organic_report)
+    "organic_report_forecast_client_ids": "27",
     # core/chat_prewarm: read the chat's context while the client is typing
     # (same reads the turn makes, just earlier). false = off.
     "chat_prewarm_enabled": True,

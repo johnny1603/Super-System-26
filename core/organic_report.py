@@ -42,6 +42,15 @@ FIRST_PAGE = 10
 STAGE_ITEMS = 6               # plan steps listed in one stage of the page
 NEXT_REPORT, DECIDED, APPROXIMATE, NOT_FOUND = "next_report", "decided", "approximate", "not_found"
 SHOWN_AUDIENCES = ("stated_by_owner", "confirmed")
+# THE PROPOSAL IS BUILT ON WHO THE BUYER IS (the owner, 2026-12-07): per audience, the measured phrases by the kind of
+# search the research asked for that audience - the occasion, who it is bought for, the way it is asked for, the need.
+# `product` (the literal noun) is not a kind here: those are the leading phrases.
+BUYER_KINDS = ("occasion", "recipient", "intent", "need")
+KIND_PHRASES = 4              # measured phrases shown per kind, by volume
+# The designed page INSTEAD of the old one, and the forecast in it: for these clients only (admin settings, a list of
+# ids; default the owner's own test account), until the owner has reviewed it live.
+DESIGN_CLIENTS_SETTING = "organic_report_design_client_ids"
+FORECAST_CLIENTS_SETTING = "organic_report_forecast_client_ids"
 # The elements of a results page in which the client can appear beside the organic results (vendor type -> our note)
 NOTE_TYPES = {"ai_overview": "ai_overview", "images": "images", "video": "video", "short_videos": "video"}
 PEAK_RATIO = 1.3              # a month is a peak when it holds this many times the year's monthly mean
@@ -205,6 +214,24 @@ def peak_months(months: list) -> list:
     return sorted(m["month"] for m in peaks)
 
 
+def _buyer_kinds(audience_key: str, research: dict) -> dict:
+    """{kind: [{"phrase", "monthly_searches"}]} - the seeds the research wrote FOR THIS AUDIENCE that Google measured,
+    by the kind of search. A seed with no measured volume is not a row."""
+    seeds = ((research.get("demand_seeds") or {}).get(audience_key) or {}).get("seed_kinds") or {}
+    by_any = {}
+    for row in (research.get("demand") or {}).get("rows") or []:
+        for phrase in [row.get("phrase")] + list(row.get("variants") or []):
+            by_any.setdefault(phrase, row)
+    out, used = {}, set()
+    for seed, kind in seeds.items():
+        row = by_any.get(seed)
+        if kind not in BUYER_KINDS or not row or not isinstance(row.get("volume"), int) or row["volume"] <= 0 or row["phrase"] in used:
+            continue
+        used.add(row["phrase"])
+        out.setdefault(kind, []).append({"phrase": row["phrase"], "monthly_searches": row["volume"]})
+    return {kind: sorted(out[kind], key=lambda r: -r["monthly_searches"])[:KIND_PHRASES] for kind in BUYER_KINDS if out.get(kind)}
+
+
 def _audiences(research: dict) -> list:
     by_phrase = {r["phrase"]: r for r in (research.get("demand") or {}).get("rows") or []}
     cards = []
@@ -213,12 +240,20 @@ def _audiences(research: dict) -> list:
             continue                                         # a hypothesis the client did not confirm is not shown
         topics = [t for t in research.get("topics") or [] if t.get("audience") == audience["key"]
                   and t.get("volume_state") != "not_measured" and t.get("volume")]
-        if not topics:
+        kinds = _buyer_kinds(audience["key"], research)
+        if not topics and not kinds:
             continue                                         # nothing measured for this audience: no card
         topics.sort(key=lambda t: -t["volume"])
+        in_topics = {p for t in topics for p in t["phrases"]}
+        beside = sum(r["monthly_searches"] for rows in kinds.values() for r in rows if r["phrase"] not in in_topics)
         card = {"key": audience["key"], "who": audience.get("who") or "", "status": audience["status"],
-                "monthly_searches": sum(int(t["volume"]) for t in topics), "leading_phrases": [t["lead"] for t in topics[:3]]}
-        peaks = peak_months(_months([p for t in topics for p in t["phrases"]], by_phrase))
+                "monthly_searches": sum(int(t["volume"]) for t in topics) + beside, "leading_phrases": [t["lead"] for t in topics[:3]]}
+        for key in ("why", "buys_for"):
+            if audience.get(key):
+                card[key] = audience[key]
+        if kinds:
+            card["kinds"] = kinds
+        peaks = peak_months(_months(sorted(in_topics | {r["phrase"] for rows in kinds.values() for r in rows}), by_phrase))
         if peaks:
             card["peak_months"] = peaks
         cards.append(card)
@@ -321,13 +356,36 @@ def stop_rule(goals: dict) -> dict:
 
 # ─── The whole page ──────────────────────────────────────────────────────────
 
-def _forecast_on(client_id: int) -> bool:
-    """The owner turned the forecast on for THIS client. Any doubt = off."""
+def _listed(setting: str, client_id: int) -> bool:
+    """This client's id stands in an admin setting that is a list of ids. Any doubt = no."""
     try:
-        from core import client_settings
-        return client_settings.get(client_id).get(FORECAST_SETTING) is True
+        from core import admin_service
+        return str(int(client_id)) in re.findall(r"\d+", str(admin_service.get_setting(setting) or ""))
     except Exception:
         return False
+
+
+def design_open_for(client_id: int) -> bool:
+    """The designed page serves THIS client instead of the old one: the owner switched it on for everyone, or the
+    client is in the owner's list (default: the owner's own test account). Any doubt = the old page."""
+    try:
+        from core import admin_service
+        if admin_service.get_setting("organic_report_design_enabled") is True:
+            return True
+    except Exception:
+        return False
+    return _listed(DESIGN_CLIENTS_SETTING, client_id)
+
+
+def _forecast_on(client_id: int) -> bool:
+    """The owner turned the forecast on for THIS client (the client's own setting, or the owner's list). Any doubt = off."""
+    try:
+        from core import client_settings
+        if client_settings.get(client_id).get(FORECAST_SETTING) is True:
+            return True
+    except Exception:
+        return False
+    return _listed(FORECAST_CLIENTS_SETTING, client_id)
 
 
 def _search_console_offered() -> bool:
@@ -402,6 +460,9 @@ def view(client_id: int, audit_value: dict = None, research: dict = None, goals:
         hidden["site.score"] = "the on-page score is not stored in this audit (stored from 2026-12-05 on)"
 
     cannot = []
+    if usable and not ((usable.get("business") or {}).get("characterization_lines_read")):
+        hidden["characterization"] = ("the stored research did not read the characterization (it was built before 2026-12-07, or "
+                                      "none was on file): the proposal half does not stand on who the buyer is until the research runs again")
     if usable:
         for key, built, why in (("audiences", _audiences(usable), "no audience was stated by the owner or confirmed by the client (or none has a measured topic)"),
                                 ("market", _market(usable), "no topic has a measured volume")):

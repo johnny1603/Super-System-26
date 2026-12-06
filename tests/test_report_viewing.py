@@ -98,7 +98,9 @@ class ThePage(unittest.TestCase):
         self.assertIn(".chat-windows { position: fixed; bottom: 96px; left: 26px; z-index: 199;", page)
 
     def test_only_the_dashboard_itself_may_frame_a_report(self):
-        for name in ("seo_report.py", "organic_report_page.py"):
+        # the designed report's policy is the shared one of every report (core/report_base), and the page uses it
+        self.assertIn("return report_base.page_headers()", _src("core", "organic_report_page.py"))
+        for name in ("seo_report.py", "report_base.py"):
             src = _src("core", name)
             self.assertIn("\"frame-ancestors 'self'\"", src, name)
             self.assertNotIn("frame-ancestors *", src, name)

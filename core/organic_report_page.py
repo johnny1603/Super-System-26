@@ -10,13 +10,12 @@ core/organic_report builds the DATA (and enforces what may be shown); this modul
   1100 px (both from the design's own stylesheet). Logical CSS properties, so Hebrew / Arabic are right-to-left and
   the other languages left-to-right from the same markup.
 """
-import base64
 import html
 import os
 import re
 from functools import lru_cache
 
-from core import organic_report
+from core import organic_report, report_base
 
 LANGS = ("he", "en", "fr", "ar", "ru")
 RTL = ("he", "ar")
@@ -153,7 +152,28 @@ T = {
     "part_b_sub": _five("מה אפשר לעשות עם המצב הזה, מה זה דורש, ולאן זה יכול להגיע.", "What can be done with this situation, what it takes, and where it can reach.",
                         "Ce qu'on peut faire de cette situation, ce que cela demande, et jusqu'où cela peut aller.", "ما يمكن فعله بهذا الوضع، وما يتطلبه، وإلى أين يمكن أن يصل.",
                         "Что можно сделать, чего это требует и к чему может привести."),
-    "aud_title": _five("מי קונה אצלכם ומה הם מחפשים", "Who buys from you and what they search for", "Qui achète chez vous et ce qu'ils recherchent", "من يشتري منكم وعمّا يبحثون", "Кто у вас покупает и что они ищут"),
+    "scope": _five("דוח קידום אורגני · האתר והחיפוש האורגני בגוגל בלבד", "Organic search report · the website and organic Google search only",
+                   "Rapport de référencement naturel · le site et la recherche naturelle Google uniquement", "تقرير الظهور العضوي · الموقع والبحث العضوي في Google فقط",
+                   "Отчёт по органическому продвижению · только сайт и органический поиск Google"),
+    "aud_title": _five("מי באמת קונה אצלכם, ועל מה שווה להיות ראשונים", "Who really buys from you, and what is worth being first for",
+                       "Qui achète vraiment chez vous, et sur quoi il vaut la peine d'être premier", "من يشتري منكم فعلًا، وما الذي يستحق أن تكونوا الأوائل فيه",
+                       "Кто на самом деле у вас покупает и за что стоит быть первыми"),
+    "aud_sub": _five("ההצעה נבנית על מי שקונה אצלכם, לא רק על שם המוצר: מה שסיפרתם לנו על העסק, והחיפושים של הקונים האלה כפי שנמדדו בגוגל.",
+                     "The proposal is built on who buys from you, not only on the product's name: what you told us about the business, and these buyers' searches as measured on Google.",
+                     "La proposition repose sur ceux qui achètent chez vous, pas seulement sur le nom du produit : ce que vous nous avez dit de l'entreprise, et les recherches de ces acheteurs mesurées sur Google.",
+                     "يُبنى الاقتراح على من يشتري منكم، لا على اسم المنتج فقط: ما أخبرتمونا به عن العمل، وعمليات بحث هؤلاء المشترين كما قيست في Google.",
+                     "Предложение строится на том, кто у вас покупает, а не только на названии товара: на том, что вы рассказали о бизнесе, и на запросах этих покупателей, измеренных в Google."),
+    "aud_buys_for": _five("קונים עבור", "They buy for", "Ils achètent pour", "يشترون لـ", "Покупают для"),
+    "aud_why": _five("למה הם קונים", "Why they buy", "Pourquoi ils achètent", "لماذا يشترون", "Почему покупают"),
+    "k_occasion": _five("לפי האירוע", "By occasion", "Par occasion", "حسب المناسبة", "По поводу"),
+    "k_recipient": _five("לפי מי שמקבל", "By who it is for", "Par destinataire", "حسب المُهدى إليه", "По получателю"),
+    "k_intent": _five("לפי הדרך שמבקשים", "By the way it is asked for", "Par façon de demander", "حسب طريقة الطلب", "По формулировке"),
+    "k_need": _five("לפי הצורך", "By the need", "Par besoin", "حسب الحاجة", "По потребности"),
+    "aud_src": _five("מקור: מה שסיפרתם לנו על העסק, ונתוני החיפוש של גוגל, ממוצע חודשי, ישראל ועברית.",
+                     "Source: what you told us about the business, and Google's search data, monthly average, Israel and Hebrew.",
+                     "Source : ce que vous nous avez dit de l'entreprise, et les données de recherche de Google, moyenne mensuelle, Israël et hébreu.",
+                     "المصدر: ما أخبرتمونا به عن العمل، وبيانات البحث من Google، متوسط شهري، إسرائيل والعبرية.",
+                     "Источник: то, что вы рассказали о бизнесе, и данные поиска Google, среднее за месяц, Израиль и иврит."),
     "aud_stated": _five("כפי שאמרתם לנו", "As you told us", "Comme vous nous l'avez dit", "كما أخبرتمونا", "Как вы нам сказали"),
     "aud_confirmed": _five("אישרתם", "You confirmed", "Vous avez confirmé", "أكدتم", "Вы подтвердили"),
     "aud_searches": _five("חיפושים בחודש", "searches a month", "recherches par mois", "عملية بحث شهريًا", "запросов в месяц"),
@@ -364,6 +384,9 @@ def design() -> dict:
     with open(DESIGN, encoding="utf-8") as f:
         text = f.read()
     css = text.split("<style>", 1)[1].split("</style>", 1)[0]
+    # the shared look (body, links, tables, bars) is core/report_base's; what this report takes from the design's
+    # stylesheet is its MOTIF alone - the vine - and in print the vine stands fully grown, never half drawn
+    css = css[css.index(".vines{"):] + "@media print{.dr{stroke-dashoffset:0!important}.gr{transform:none!important}}"
     defs = re.search(r'<svg aria-hidden="true" width="0" height="0".*?</defs></svg>', text, re.S).group(0)
     vines = re.search(r'<div class="vines".*?</svg>\s*</div>', text, re.S).group(0)
     # the vine stands on the far side of the text in either direction
@@ -378,49 +401,26 @@ def design() -> dict:
     return {"css": css, "defs": defs, "vines": vines, "stages": stages, "cards": cards, "flowers": flowers}
 
 
-@lru_cache(maxsize=1)
 def _portrait() -> str:
     """Uri's real portrait as a data address (the page is served under a policy that loads no file of ours)."""
-    try:
-        with open(PORTRAIT, "rb") as f:
-            return "data:image/webp;base64," + base64.b64encode(f.read()).decode("ascii")
-    except Exception:
-        return ""
+    return report_base.portrait(PORTRAIT)
 
 
 CSS_MORE = """
-th,td{text-align:start}
-.bar{transform-origin:inline-start}
-[dir=rtl] .bar{transform-origin:right}[dir=ltr] .bar{transform-origin:left}
-.h2{font-family:Rubik,sans-serif;font-weight:500;font-size:28px;margin:0 0 8px}
-.sub{margin:0 0 20px;color:#8C8780;font-size:16px}
-.src{margin:14px 0 64px;font-size:13px;color:#6E6A64}
-.box{background:#1C1A18;padding:22px 26px}
-.uri{display:flex;gap:20px;align-items:flex-start;background:#1C1A18;border-inline-start:3px solid #E8502A;padding:26px 28px}
-.face{flex:0 0 auto;width:56px;height:56px;border-radius:50%;background:#2E2A26;display:flex;align-items:center;justify-content:center;font-family:Rubik,sans-serif;font-weight:500;font-size:22px;color:#E8502A;object-fit:cover}
-.num{font-family:Rubik,sans-serif;font-weight:500}
-.ac{color:#E8502A}
 .approx{font-family:Assistant,system-ui,sans-serif;font-weight:400;font-size:17px;font-style:italic;color:#8C8780;border-bottom:1px dashed #6E6A64}
-.note{display:block;font-size:13px;color:#E8502A;margin-top:4px}
-.small{display:block;font-size:13px;color:#8C8780;margin-top:4px}
-.mark{font-size:13px;color:#E8502A;white-space:nowrap}
-.part{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;border-top:2px solid #E8502A;padding-top:18px;margin:0 0 40px}
 .stage{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start;padding:26px 0;border-top:1px solid #2A2724}
 .stage ul{margin:8px 0 0;padding:0;padding-inline-start:18px}.stage li{padding:7px 0;font-size:17px;color:#C9C4BD}
-.end{text-align:end}
-@media (max-width:640px){.wrap{padding:0 18px!important}h1{font-size:34px!important}.nums{grid-template-columns:repeat(2,minmax(0,1fr))!important}
-.mrow{grid-template-columns:120px minmax(0,1fr) 64px!important}table{font-size:15px}.tracks{gap:40px 24px!important}}
+.kind{font-size:15px;color:#8C8780;margin-top:14px}
+.kp{display:flex;gap:10px;justify-content:space-between;font-size:17px;color:#C9C4BD;padding:3px 0}
+.kp span:last-child{font-family:Rubik,sans-serif;font-weight:500;color:#F2F0ED;white-space:nowrap}
+@media (max-width:640px){.mrow{grid-template-columns:120px minmax(0,1fr) 64px!important}.tracks{gap:40px 24px!important}}
+@media print{.stage{break-inside:avoid}}
 """
 
 
 def page_headers() -> dict:
-    """The report's own policy: no script, no access to the dashboard's session (sandbox without same-origin). The
-    one thing a click may do is take the whole tab to the dashboard ("ask Uri")."""
-    csp = "; ".join(["sandbox allow-top-navigation-by-user-activation", "default-src 'none'", "style-src 'unsafe-inline' https://fonts.googleapis.com",
-                     "font-src https://fonts.gstatic.com", "img-src data:", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
-                     "frame-ancestors 'self'"])
-    return {"Cache-Control": "no-store", "Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex",
-            "Referrer-Policy": "no-referrer"}
+    """The report's own policy - the shared one of every report (core/report_base)."""
+    return report_base.page_headers()
 
 
 # ─── The sections ────────────────────────────────────────────────────────────
@@ -441,24 +441,14 @@ def _opening(page: dict, lang: str) -> str:
 
 
 def _face(lang: str) -> str:
-    src = _portrait()
-    if src:
-        return f'<img class="face" alt="{_e(t("uri", lang))}" src="{src}">'
-    return f'<div class="face">{_e(t("uri", lang)[:1])}</div>'
+    return report_base.face(t("uri", lang), _portrait())
 
 
 def _headline(page: dict, lang: str) -> str:
-    cells = []
     labels = {"best_position": "h_best", "first_page": "h_first", "site_score": "h_score", "linking_sites": "h_links"}
-    for i, item in enumerate(page.get("headline") or []):
-        label = t(labels[item["key"]], lang, topic=_e(item.get("topic") or "")) if item["key"] == "best_position" else t(labels[item["key"]], lang)
-        cells.append(f'<div style="background:#141414;padding:22px 4px 20px"><div style="font-family:Rubik,sans-serif;font-weight:700;font-size:40px;'
-                     f'{"color:#E8502A;" if i == 0 else ""}line-height:1">{_e(_n(item["value"]))}</div>'
-                     f'<div style="font-size:13px;color:#8C8780;margin-top:6px">{label}</div></div>')
-    if not cells:
-        return ""
-    return (f'<div class="nums" style="display:grid;grid-template-columns:repeat({len(cells)},minmax(0,1fr));gap:1px;background:#2A2724;margin-bottom:64px">'
-            + "".join(cells) + "</div>")
+    return report_base.headline([
+        (_n(item["value"]), t(labels[item["key"]], lang, topic=_e(item.get("topic") or "")) if item["key"] == "best_position" else t(labels[item["key"]], lang))
+        for item in page.get("headline") or []])
 
 
 def _place(position: dict, lang: str) -> tuple:
@@ -570,24 +560,34 @@ def _site(page: dict, lang: str) -> str:
 
 
 def _audiences(page: dict, lang: str) -> str:
+    """WHO REALLY BUYS (from the characterization, through the signed research) and the phrases worth owning BECAUSE
+    of who the buyer is: by occasion, by who it is bought for, by the way it is asked for. Measured phrases only."""
     cards = (page.get("audiences") or {}).get("cards") or []
     if not cards:
         return ""
     out = []
     for i, c in enumerate(cards):
+        said = "".join(f'<div style="font-size:15px;color:#8C8780;margin-top:10px">{_e(t(label, lang))}</div><div style="font-size:17px;color:#C9C4BD">{_e(c[key])}</div>'
+                       for key, label in (("buys_for", "aud_buys_for"), ("why", "aud_why")) if c.get(key))
+        kinds = "".join(f'<div class="kind">{_e(t("k_" + kind, lang))}</div>'
+                        + "".join(f'<div class="kp"><span>{_e(r["phrase"])}</span><span>{_e(_n(r["monthly_searches"]))}</span></div>' for r in rows)
+                        for kind, rows in (c.get("kinds") or {}).items() if rows and ("k_" + kind) in T)
+        lead = ""
+        if c.get("leading_phrases"):
+            lead = (f'<div class="kind">{_e(t("aud_phrases", lang))}</div>'
+                    f'<div style="font-size:17px;color:#C9C4BD">{_e(" · ".join(c["leading_phrases"]))}</div>')
         peak = ""
         if c.get("peak_months"):
-            peak = (f'<div style="font-size:15px;color:#8C8780;margin-top:14px">{_e(t("aud_peak", lang))}</div>'
-                    f'<div style="font-size:18px;color:#C9C4BD">{_e(", ".join(MONTHS[lang][m - 1] for m in c["peak_months"]))}</div>')
-        out.append(f'<div style="background:#1C1A18;padding:30px 28px;border-top:3px solid {ACCENT if i == 0 else "#3A3631"}">'
-                   f'<div style="font-size:13px;color:#E8502A;margin-bottom:6px">{_e(t("aud_stated" if c["status"] == "stated_by_owner" else "aud_confirmed", lang))}</div>'
-                   f'<div style="font-weight:700;font-size:21px;margin-bottom:12px">{_e(c["who"])}</div>'
-                   f'<div style="font-family:Rubik,sans-serif;font-weight:700;font-size:34px;line-height:1;color:#E8502A">{_e(_n(c["monthly_searches"]))}</div>'
-                   f'<div style="font-size:15px;color:#8C8780;margin-bottom:14px">{_e(t("aud_searches", lang))}</div>'
-                   f'<div style="font-size:15px;color:#8C8780">{_e(t("aud_phrases", lang))}</div>'
-                   f'<div style="font-size:18px;color:#C9C4BD">{_e(" · ".join(c["leading_phrases"]))}</div>{peak}</div>')
-    return (f'<h2 class="h2">{_e(t("aud_title", lang))}</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:22px 0 64px">'
-            + "".join(out) + "</div>")
+            peak = (f'<div class="kind">{_e(t("aud_peak", lang))}</div>'
+                    f'<div style="font-size:17px;color:#C9C4BD">{_e(", ".join(MONTHS[lang][m - 1] for m in c["peak_months"]))}</div>')
+        out.append(report_base.card(
+            f'<div style="font-size:13px;color:#E8502A;margin-bottom:6px">{_e(t("aud_stated" if c["status"] == "stated_by_owner" else "aud_confirmed", lang))}</div>'
+            f'<div style="font-weight:700;font-size:21px;margin-bottom:12px">{_e(c["who"])}</div>'
+            f'<div style="font-family:Rubik,sans-serif;font-weight:700;font-size:34px;line-height:1;color:#E8502A">{_e(_n(c["monthly_searches"]))}</div>'
+            f'<div style="font-size:15px;color:#8C8780">{_e(t("aud_searches", lang))}</div>{said}{kinds}{lead}{peak}', lead=i == 0))
+    return (f'<h2 class="h2">{_e(t("aud_title", lang))}</h2><p class="sub">{_e(t("aud_sub", lang))}</p>'
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin:22px 0 14px">'
+            + "".join(out) + f'</div><p class="src">{_e(t("aud_src", lang))}</p>')
 
 
 def _money(value, currency: str) -> str:
@@ -734,40 +734,24 @@ def page_html(report: dict, lang: str = "he", banner: str = "") -> str:
     page, art = report["page"], design()
     head = page.get("header") or {}
     when = _when(head)
+    face = _face(lang)
     parts = [
-        '<div style="display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:baseline;padding:56px 0 28px;border-bottom:2px solid #E8502A">'
-        '<div style="font-family:Rubik,sans-serif;font-weight:700;font-size:22px;letter-spacing:-.01em;color:#F2F0ED">uallak</div>'
-        + (f'<div style="font-size:14px;color:#8C8780">{_e(t("measured_at", lang, at=when))}</div>' if when else "") + "</div>",
-        f'<h1 style="margin:40px 0 6px;font-family:Rubik,sans-serif;font-weight:700;font-size:46px;line-height:1.15;letter-spacing:-.02em">{_e(t("title", lang))}</h1>',
-        f'<div style="font-size:21px;color:#8C8780;margin-bottom:44px">{_e(" · ".join(x for x in (head.get("client_name"), head.get("domain")) if x))}</div>',
-        f'<div class="uri" style="margin-bottom:52px">{_face(lang)}<div style="min-width:0"><div style="font-weight:700;font-size:17px">{_e(t("uri", lang))}</div>'
-        f'<div style="font-size:14px;color:#8C8780;margin-bottom:14px">{_e(t("uri_role", lang))}</div><p style="margin:0;font-size:19px;line-height:1.6">{_opening(page, lang)}</p></div></div>',
+        report_base.header(t("measured_at", lang, at=when) if when else "", t("scope", lang)),
+        report_base.title(t("title", lang), " · ".join(x for x in (head.get("client_name"), head.get("domain")) if x)),
+        report_base.agent_intro(face, t("uri", lang), t("uri_role", lang), _opening(page, lang)),
         _headline(page, lang),
-        f'<div class="part"><div style="font-family:Rubik,sans-serif;font-weight:700;font-size:15px;letter-spacing:.08em;color:#E8502A">{_e(t("part_a", lang))}</div>'
-        f'<div style="font-family:Rubik,sans-serif;font-weight:700;font-size:34px;line-height:1.15">{_e(t("part_a_title", lang))}</div>'
-        f'<div style="flex:1 1 100%;font-size:17px;color:#8C8780">{_e(t("part_a_sub", lang))}</div></div>',
+        report_base.part(t("part_a", lang), t("part_a_title", lang), t("part_a_sub", lang)),
         _standing(page, lang), _above(page, lang), _site(page, lang),
-        f'<div class="part"><div style="font-family:Rubik,sans-serif;font-weight:700;font-size:15px;letter-spacing:.08em;color:#E8502A">{_e(t("part_b", lang))}</div>'
-        f'<div style="font-family:Rubik,sans-serif;font-weight:700;font-size:34px;line-height:1.15">{_e(t("part_b_title", lang))}</div>'
-        f'<div style="flex:1 1 100%;font-size:17px;color:#8C8780">{_e(t("part_b_sub", lang))}</div></div>',
+        report_base.part(t("part_b", lang), t("part_b_title", lang), t("part_b_sub", lang)),
         _audiences(page, lang), _market(page, lang), _prospects(page, lang), _plan(page, lang), _tracks(lang), _forecast(page, lang),
         _not_connected(page, lang),
-        f'<div class="uri">{_face(lang)}<div style="min-width:0"><p style="margin:0 0 16px;font-size:18px;line-height:1.6">{_e(t("close", lang))}</p>'
-        f'<a href="{ASK_URI}" target="_top" rel="noopener" style="display:inline-block;background:#E8502A;color:#141414;font-weight:700;font-size:16px;text-decoration:none;padding:13px 26px">'
-        f'{_e(t("ask", lang))}</a></div></div>',
-        '<div style="margin-top:56px;padding-top:22px;border-top:1px solid #2A2724;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;font-size:13px;color:#6E6A64">'
-        f'<div>{_e(t("foot_by", lang))}</div>' + (f'<div>{_e(t("foot_at", lang, at=when))}</div>' if when else "") + "</div>",
+        report_base.agent_closing(face, t("close", lang), t("ask", lang), ASK_URI),
+        report_base.footer(t("foot_by", lang), t("foot_at", lang, at=when) if when else ""),
     ]
     body = "".join(parts)
     text_only = re.sub(r"<(svg|style)\b.*?</\1>", "", body, flags=re.S)
     if organic_report.SLOT.search(re.sub(r"<[^>]+>", " ", text_only)):
         raise ValueError("an unfilled data slot would reach the reader")
-    direction = "rtl" if lang in RTL else "ltr"
-    return (f'<!doctype html>\n<html lang="{lang}" dir="{direction}">\n<head>\n<meta charset="utf-8">\n'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
-            f'<title>{_e(t("title", lang))} — {_e(head.get("domain") or "")}</title>\n'
-            '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Assistant:wght@300;400;600;700&family=Rubik:wght@500;700&display=swap">\n'
-            f'<style>{art["css"]}{CSS_MORE}</style>\n</head>\n<body>\n'
-            '<div style="background:#141414;color:#F2F0ED;font-family:Assistant,system-ui,sans-serif;font-weight:400;line-height:1.65;padding:0 0 96px;position:relative;overflow:clip">\n'
-            + (f'<div style="background:#E8502A;color:#141414;font:700 14px system-ui,sans-serif;padding:10px 16px" dir="ltr">{_e(banner)}</div>\n' if banner else "") +
-            f'<div class="wrap" style="max-width:880px;margin:0 auto;padding:0 32px;position:relative">\n{art["defs"]}\n{art["vines"]}\n{body}\n</div>\n</div>\n</body>\n</html>')
+    # THE MOTIF is this report's own: the climbing vine, from the design file. The base knows nothing of it.
+    return report_base.document(lang, f'{t("title", lang)} — {head.get("domain") or ""}', body, motif_css=art["css"], motif_defs=art["defs"],
+                                motif_side=art["vines"], more_css=CSS_MORE, banner=banner)
