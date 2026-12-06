@@ -69,3 +69,10 @@ def alert(label: str, issues: list):
     # Local file kept for monitor_agent's deep scan; Supabase is the durable copy
     _append_alert_history({"ts": ts, "source": "review", "label": label, "issues": issues})
     _persist_alert(label, issues)
+    # An alert raised HERE directly (not through agent_base.agent_alert) used to reach no bucket of the operator's
+    # at all. It goes to him as unclassified (core/technical_escalation.direct): capped, counted, never raises.
+    try:
+        from core import technical_escalation
+        technical_escalation.direct(label, issues)
+    except Exception:
+        pass

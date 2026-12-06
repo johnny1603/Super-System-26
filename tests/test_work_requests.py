@@ -202,7 +202,7 @@ class TechnicalEscalation(Base):
     def test_the_daily_cap_stops_the_spend(self):
         te.report("uri", 27, "one thing broke")
         self._patch(te, "daily_cap", lambda: 0)
-        self.assertEqual(te.sweep()["skipped"], "today's runs are used up")
+        self.assertEqual(te.sweep()["skipped"], "today's fault runs are used up")
         self.assertEqual(self.asked, [])
 
     def test_a_technical_chat_failure_goes_to_him(self):

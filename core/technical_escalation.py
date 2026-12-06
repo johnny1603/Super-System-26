@@ -41,7 +41,11 @@ SERVICE_NAME = "technical_escalation"
 STORE = "technical_escalation"            # app_settings: {"queue": [...], "seen": {fingerprint: iso}, "runs": [iso]}
 DEDUP_HOURS = 24
 DAILY_RUNS_SETTING = "operator_autonomous_daily_runs"
-DAILY_RUNS_DEFAULT = 6
+DAILY_RUNS_DEFAULT = 6                    # runs a day on FAULTS ONLY (the owner, 2026-12-07; watched, not yet measured)
+# An unclassified alert has its OWN runs a day and never takes one of a fault's: a morning's unclassified must not
+# eat the run a fault needs at night (the order of the queue does not protect against that).
+UNCLASSIFIED_RUNS_SETTING = "operator_unclassified_daily_runs"
+UNCLASSIFIED_RUNS_DEFAULT = 2
 QUEUE_MAX = 40
 WHAT_MAX = 1500
 WHO = "agent request"
@@ -73,6 +77,7 @@ def _read() -> dict:
     value.setdefault("queue", [])
     value.setdefault("seen", {})
     value.setdefault("runs", [])
+    value.setdefault("runs_unclassified", [])
     value.setdefault("shipping", [])
     return value
 
@@ -82,6 +87,7 @@ def _write(value: dict):
     cutoff = (_now() - timedelta(hours=DEDUP_HOURS * 2)).isoformat()
     value["seen"] = {k: v for k, v in value["seen"].items() if v >= cutoff}
     value["runs"] = [r for r in value["runs"] if r >= cutoff]
+    value["runs_unclassified"] = [r for r in value.get("runs_unclassified") or [] if r >= cutoff]
     value["queue"] = value["queue"][-QUEUE_MAX:]
     work_requests._write(STORE, value)
 
@@ -98,6 +104,14 @@ def daily_cap() -> int:
         return max(0, int(admin_service.get_setting(DAILY_RUNS_SETTING, DAILY_RUNS_DEFAULT)))
     except Exception:
         return DAILY_RUNS_DEFAULT
+
+
+def unclassified_daily_cap() -> int:
+    try:
+        from core import admin_service
+        return max(0, int(admin_service.get_setting(UNCLASSIFIED_RUNS_SETTING, UNCLASSIFIED_RUNS_DEFAULT)))
+    except Exception:
+        return UNCLASSIFIED_RUNS_DEFAULT
 
 
 # ─── An agent reports a problem ──────────────────────────────────────────────
@@ -126,6 +140,13 @@ def report(agent: str, client_id, what: str) -> dict:
 #   unclassified  nothing declared, wording not recognised: it reaches him all the same and he decides first whether
 #                 anything is broken - never dropped. Faults are worked first.
 # His own alerts and the audit trails stay out (NOT_HIS, by SOURCE): that is the loop guard.
+#
+# THE DIRECT ROUTE (2026-12-07): an alert raised with `master_agent.alert` itself, not through `agent_alert` (the
+# PayPal webhook, the branding page, governance, the promise tracker, ~30 lines in api_server), used to reach NO
+# bucket at all - a real fault there was never found out. It comes in now through `direct`, and EVERYTHING on it
+# enters as UNCLASSIFIED until a live day shows what that route produces (its volume was never measured; the entry
+# cap and the unclassified runs a day are the protection, and what a cap holds back is counted on /admin/team/).
+# Its lines are marked `[direct:<source>]` so they can be told apart and classified properly afterwards.
 # The same alert is passed once a day (memory first, then the stored fingerprint); a storm is capped per hour, each
 # label with its own cap, and what a cap held back is counted and printed - and is in the alerts table either way.
 FAULT = re.compile(r"\b(fail(ed|s|ure|ing)?|error|exception|timed? ?out|timeout|unreachable|could not|couldn't|cannot|"
@@ -134,13 +155,14 @@ FAULT = re.compile(r"\b(fail(ed|s|ure|ing)?|error|exception|timed? ?out|timeout|
 NOT_HIS = ("operator", "technical_escalation", "chat_fallback", "work_requests",
            "admin_view", "bulk_delete", "client_deletion", "review")
 # Sources whose every alert is a business event (the rest declare it line by line with alert_kinds.business)
-BUSINESS_SOURCES = ("capability_gap", "frustration", "credits", "lead_volume", "paypal_webhook", "governance")
+BUSINESS_SOURCES = ("capability_gap", "frustration", "credits", "lead_volume")
 OWNERS = (("website", "uri"), ("seo", "uri"), ("landing", "uri"), ("store", "uri"), ("wordpress", "uri"),
           ("media", "lior"), ("avatar", "lior"), ("production", "lior"), ("brand", "lior"), ("drive", "lior"),
           ("google_ads", "yoav"), ("meta_ads", "yoav"), ("campaign", "yoav"), ("search", "yoav"),
           ("meta_content", "maya"), ("tiktok", "maya"), ("youtube", "maya"), ("social", "maya"), ("content", "maya"))
 FAULTS_PER_HOUR = 12
-UNCLASSIFIED_PER_HOUR = 6
+UNCLASSIFIED_PER_HOUR = 3
+HELD_FLUSH_SECONDS = 60                     # what a cap held back is written to the stored counts at most this often
 UNCLASSIFIED = "[UNCLASSIFIED ALERT] "
 UNCLASSIFIED_NOTE = """
 THIS ALERT WAS NOT RECOGNISED AS A FAILURE BY ITS WORDING. First decide whether anything is actually broken. If it is
@@ -148,6 +170,8 @@ a business notice and nothing is broken, answer with one line saying so and stop
 prepare a change. If something IS broken, treat it like any reported problem."""
 _kinds = {}                                 # fingerprint -> "fault" | "unclassified" (this instance, for the caps)
 _held_back = {"fault": 0, "unclassified": 0}
+_held_pending = {"fault": 0, "unclassified": 0, "at": 0.0}
+_via_agent = threading.local()              # on = this alert is already being passed by agent_alert
 COUNT_DAYS = 14
 _passed = {}                                # fingerprint -> when (this instance)
 _busy = threading.local()
@@ -168,6 +192,8 @@ def label(source: str, issue: str, kind: str = "") -> str:
     source = str(source or "").lower()
     if _from(source, NOT_HIS):
         return "not_his"
+    if kind == "direct":
+        return "unclassified"               # the direct route: everything, until it is measured and classified
     if kind == "broken":
         return "fault"
     if kind == "business" or _from(source, BUSINESS_SOURCES):
@@ -197,12 +223,43 @@ def counts() -> dict:
         return {}
 
 
+def _note_held(kind: str):
+    """A cap held an alert back: counted on the stored record (throttled - a storm must not become a storm of writes)."""
+    _held_back[kind] += 1
+    _held_pending[kind] += 1
+    if time.time() - _held_pending["at"] < HELD_FLUSH_SECONDS:
+        return
+    _held_pending["at"] = time.time()
+    try:
+        state = _read()
+        for label_ in ("fault", "unclassified"):
+            for _ in range(_held_pending[label_]):
+                _count(state, f"held_{label_}")
+            _held_pending[label_] = 0
+        _write(state)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] held-back count not stored ({type(e).__name__})")
+
+
+def direct(source: str, issues) -> int:
+    """`master_agent.alert` calls this for every alert. One that came through `agent_alert` is already being passed
+    (with what its source declared) and is skipped here. Never raises. Returns how many were handed on."""
+    try:
+        if getattr(_via_agent, "on", False):
+            return 0
+        return sum(1 for issue in list(issues or [])[:3] if fault(source, issue, "direct").get("passed"))
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] a direct alert was not passed on ({type(e).__name__})")
+        return 0
+
+
 def fault(source: str, issue: str, kind: str = "") -> dict:
     """One failure, from anywhere: a connection that fails, data that will not load, a job that died. Never raises,
     never reaches a client. {"passed": bool, "why": str}."""
     try:
         if getattr(_busy, "on", False):
             return {"passed": False, "why": "inside his own work"}
+        via_direct = kind == "direct"
         kind = label(source, issue, kind)
         if kind == "not_his":
             return {"passed": False, "why": "his own or an audit trail", "as": kind}
@@ -219,14 +276,15 @@ def fault(source: str, issue: str, kind: str = "") -> dict:
             return {"passed": False, "why": "already passed today", "as": kind}
         cap = FAULTS_PER_HOUR if kind == "fault" else UNCLASSIFIED_PER_HOUR
         if sum(1 for k, at in _passed.items() if now - at < 3600 and _kinds.get(k) == kind) >= cap:
-            _held_back[kind] += 1
+            _note_held(kind)
             print(f"[{SERVICE_NAME}] hourly cap: {kind} alert from {source} NOT passed to the operator "
                   f"({_held_back[kind]} held back on this instance); it is in the alerts table")
             return {"passed": False, "why": "hourly cap", "as": kind}
         _passed[mark], _kinds[mark] = now, kind
         _busy.on = True
         try:
-            record = report(agent, client_id, ("" if kind == "fault" else UNCLASSIFIED) + f"[{source}] {issue}")
+            record = report(agent, client_id, ("" if kind == "fault" else UNCLASSIFIED)
+                            + f"[{'direct:' if via_direct else ''}{source}] {issue}")
         finally:
             _busy.on = False
         return {"passed": record.get("status") not in ("failed", "refused"), "why": str(record.get("status") or ""),
@@ -254,6 +312,8 @@ def _queue(client_id, params: dict) -> dict:
                            "what": what[:WHAT_MAX], "at": _now().isoformat(),
                            **({"unclassified": True} if what.startswith(UNCLASSIFIED) else {})})
     _count(state, "queued_unclassified" if what.startswith(UNCLASSIFIED) else "queued_fault")
+    if what.startswith(UNCLASSIFIED + "[direct:"):
+        _count(state, "queued_direct")
     _write(state)
     return {"waiting": True}
 
@@ -378,12 +438,19 @@ def sweep() -> dict:
     if not state["queue"]:
         return out
     day = _now().date().isoformat()
-    if sum(1 for r in state["runs"] if r[:10] == day) >= daily_cap():
-        return {**out, "skipped": "today's runs are used up"}
-    # a recognised fault is worked before an unclassified alert, each in the order it came
-    at = next((i for i, q in enumerate(state["queue"]) if not q.get("unclassified")), 0)
+    # TWO allowances that never lend to each other: a fault's runs are for faults only, an unclassified alert has
+    # its own few. A fault is worked first; an unclassified one only from its own allowance.
+    fault_left = daily_cap() - sum(1 for r in state["runs"] if r[:10] == day)
+    other_left = unclassified_daily_cap() - sum(1 for r in state["runs_unclassified"] if r[:10] == day)
+    at = next((i for i, q in enumerate(state["queue"]) if not q.get("unclassified")), None) if fault_left > 0 else None
+    if at is None and other_left > 0:
+        at = next((i for i, q in enumerate(state["queue"]) if q.get("unclassified")), None)
+    if at is None:
+        waiting_faults = sum(1 for q in state["queue"] if not q.get("unclassified"))
+        return {**out, "skipped": "today's fault runs are used up" if waiting_faults and fault_left <= 0
+                else "today's runs for unclassified alerts are used up"}
     item = state["queue"].pop(at)
-    state["runs"].append(_now().isoformat())
+    state["runs_unclassified" if item.get("unclassified") else "runs"].append(_now().isoformat())
     _count(state, "run_unclassified" if item.get("unclassified") else "run_fault")
     _write(state)
     try:

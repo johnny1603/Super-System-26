@@ -359,6 +359,7 @@ class AFaultAnywhere(Patching):
         self.assertNotIn("not a fault", _src("core", "technical_escalation.py"))                 # nothing is dropped on its wording
         for n in range(30):
             te.fault("cron", f"notice number {'y' * n}")
+        te._held_pending.update({"fault": 0, "unclassified": 0, "at": __import__("time").time()})
         self.assertEqual(sum(1 for s in self.sent if s[2].startswith(te.UNCLASSIFIED)), te.UNCLASSIFIED_PER_HOUR)
         self.assertTrue(te.fault("store_agent", "client 5: orders read failed")["passed"])       # its own cap: faults still pass
 
@@ -395,6 +396,68 @@ class AFaultAnywhere(Patching):
             self.assertIn("business(", src[max(0, at - 200):at + len(words)], path)
         self.assertIn('broken(f"client {client_id}: lead capture hit the daily cap', _src("core", "client_leads.py"))
 
+    def test_an_unclassified_alert_never_takes_a_faults_run_and_has_its_own_two(self):
+        self.assertEqual((te.DAILY_RUNS_DEFAULT, te.UNCLASSIFIED_RUNS_DEFAULT, te.UNCLASSIFIED_PER_HOUR), (6, 2, 3))
+        queue = [{"request_id": f"u{n}", "what": te.UNCLASSIFIED + "x", "unclassified": True, "agent": "maya"} for n in range(4)]
+        state = {"queue": queue, "shipping": [], "runs": [], "runs_unclassified": [], "seen": {}}
+        worked = []
+        self._patch(te, "_read", lambda: state)
+        self._patch(te, "_write", lambda value: None)
+        self._patch(te, "_work", lambda item: worked.append(item["request_id"]))
+        self._patch(te, "daily_cap", lambda: 6)
+        self._patch(te, "unclassified_daily_cap", lambda: 2)
+        for _ in range(4):
+            last = te.sweep()
+        self.assertEqual(worked, ["u0", "u1"])                                   # its own two, no more
+        self.assertEqual(state["runs"], [])                                      # not one of the faults' six was touched
+        self.assertIn("unclassified", last["skipped"])
+        state["queue"].append({"request_id": "f1", "what": "db failed", "agent": "uri"})
+        te.sweep()
+        self.assertEqual(worked[-1], "f1")                                       # a fault at night still has its run
+        # and the other way: the faults' runs used up does not stop an unclassified one, nor lend it a run
+        state2 = {"queue": [{"request_id": "f9", "what": "x failed", "agent": "uri"},
+                            {"request_id": "u9", "what": te.UNCLASSIFIED + "y", "unclassified": True, "agent": "uri"}],
+                  "shipping": [], "runs": [te._now().isoformat()] * 6, "runs_unclassified": [], "seen": {}}
+        self._patch(te, "_read", lambda: state2)
+        te.sweep()
+        self.assertEqual(worked[-1], "u9")
+        self.assertEqual(te.sweep()["skipped"], "today's fault runs are used up")
+
+    def test_an_alert_raised_directly_reaches_him_as_unclassified_and_only_once(self):
+        self.assertEqual(te.direct("paypal_webhook", ["client 27: invoice 5 was CANCELLED before payment"]), 1)
+        self.assertTrue(self.sent[-1][2].startswith(te.UNCLASSIFIED + "[direct:paypal_webhook]"))
+        self.assertEqual(te.direct("api", ["client 3: the token exchange failed"]), 1)    # even fault words: unclassified at first
+        self.assertTrue(self.sent[-1][2].startswith(te.UNCLASSIFIED))
+        self.assertEqual(te.direct("bulk_delete", ["bulk delete of leads by admin"]), 0)  # an audit trail stays out
+        self.assertEqual(te.direct("operator", ["x failed"]), 0)
+        te._via_agent.on = True                                                           # it came through agent_alert:
+        try:
+            self.assertEqual(te.direct("seo_agent", ["client 9: crawl failed"]), 0)       # passed there, not here again
+        finally:
+            te._via_agent.on = False
+        for n in range(20):
+            te.direct("api", [f"notice {'z' * n}"])
+        self.assertEqual(sum(1 for s in self.sent if s[2].startswith(te.UNCLASSIFIED)), te.UNCLASSIFIED_PER_HOUR)
+        self.assertIn("technical_escalation.direct(label, issues)", _src("agents", "master_agent.py"))
+        base = _src("core", "agent_base.py")
+        self.assertLess(base.index("_te._via_agent.on = True"), base.index("_master_alert(agent_name, issues)"))
+        self.assertIn("_te._via_agent.on = False", base)
+
+    def test_what_a_cap_held_back_is_counted_where_the_owner_sees_it(self):
+        state = {"queue": [], "shipping": [], "runs": [], "runs_unclassified": [], "seen": {}}
+        self._patch(te, "_read", lambda: state)
+        self._patch(te, "_write", lambda value: None)
+        te._held_pending.update({"fault": 0, "unclassified": 0, "at": 0.0})
+        te._note_held("unclassified")
+        day = next(iter(state["counts"]))
+        self.assertEqual(state["counts"][day]["held_unclassified"], 1)
+        te._note_held("unclassified")                                                     # inside the minute: kept, not written
+        self.assertEqual(state["counts"][day]["held_unclassified"], 1)
+        self.assertEqual(te._held_pending["unclassified"], 1)
+        page = _src("dashboard", "admin", "team", "index.html")
+        self.assertIn("held_unclassified", page)
+        self.assertIn("queued_direct", page)
+
     def test_what_reached_him_is_counted_by_label_per_day(self):
         state = {"queue": [], "shipping": [], "runs": [], "seen": {}}
         te._count(state, "queued_fault")
@@ -406,7 +469,8 @@ class AFaultAnywhere(Patching):
 
     def test_faults_are_worked_before_unclassified_and_he_is_told_to_decide_first(self):
         state = {"queue": [{"request_id": "u1", "what": te.UNCLASSIFIED + "x", "unclassified": True, "agent": "maya"},
-                           {"request_id": "f1", "what": "db failed", "agent": "uri"}], "shipping": [], "runs": [], "seen": {}}
+                           {"request_id": "f1", "what": "db failed", "agent": "uri"}], "shipping": [], "runs": [],
+                 "runs_unclassified": [], "seen": {}}
         worked = []
         self._patch(te, "_read", lambda: state)
         self._patch(te, "_write", lambda value: None)

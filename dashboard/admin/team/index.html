@@ -130,7 +130,9 @@ async function load() {
   const lines = Object.keys(days).sort().reverse().slice(0, 7).map(day => {
     const d = days[day];
     return day + ": נכנסו לתור " + (d.queued_fault || 0) + " תקלות ו-" + (d.queued_unclassified || 0) + " לא מסווגות; ריצות: "
-      + (d.run_fault || 0) + " על תקלות, " + (d.run_unclassified || 0) + " על לא מסווגות";
+      + (d.run_fault || 0) + " על תקלות, " + (d.run_unclassified || 0) + " על לא מסווגות"
+      + "; מהנתיב הישיר: " + (d.queued_direct || 0)
+      + "; נעצרו בתקרת הכניסה: " + (d.held_fault || 0) + " תקלות, " + (d.held_unclassified || 0) + " לא מסווגות";
   });
   document.getElementById("alertsToItzik").textContent = lines.length
     ? "התראות שהגיעו לאיציק (התראות עסקיות לא נכנסות): " + lines.join(" · ") : "עדיין לא נרשמה התראה שהגיעה לאיציק.";

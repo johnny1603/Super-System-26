@@ -110,3 +110,24 @@ queue and what his runs went to is counted per day by label (`counts()`, shown o
 Known gap: an alert raised with `master_agent.alert` directly (not through `agent_base.agent_alert`) never reaches
 this pipeline at all, in any bucket - the PayPal webhook, the branding page's buying signals, governance and the
 manager's promise tracker are raised that way.
+
+**Two allowances, and the direct route (the owner, 2026-12-07).** The operator's `DAILY_RUNS_DEFAULT` (6, setting
+`operator_autonomous_daily_runs`) runs a day are for FAULTS ONLY. An unclassified alert has its own
+`UNCLASSIFIED_RUNS_DEFAULT` (2, setting `operator_unclassified_daily_runs`) and neither lends to the other; the entry
+cap for unclassified is `UNCLASSIFIED_PER_HOUR` (3). The "known gap" above is closed: `master_agent.alert` hands every
+alert to `technical_escalation.direct`, and everything on that route enters as UNCLASSIFIED, marked
+`[direct:<source>]`, until a live day shows what it produces (one that came through `agent_alert` is not passed twice;
+the audit trails and his own stay out). What a cap held back is stored per day (`held_fault`, `held_unclassified`,
+written at most once a minute per instance) and shown on `/admin/team/` beside `queued_direct`.
+
+### On the list (not done - the owner's order, 2026-12-07)
+
+1. **Is six fault runs a day a ceiling we hit?** Do not change it; measure. After a week of live data on
+   `/admin/team/` (`run_fault` per day, and sweeps skipped with "today's fault runs are used up"), report what a real
+   day looks like. The system must work while the owner sleeps: a seventh fault that waits for tomorrow is found out
+   from a client.
+2. **Classify the direct route properly** once a live day shows what it produces (`queued_direct` and the
+   `[direct:<source>]` lines in the requests list): business sources out, declared breakages as faults.
+3. **Sweep every alert call site** (381 lines call an alert; about 25 were declared `business(...)` / `broken(...)`,
+   found by search). An undeclared business alert is labelled by its wording and can reach the operator as a fault or
+   unclassified - noise, not silence. Go through all of them once.

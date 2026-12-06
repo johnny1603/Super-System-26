@@ -37,7 +37,16 @@ def agent_alert(agent_name: str, issues: list):
     from core.alert_kinds import kind_of
     kinds = [kind_of(i) for i in (issues or [])]           # what the SOURCE declared, read before the line is redacted
     issues = [redact(str(i)) for i in (issues or [])]
-    _master_alert(agent_name, issues)
+    try:                                                   # the direct route must not pass this alert a second time
+        from core import technical_escalation as _te
+        _te._via_agent.on = True
+    except Exception:
+        _te = None
+    try:
+        _master_alert(agent_name, issues)
+    finally:
+        if _te is not None:
+            _te._via_agent.on = False
     # A fault anywhere - not only inside a chat - also goes to the operator (core/technical_escalation.fault):
     # deduped, capped, never raises, never his own alerts
     try:
