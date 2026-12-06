@@ -519,7 +519,8 @@ def _e(value) -> str:
 def page_headers() -> dict:
     csp = "; ".join(["sandbox", "default-src 'none'", "style-src 'unsafe-inline' https://fonts.googleapis.com",
                      "font-src https://fonts.gstatic.com", "img-src data:", "base-uri 'none'", "form-action 'none'",
-                     "object-src 'none'", "frame-ancestors 'none'"])
+                     # 'self': the dashboard's own report viewer frames it (core/report_viewing); no other site can
+                     "object-src 'none'", "frame-ancestors 'self'"])
     return {"Cache-Control": "no-store", "Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff",
             "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"}
 

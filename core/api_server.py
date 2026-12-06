@@ -1471,6 +1471,7 @@ class ClientChatRequest(BaseModel):
                               # specialist personas are READ-ONLY by
                               # construction (see support_agent's docstring)
     help_connection: str = ""  # a core/connection_help id — the "עזרה" button
+    viewing: str = ""          # the report open beside the chat (core/report_viewing.KINDS); anything else is nothing
 
 @app.get("/api/client/performance")
 def client_performance(request: Request):
@@ -1605,7 +1606,8 @@ def client_chat(req: ClientChatRequest, request: Request, background_tasks: Back
 
 
 def _client_chat_turn(req, client_id: int, background_tasks: BackgroundTasks):
-    from core import chat_timing
+    from core import chat_timing, report_viewing
+    report_viewing.set_viewing(getattr(req, "viewing", ""))      # set on EVERY turn, so nothing is left from another
     try:
         from agents.support_agent import (PERSONAS, answer_persona_question,
                                            answer_support_question, persona_channel)

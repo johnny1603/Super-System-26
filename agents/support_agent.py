@@ -1673,6 +1673,8 @@ def _cards_payload(client_id: int, persona_id: str, payload: dict, message: str)
         payload.update(chat_approval.for_model(client_id, persona_id, _client_language(client_id, message)))
         from core import voice_mode
         payload.update(voice_mode.for_model())            # a spoken turn: said the way a person talks, decides nothing
+        from core import report_viewing
+        payload.update(report_viewing.for_model(client_id))   # the report he has open beside this chat, with its data
     except Exception as e:
         log_step(AGENT_NAME, "cards_payload", f"client {client_id}: left out ({type(e).__name__})")
 

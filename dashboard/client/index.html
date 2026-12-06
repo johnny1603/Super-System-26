@@ -607,6 +607,16 @@ body {
 .cw-tool:disabled { opacity: .45; cursor: default; }
 .cw-tool.live { border-color: #E5484D; color: #E5484D; }
 .cw-input-area.recording .cw-tool { display: none; }
+/* The report viewer: a report opens INSIDE the dashboard, under the chat windows, with the manager one click away */
+.report-viewer { position: fixed; inset: 0; z-index: 190; background: var(--panel); display: flex; flex-direction: column; }
+.rv-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.rv-title { flex: 1; min-width: 120px; font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-ask { height: 40px; padding: 0 16px; border-radius: 20px; border: none; background: var(--accent); color: #fff;
+  font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.rv-btn { height: 40px; padding: 0 13px; border-radius: 20px; border: 1px solid var(--border); background: var(--panel-2);
+  color: inherit; font-family: inherit; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; align-items: center;
+  text-decoration: none; white-space: nowrap; }
+.rv-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 .cw-btn:hover { border-color: var(--accent); color: var(--accent); }
 .cw-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 /* flex-end: the send button stays at the bottom as the textarea grows */
@@ -4326,6 +4336,9 @@ const DASH_I18N = {
   seo_box_btn_build: { he:'להכין לי את הדוח', en:'Prepare my report', fr:'Préparer mon rapport', ar:'جهّزوا تقريري', ru:'Подготовить отчёт' },
   seo_box_btn_refresh: { he:'לעדכן את הדוח', en:'Update the report', fr:'Mettre à jour le rapport', ar:'تحديث التقرير', ru:'Обновить отчёт' },
   seo_box_btn_upgrade: { he:'מה כולל הקידום האורגני?', en:'What does organic SEO include?', fr:'Que comprend le référencement naturel ?', ar:'ماذا يشمل التحسين المجاني؟', ru:'Что входит в органическое продвижение?' },
+  rv_ask: { he:'שאלו את {name} על הדוח', en:'Ask {name} about this report', fr:'Demander à {name} à propos du rapport', ar:'اسألوا {name} عن التقرير', ru:'Спросить {name} об отчёте' },
+  rv_newtab: { he:'לשונית חדשה', en:'New tab', fr:'Nouvel onglet', ar:'تبويب جديد', ru:'Новая вкладка' },
+  rv_close: { he:'סגירה', en:'Close', fr:'Fermer', ar:'إغلاق', ru:'Закрыть' },
   seo_box_open: { he:'לפתוח את הדוח', en:'Open the report', fr:'Ouvrir le rapport', ar:'فتح التقرير', ru:'Открыть отчёт' },
   seo_confirm_recent: { he:'המדידה האחרונה נעשתה ב-{t} (שעון ישראל). להכין דוח חדש בכל זאת?', en:'The last measurement was taken on {t} (Israel time). Prepare a new report anyway?', fr:'La dernière mesure date du {t} (heure d\'Israël). Préparer un nouveau rapport quand même ?', ar:'آخر قياس كان في {t} (بتوقيت إسرائيل). هل نُعدّ تقريرًا جديدًا مع ذلك؟', ru:'Последнее измерение сделано {t} (время Израиля). Всё равно подготовить новый отчёт?' },
   seo_confirm_yes: { he:'כן, להכין חדש', en:'Yes, prepare a new one', fr:'Oui, en préparer un nouveau', ar:'نعم، أعدّوا تقريرًا جديدًا', ru:'Да, подготовить новый' },
@@ -9456,7 +9469,8 @@ async function sendInWindow(personaId, extra) {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ message: text, persona: personaId }, extra || {})),
+      body: JSON.stringify(Object.assign({ message: text, persona: personaId },
+        (typeof VIEWING_REPORT === 'string' && VIEWING_REPORT) ? { viewing: VIEWING_REPORT } : {}, extra || {})),
     });
     const data = await res.json();
     // A freshly opened window may still be loading its history: the reply and
@@ -14781,6 +14795,43 @@ function planAsk() {
   sendInWindow(persona);
 }
 
+// ─── The report viewer (core/report_viewing): the account manager is reachable ON the report ───
+// A report opens inside the dashboard instead of a bare tab. The report itself stays a sandboxed page with no script;
+// the button above it opens the manager's own chat window, and while the report is open every message says which
+// report the client is looking at, so the answer is about what is in front of him.
+let VIEWING_REPORT = '';
+function closeReportViewer() {
+  const el = document.getElementById('reportViewer');
+  if (el) el.remove();
+  VIEWING_REPORT = '';
+}
+function openReportViewer(kind, href, title) {
+  if (typeof href !== 'string' || href.indexOf('/api/client/') !== 0) return false;
+  closeReportViewer();
+  const t = uallakI18n.t;
+  const mk = (tag, cls, text) => { const n = document.createElement(tag); n.className = cls; if (text) n.textContent = text; return n; };
+  const box = mk('div', 'report-viewer'); box.id = 'reportViewer';
+  const bar = mk('div', 'rv-bar');
+  const ask = mk('button', 'rv-ask', '💬 ' + t('rv_ask', { name: managerName() })); ask.type = 'button';
+  ask.onclick = () => openAgentWindow('general');
+  const tab = mk('a', 'rv-btn', t('rv_newtab')); tab.href = href; tab.target = '_blank'; tab.rel = 'noopener';
+  const close = mk('button', 'rv-btn', '✕ ' + t('rv_close')); close.type = 'button'; close.onclick = closeReportViewer;
+  bar.append(mk('div', 'rv-title', title || ''), ask, tab, close);
+  const frame = mk('iframe', 'rv-frame'); frame.setAttribute('sandbox', 'allow-top-navigation-by-user-activation');
+  frame.title = title || ''; frame.src = href;
+  box.append(bar, frame);
+  document.body.appendChild(box);
+  VIEWING_REPORT = kind;
+  return true;
+}
+function reportLinkClick(kind) {
+  return function (e) {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;                 // the client asked for a new tab himself
+    const a = e.currentTarget;
+    if (openReportViewer(kind, a.getAttribute('href'), a.textContent.trim())) e.preventDefault();
+  };
+}
+
 // ─── The organic SEO report box (GET /api/client/seo-report, core/seo_report) ─
 let SEO_STATE = null;
 async function loadSeoReport() {
@@ -14809,6 +14860,7 @@ async function loadSeoReport() {
     a.hidden = !ready;
     if (ready) a.href = href;
   });
+  if (typeof reportLinkClick === 'function') document.getElementById('seoBoxView').onclick = reportLinkClick('seo_report');
   box.hidden = false;
   loadSeoAudit();
 }
@@ -14829,6 +14881,7 @@ async function loadSeoAudit() {
   if (!ready) return;
   link.href = d.view_url;
   link.textContent = d.open_label;
+  if (typeof reportLinkClick === 'function') link.onclick = reportLinkClick('seo_audit');
   // A report EXISTS: opening it is the primary action; preparing another becomes the secondary one
   link.className = 'sugg-btn approve';
   const again = document.getElementById('seoBoxBtn');

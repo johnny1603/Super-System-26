@@ -975,7 +975,22 @@ TikTok campaign management) do not exist yet — today the system sells; it does
     report): `propose()` stores the row RUNNING (`decided_by="system"`), starts it, and the reply says it STARTED
     (`started` / `IN_PACKAGE_STARTED`). Never two runs of one. A new research/prepare action joins the set; an action
     that publishes, sends, spends or decides NEVER does.
-  - `core/prescan.py` = WE LOOK BEFORE WE ASK: store + products, site + pages, Search Console queries, Analytics
+  - THE DEEP CHARACTERIZATION IS A BUSINESS CONSULTANT'S CONVERSATION (2026-12-07, `agents/interview_agent`): the business
+  before the website (`site_role` first), then strengths, past advertising, reviews, logo, media, social, the owner's
+  involvement, and only then money. `CONSULT_FIELDS` are kept as the owner's words like `BUSINESS_FIELDS`. Length is
+  NOT capped. The standard for the client's whole first hour: someone else is flying - plain words, comfort over
+  showing power.
+  - `core/google_reviews.py` = reviews are CHECKED, never asked: Places (Text Search ids only + Place Details at the
+    Atmosphere tier), matched by the client's own site, read LIVE on the turn that speaks of them. ONLY the place id is
+    stored (`google_place:<id>`); the reviews AND our conclusion from them are not (Places policies). Check:
+    `bash scripts/reviews_check.sh 27`.
+  - The opening STARTS the in-package phrase research (`OPENING_WORK`, `characterization_hold.working`); the rule of
+    2026-12-06 still holds: no card, approval or offer reaches the client while the conversation lasts.
+  - Organic: nothing before the budget is on file; after it a human sentence, no count, no position, no timeline (the
+    cost of a phrase is not measured yet).
+  - `core/report_viewing.py` = the manager is reachable ON the report: the page's report viewer frames the report
+    (still sandboxed, no script) and each chat message carries `viewing`; only KINDS, only the session client's data.
+- `core/prescan.py` = WE LOOK BEFORE WE ASK: store + products, site + pages, Search Console queries, Analytics
     traffic, ad spend, connections (quick, bounded, in threads) and a web search of the market (behind the page only).
     Stored `prescan:<id>`, 24 h. Reads only; the paid research stays AFTER the conversation. Every number the manager
     says in the characterization must stand in it (`unsupported_numbers`) or the turn is sent in fixed words.
