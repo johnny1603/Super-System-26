@@ -231,8 +231,10 @@ class Turn:
         # sends a greeting in three parts. A message that follows it gets its
         # own turn, or the one restart below (core/chat_route.small_talk).
         try:
-            from core import chat_route
-            if chat_route.small_talk(self.own_text):
+            from core import chat_route, voice_mode
+            # A SPOKEN turn is whole when it arrives (the line itself waited for the client to finish speaking):
+            # waiting again for "more messages" was seconds of silence in every answer of a call.
+            if chat_route.small_talk(self.own_text) or voice_mode.active():
                 window = 0
         except Exception:
             pass

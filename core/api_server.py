@@ -142,8 +142,20 @@ async def _time_requests(request: Request, call_next):
     ticket = request_timing.begin()
     try:
         response = await call_next(request)
-    except Exception:
+    except Exception as e:
         request_timing.abandon(ticket)
+        # A route that died - a scheduler job included - reaches the operator (core/technical_escalation.fault):
+        # the route TEMPLATE and the error's type only, off the event loop, never able to mask the error itself
+        try:
+            import asyncio
+            from core import technical_escalation
+            died = getattr(request.scope.get("route"), "path", "") or _ID_SEGMENT.sub("/{id}", request.url.path)
+            if died.startswith("/api/") and not died.startswith("/api/voice/"):
+                asyncio.get_running_loop().run_in_executor(
+                    None, technical_escalation.fault, "route",
+                    f"{request.method} {died} died with an unhandled error ({type(e).__name__})")
+        except Exception:
+            pass
         raise
     # the route TEMPLATE ("/api/client/actions/{action_id}"), never the address that was asked for
     route = getattr(request.scope.get("route"), "path", "") or _ID_SEGMENT.sub("/{id}", request.url.path)
@@ -9065,8 +9077,15 @@ def operator_work_requests(request: Request, client_id: int = None, limit: int =
 def work_requests_sweep():
     # Cloud Scheduler, every 5 minutes (scripts/schedule_jobs.sh): a technical problem an agent passed to the
     # operator is worked INSIDE this request (core/technical_escalation.sweep), at most one a call
-    from core import technical_escalation
-    return {"success": True, "data": technical_escalation.sweep()}
+    from core import operator_stale, technical_escalation
+    return {"success": True, "data": {**technical_escalation.sweep(), "stale_approvals": operator_stale.run()}}
+
+@app.get("/api/admin/approvals/sweep", dependencies=[Depends(_require_admin_key)])
+def admin_approvals_sweep():
+    # scripts/clear_stale_approvals.sh: close NOW every approval that can no longer be completed, and say what closed
+    from core import operator_stale
+    out = operator_stale.run(by="owner script", force=True)
+    return {"success": True, "data": {**out, "report": operator_stale.text(out) if (out.get("codes") or out.get("changes") or out.get("not_closed")) else ""}}
 
 @app.get("/api/admin/voice/report", dependencies=[Depends(_require_admin_key)])
 def admin_voice_report():
@@ -9120,6 +9139,11 @@ def admin_reviews_trace(req: ReviewsCheckRequest):
 class ClientVoiceStartRequest(BaseModel):
     persona: str = "general"
 
+class ClientVoiceCallRequest(BaseModel):
+    session: str = ""
+    reason: str = ""          # why the line dropped, as the page saw it (a code, never words)
+    gaps: list = []           # the page's stopwatch, milliseconds: the client's words ended -> the answer started
+
 class ClientSpeakRequest(BaseModel):
     persona: str = "general"
     digest: str = ""          # names one of OUR stored messages to this client; the words are read from the record
@@ -9159,6 +9183,31 @@ def client_voice_start(req: ClientVoiceStartRequest, request: Request):
         raise HTTPException(status_code=409, detail={"code": "ERR_VOICE_NOT_NOW"})
     try:
         return {"success": True, "data": voice_session.start(agent, f"client:{client_id}", client_id)}
+    except voice_session.VoiceError as e:
+        raise _voice_error(e)
+
+@app.post("/api/client/voice/resume")
+def client_voice_resume(req: ClientVoiceCallRequest, request: Request):
+    # The line dropped while the client is still in the call: the SAME conversation goes on, with no second greeting
+    client_id = _require_session(request)
+    from core import voice_session
+    if _admin_view_client(request) is not None:
+        raise HTTPException(status_code=403, detail={"code": "ERR_VOICE_NOT_OPEN"})
+    try:
+        return {"success": True, "data": voice_session.resume(req.session, f"client:{client_id}", req.reason)}
+    except voice_session.VoiceError as e:
+        raise _voice_error(e)
+
+@app.post("/api/client/voice/pending")
+def client_voice_pending(req: ClientVoiceCallRequest, request: Request):
+    # Is an answer the agent said he would come back with waiting to be spoken? Also takes the page's stopwatch.
+    client_id = _require_session(request)
+    from core import voice_session
+    try:
+        who = f"client:{client_id}"
+        if req.gaps:
+            voice_session.note_gaps(req.session, who, req.gaps)
+        return {"success": True, "data": voice_session.pending(req.session, who)}
     except voice_session.VoiceError as e:
         raise _voice_error(e)
 

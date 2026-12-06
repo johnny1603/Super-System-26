@@ -17,8 +17,13 @@ WHERE IT RUNS (never said to a client - `core/vendor_names` scrubs it, and nothi
 
 `source`: "generate" = from scratch; "client_material" = a real file of the client's is chosen and used, NEVER
 generated in its place (nothing fitting = `needs_real_asset`); "auto" (default) = the client's material first, a
-generated one only when nothing real fits. WHAT IS NOT BUILT: cutting, grading or retouching an existing video or
-photo. "From the client's material" today means choosing the right real file and fitting it to the format.
+generated one only when nothing real fits.
+
+EDITING the client's own file (2026-12-07, core/media_edit, docs/MEDIA-EDIT.md): `edit_video` / `edit_image` take a
+`file_id` of the client's and either a `plan` or a `request` in words, and return a NEW edited file (trim, cut, dead
+air removed, platform format, speed, fades, sound levelled, music bed, narration, joined clips; a photo: format,
+enhance, brightness / contrast). What the bench cannot do (it does not watch or listen: captions, best moments,
+retouching, grading) comes back in `not_done` - said, never approximated.
 
 Everything lands in the client's Drive for review. Nothing is published from here. NEVER RUN LIVE.
 """
@@ -220,9 +225,42 @@ def avatar(client_id, params: dict) -> dict:
     return {**out, "kind": "avatar"}
 
 
+def edit(client_id, params: dict, kind: str) -> dict:
+    """The client's own file, edited: `plan` as given, or planned from `request` on the measured facts."""
+    from core import media_edit
+    file_id = str(params.get("file_id") or "").strip()
+    if not file_id:
+        return {**_fail("no_file", "name the client's file to edit (file_id)"), "kind": f"edit_{kind}"}
+    plan, cannot = params.get("plan"), []
+    try:
+        if not plan:
+            request = str(params.get("request") or "").strip()
+            if not request:
+                return {**_fail("no_request", "say what to do to the file (request) or give a plan"), "kind": f"edit_{kind}"}
+            facts = media_edit.measure(int(client_id), file_id) if kind == "video" else {}
+            planned = media_edit.plan_from_request(int(client_id), request, facts, kind,
+                                                   language=str(params.get("language") or "he"))
+            plan, cannot = planned["plan"], planned["cannot"]
+    except media_edit.EditError as e:
+        return {**_fail(e.code, e.detail), "kind": f"edit_{kind}"}
+    except Exception as e:
+        return {**_fail("plan_failed", type(e).__name__), "kind": f"edit_{kind}"}
+    run = media_edit.edit_video if kind == "video" else media_edit.edit_image
+    return {**run(int(client_id), file_id, plan), "kind": f"edit_{kind}", "not_done": cannot}
+
+
+def edit_video(client_id, params: dict) -> dict:
+    return edit(client_id, params, "video")
+
+
+def edit_image(client_id, params: dict) -> dict:
+    return edit(client_id, params, "image")
+
+
 def _summary(output: dict) -> dict:
     return {k: output.get(k) for k in ("success", "kind", "status", "code", "file_id", "link", "source_asked",
-                                       "seconds", "chars", "price_measured") if output.get(k) is not None}
+                                       "seconds", "chars", "price_measured", "source_file_id", "done", "not_done")
+            if output.get(k) is not None}
 
 
 def register_kinds():
@@ -235,3 +273,8 @@ def register_kinds():
     wr.register("lior", "music", "a piece of music from a description (instrumental by default)", music, summary=_summary)
     wr.register("lior", "voice", "a narration of given words in one of our voices", voice, summary=_summary)
     wr.register("lior", "avatar", "a short presenter clip of the client's own character", avatar, summary=_summary)
+    wr.register("lior", "edit_video", "the client's own video EDITED into a new file: trimmed, cut, dead air removed, "
+                "fitted to a format, sound levelled, music or narration added, clips joined", edit_video,
+                estimate=lambda cid, p: 0, summary=_summary)
+    wr.register("lior", "edit_image", "the client's own photo edited into a new file: fitted to a format, enhanced",
+                edit_image, estimate=lambda cid, p: 0, summary=_summary)

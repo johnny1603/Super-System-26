@@ -12,7 +12,12 @@
      (2) a message's audio is kept on THIS device for 30 days (the browser's cache, emptied on sign-out) so a second
      press or a reopened conversation plays at once and asks nobody; (3) the next message is asked for ahead of the
      press ONLY after the two before it were played - and the server decides that again by itself.
-   - What is shown while talking is a live view. The record is the server's: the window reloads it at the end.
+   - ONE CALL IS ONE CONVERSATION (2026-12-07). The call lives until the client ends it. A line that drops is
+     reconnected INSIDE the same call (the server's /resume: same record, no second greeting) - the greeting is handed
+     to the line by this page on the call's FIRST connection only. Nothing reloads the window, during or after.
+   - HE COMES BACK. When the agent said he is looking into something, the page asks the server whether the answer
+     is ready (/pending) and nudges the line so he SPEAKS it; the client never waits in silence for his own next word.
+   - THE GAP IS TIMED HERE: the client's words ended -> the agent's answer started. Numbers only, sent to /pending.
 */
 (function () {
   'use strict';
@@ -48,26 +53,80 @@
 
   function busy(delta) { window.__uallakBusy = Math.max(0, (window.__uallakBusy || 0) + delta); }   // no reload mid-conversation
 
+  var RESUME_MIN_MS = 4000;      // a line that drops again sooner than this is not reconnected a second time in a row
+  var ASK_AFTER_MS = 5000, ASK_EVERY_MS = 2500;
+
+  // ONE connection of the call (a "leg"). The first carries the greeting; a reconnection carries none.
+  async function connect(session, d, greeting) {
+    var leg = ++session.leg;
+    var mine = function () { return live === session && !session.ended && session.leg === leg; };
+    session.connectedAt = Date.now();
+    var config = {
+      signedUrl: d.signed_url, connectionType: 'websocket', customLlmExtraBody: { token: d.token },
+      onMessage: function (m) {
+        if (!mine() || !m || !m.message || m.message === session.ready) return;
+        var user = m.source === 'user';
+        if (user) { session.userAt = performance.now(); session.askAt = Date.now() + ASK_AFTER_MS; }
+        else if (session.userAt && session.bridges.indexOf(m.message) < 0) {
+          session.gaps.push(Math.round(performance.now() - session.userAt)); session.userAt = 0;      // his ANSWER started
+        }
+        session.opts.onMessage(user ? 'user' : 'agent', m.message);
+      },
+      onModeChange: function (m) { if (mine()) session.opts.onState(m && m.mode === 'speaking' ? 'speaking' : 'listening'); },
+      onDisconnect: function (details) { if (mine()) dropped(session, (details && (details.reason || details.message)) || 'closed'); },
+      onError: function (message) { if (mine()) dropped(session, 'error ' + String(message || '').slice(0, 40)); },
+    };
+    if (greeting) { config.overrides = {}; config.overrides['agent'] = { firstMessage: greeting }; }   // words only: who speaks is the server's
+    var conv = await window.ElevenLabsClient.Conversation.startSession(config);
+    if (!mine()) { try { conv.endSession(); } catch (e) { /* closed */ } return; }
+    session.conv = conv;
+    session.opts.onState('listening');
+  }
+
+  // The line closed and the client did not end the call: the same call goes on, on a new line, without a greeting.
+  async function dropped(session, why) {
+    if (session.ended || session.resuming) return;
+    var quick = Date.now() - session.connectedAt < RESUME_MIN_MS;
+    if (!session.canResume || (quick && session.quickDrops++ >= 1)) return finish(session, 'ERR_VOICE_DROPPED');
+    if (!quick) session.quickDrops = 0;
+    session.resuming = true; session.conv = null;
+    try {
+      var d = await post('/resume', { session: session.id, reason: String(why).replace(/[^A-Za-z0-9_ :.-]/g, '').slice(0, 80) });
+      session.resuming = false;
+      if (!session.ended) await connect(session, d, '');
+    } catch (e) { session.resuming = false; await finish(session, 'ERR_VOICE_DROPPED'); }
+  }
+
+  // While an answer is owed ("I am looking into it"), ask whether it is ready, and nudge the line so he speaks it.
+  async function ask(session) {
+    if (session.ended || session.asking || !session.askAt || Date.now() < session.askAt || !session.conv) return;
+    session.asking = true;
+    try {
+      var gaps = session.gaps.splice(0, session.gaps.length);
+      var d = await post('/pending', { session: session.id, gaps: gaps });
+      if (d.state === 'ready' && session.conv && !session.ended) {
+        session.conv.sendUserMessage(session.ready); session.askAt = Date.now() + 6000;
+      } else session.askAt = d.state === 'working' ? Date.now() + ASK_EVERY_MS : 0;
+    } catch (e) { session.askAt = Date.now() + ASK_EVERY_MS * 2; }
+    session.asking = false;
+  }
+
   // opts: { persona, onState('listening'|'speaking'), onMessage('user'|'agent', text), onEnd(errorCode or '') }
   async function start(opts) {
     if (live) return;
-    var session = { persona: opts.persona, id: '', conv: null, ended: false, timer: null, counted: false, opts: opts };
+    var session = { persona: opts.persona, id: '', conv: null, ended: false, timer: null, counted: false, opts: opts, leg: 0,
+      canResume: false, resuming: false, quickDrops: 0, connectedAt: 0, gaps: [], userAt: 0, askAt: 0, asking: false,
+      ready: '', bridges: [], asker: null };
     live = session;
     try {
       var d = await post('/start', { persona: opts.persona });
-      session.id = d.session;
+      session.id = d.session; session.ready = d.ready || ''; session.bridges = d.bridges || [];
+      session.canResume = !!d.greeting;         // a line that greets by itself would greet again: it is not reconnected
       await loadSdk();
-      session.conv = await window.ElevenLabsClient.Conversation.startSession({
-        signedUrl: d.signed_url, connectionType: 'websocket', customLlmExtraBody: { token: d.token },
-        onMessage: function (m) { if (live === session && m && m.message) opts.onMessage(m.source === 'user' ? 'user' : 'agent', m.message); },
-        onModeChange: function (m) { if (live === session) opts.onState(m && m.mode === 'speaking' ? 'speaking' : 'listening'); },
-        onDisconnect: function () { finish(session, ''); },
-        onError: function () { finish(session, 'ERR_VOICE_VENDOR'); },
-      });
-      if (session.ended) { try { session.conv.endSession(); } catch (e) { /* closed */ } return; }
-      opts.onState('listening');
       session.timer = setTimeout(function () { finish(session, ''); }, (d.max_seconds || 900) * 1000);
       busy(1); session.counted = true;
+      await connect(session, d, d.greeting || '');
+      if (session.ready) session.asker = setInterval(function () { ask(session); }, 1000);
     } catch (e) {
       var mic = e && /NotAllowed|Permission|denied/i.test(String(e.name || '') + String(e.message || ''));
       await finish(session, mic ? 'mic' : String((e && e.message) || 'ERR_VOICE'));
@@ -78,11 +137,15 @@
     if (!session || session.ended) return;
     session.ended = true;
     if (session.timer) clearTimeout(session.timer);
+    if (session.asker) clearInterval(session.asker);
     if (session.counted) busy(-1);
     var conversationId = '';
     try { if (session.conv) { conversationId = session.conv.getId() || ''; await session.conv.endSession(); } } catch (e) { /* already closed */ }
     if (live === session) live = null;
-    if (session.id) { try { await post('/end', { session: session.id, conversation_id: conversationId }); } catch (e) { /* the cap still counts it */ } }
+    if (session.id) {
+      try { if (session.gaps.length) await post('/pending', { session: session.id, gaps: session.gaps.splice(0, session.gaps.length) }); } catch (e) { /* a measure only */ }
+      try { await post('/end', { session: session.id, conversation_id: conversationId }); } catch (e) { /* the cap still counts it */ }
+    }
     try { session.opts.onEnd(error || ''); } catch (e) { /* the page's own drawing */ }
   }
 

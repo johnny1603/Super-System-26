@@ -273,7 +273,7 @@ class TheThreeStops(unittest.TestCase):
 class ProductionHouse(Base):
     def test_lior_produces_the_five_kinds_and_only_he_does(self):
         team = wr.domains()
-        self.assertEqual(sorted(team["lior"]["does"]), ["avatar", "image", "music", "video", "voice"])
+        self.assertEqual(sorted(team["lior"]["does"]), ["avatar", "edit_image", "edit_video", "image", "music", "video", "voice"])
         for agent in ("maya", "yoav", "uri"):
             self.assertFalse(set(team[agent]["does"]) & {"image", "video", "music", "voice", "avatar"})
 

@@ -315,3 +315,24 @@ clients, client state, code); Cloud Run/logs answer "no permission yet" and Tier
   `POST …/conversations/archive`, `GET …/conversations/{id}`, `POST …/conversations/{id}/delete`
   `{confirm}`.
 - **Tests:** `tests/test_operator_threads.py`.
+
+## Stale approvals (2026-12-07, `core/operator_stale.py`) — NEVER RUN LIVE
+
+Nothing is left waiting for a human who walked away. Before this, a one-time code that was never typed stayed in
+storage until someone tried it, and a change nobody approved stayed "proposed" for ever.
+
+| What was abandoned | When | What happens | Reason recorded |
+|---|---|---|---|
+| a one-time code never used | past its 10 minutes | the row is removed (`operator_gate.sweep`) | counted in the report |
+| a proposed change nobody approved | `PROPOSED_HOURS` (48) | change closed; nothing was ever pushed | `not_approved_in_time` |
+| an open pull request nobody merged | `PR_HOURS` (72) | the pull request is closed on GitHub FIRST, then the change | `pr_not_merged_in_time` / `pr_already_closed` / `pr_merged_outside` |
+| a merge / deploy whose result was never read | `DEPLOY_HOURS` (3) | read once more; still unknown = closed | `deploy_result_never_read` (never called success or failure) |
+
+What GitHub did not confirm stays open and is listed as not closed. A closed change is history (`status: closed`,
+`closed_reason`, `closed_from`), its card says why, and it can no longer be approved; the same fix is proposed again as
+a new change. No code or branch is deleted.
+
+Runs: every 30 minutes inside the existing job `work-requests-sweep`; the operator's own `run_reaper`; and now, once,
+by the owner: `bash scripts/clear_stale_approvals.sh` (prints what was closed). The owner is told in his conversation
+with the operator only when something closed. The first clearing of what is hanging today happens when that script
+(or the job) runs after deploy - it has not run.

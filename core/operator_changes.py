@@ -180,7 +180,8 @@ def get(change_id: str) -> dict:
 def public(change: dict) -> dict:
     """What the page shows (the edits themselves stay server-side; the diff is the view)."""
     keys = ("id", "title", "what_he", "why_he", "status", "files", "diff", "base_sha", "branch",
-            "pr_number", "pr_url", "head_sha", "merge_sha", "deploy_run", "created_at", "updated_at", "error")
+            "pr_number", "pr_url", "head_sha", "merge_sha", "deploy_run", "created_at", "updated_at", "error",
+            "closed_reason", "closed_from")
     return {k: change.get(k) for k in keys}
 
 
@@ -492,3 +493,58 @@ def autonomous_merge_and_deploy(change_id: str, who: str) -> dict:
     _save(change)
     operator_actions.audit(f"tier3 AUTONOMOUS merge_deploy OK change {change['id']} merged {merge_sha[:12]}", who)
     return public(change)
+
+
+# ─── An approval nobody completed closes itself (2026-12-07, core/operator_stale) ────────────────
+PROPOSED_HOURS = 48
+PR_HOURS = 72
+DEPLOY_HOURS = 3
+OPEN_STATUSES = ("proposed", "pr_open", "merged", "deploying")
+
+
+def _close(change: dict, reason: str, who: str) -> dict:
+    from core import operator_actions
+    was = change["status"]
+    change.update(status="closed", closed_reason=reason, error=reason, closed_from=was)
+    _save(change)
+    operator_actions.audit(f"change {change['id']} CLOSED from {was}: {reason}", who)
+    return {"id": change["id"], "title": change.get("title", ""), "was": was, "reason": reason}
+
+
+def close_abandoned(who: str = "operator") -> dict:
+    """{"closed": [...], "not_closed": [...]}: every change still waiting on a human past its time. A pull request is
+    closed on GitHub BEFORE its change is; what could not be confirmed stays open and is listed."""
+    from core import operator_github as gh
+    rows = (_db().table("app_settings").select("value").like("key", PREFIX + "%")
+            .order("updated_at", desc=True).limit(200).execute().data or [])
+    now = datetime.now(timezone.utc)
+    closed, not_closed = [], []
+    for row in rows:
+        change = row.get("value") if isinstance(row.get("value"), dict) else {}
+        status = change.get("status")
+        if status not in OPEN_STATUSES or not change.get("id"):
+            continue
+        try:
+            age = (now - datetime.fromisoformat(str(change.get("updated_at") or change.get("created_at")))).total_seconds() / 3600.0
+        except Exception:
+            continue
+        try:
+            if status == "proposed" and age >= PROPOSED_HOURS:
+                closed.append(_close(change, "not_approved_in_time", who))
+            elif status == "pr_open" and age >= PR_HOURS:
+                pr = gh.pr_state(change["pr_number"])
+                if pr["merged"]:
+                    closed.append(_close(change, "pr_merged_outside", who))
+                elif pr["state"] != "open":
+                    closed.append(_close(change, "pr_already_closed", who))
+                elif gh.close_pr(change["pr_number"]) == "closed":
+                    closed.append(_close(change, "pr_not_merged_in_time", who))
+                else:
+                    not_closed.append({"what": f"change {change['id']}", "why": "the pull request did not close"})
+            elif status in ("merged", "deploying") and age >= DEPLOY_HOURS:
+                if status == "deploying" and refresh_deploy(change["id"]).get("status") != "deploying":
+                    continue                                   # its real result was just read: nothing to close
+                closed.append(_close(get(change["id"]), "deploy_result_never_read", who))
+        except Exception as e:
+            not_closed.append({"what": f"change {change.get('id')}", "why": type(e).__name__})
+    return {"closed": closed, "not_closed": not_closed}

@@ -169,3 +169,30 @@ turn is still stored, unmarked. THE AUDIO IS NOT STORED - only the text. Decided
   line is a transcription; nonsense or a contradiction with what is known is asked about naturally, never acted on,
   never corrected back at the client. This part is a prompt and is only as good as a prompt.
 - The 08:00 rollover: same windows, same archive; the summary is given the mark and told to keep what was said aloud.
+
+## One call is one conversation (2026-12-07) — NEVER RUN LIVE
+
+Found on client 27: the agent introduced himself again mid-conversation and the window reloaded after every spoken
+turn. In the code the page opens ONE vendor session per call - not one per utterance. What re-greeted was a NEW call:
+the vendor's line closed after a turn, the page ended the call and reloaded the history, and the next press started a
+call with the vendor's own first message. WHY the vendor closes the line is not known (no production logs were read);
+the reconnect reasons below are recorded to find out.
+
+- **The line may drop; the call does not.** `voice_session.resume` gives a new signed address for the SAME session
+  (same record, same turns, `legs`), with no greeting and no opening note. Refused when the call ended, under 20 s are
+  left, or after `MAX_LEGS`. Routes `POST /api/client/voice/resume` and `/pending` (client from the session).
+- **The greeting is the page's, once.** The vendor agent is configured with an empty first message and the page sends
+  the greeting only on the first connection (`voice_agents.greets_by_page`). **Takes effect only after the vendor
+  agents are re-synced: `bash scripts/voice_setup.sh`.** Until then the old behaviour stays (a dropped line ends the
+  call with a plain notice). The override and the empty first message are from the vendor's reference - unverified.
+- **Nothing reloads.** Spoken turns are appended to the window like typed ones; ending a call no longer reloads the
+  history.
+- **He speaks for the whole call.** Long answers are spoken (cap `SPOKEN_MAX_CHARS`), not cut to a sentence.
+- **Slow work is said out loud.** Past `WAIT_SECONDS` he says a fixed line that he is looking into it (`LOOKING`,
+  rotated - fixed words, and no minutes are promised because none is measured). The answer is kept (`owed`); the page
+  asks `/pending` and, when ready, nudges the line (`READY`, never a turn of the client) and he speaks it.
+- **No waiting for a second message.** A spoken turn skips the chat's collection window (3 s of pure silence before).
+- **The gap is measured on the page:** the client's words arrived -> the agent's answer began (`gap_ms`), plus
+  reconnects and their reasons. `bash scripts/voice_report.sh` prints BEFORE (our server's part only - the full gap
+  was never timed before this version) and AFTER (the page's stopwatch). No figure exists until a live call.
+- The admin's voice page (the operator) is not changed by this.

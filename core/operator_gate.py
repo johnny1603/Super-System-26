@@ -157,3 +157,15 @@ def verify(gate_id: str, code: str, purpose: str, subject: str, admin_fp: str):
         raise GateError("ERR_GATE_WRONG")
     if not _consume(gate_id):
         raise GateError("ERR_GATE_EXPIRED")    # someone else used it first
+
+
+def sweep() -> int:
+    """A code that was emailed and never used does not stay behind: every row past its time is removed. Returns how
+    many. (core/operator_stale; a live code is never touched.)"""
+    rows = _db().table("app_settings").select("key,value").like("key", PREFIX + "%").execute().data or []
+    gone = 0
+    for row in rows:
+        value = row.get("value") if isinstance(row.get("value"), dict) else {}
+        if float(value.get("exp") or 0) < time.time():
+            gone += 1 if _consume(str(row.get("key") or "")[len(PREFIX):]) else 0
+    return gone

@@ -525,6 +525,12 @@ def _section(client_id: int, name: str, fetch, refresh: bool):
     except Exception as e:
         _warn(f"client {client_id}: section {name} failed: {type(e).__name__}: {str(e)[:200]}",
               client_id=client_id, section=name)
+        try:                                               # data that will not load reaches the operator (deduped)
+            from core import technical_escalation
+            technical_escalation.fault(SERVICE_NAME, f"client {client_id}: the account read '{name}' failed to load "
+                                                     f"({type(e).__name__})")
+        except Exception:
+            pass
         return None, False
     _cache[(client_id, name)] = (time.time(), value)
     return value, True

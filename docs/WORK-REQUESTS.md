@@ -77,3 +77,17 @@ After the draft is created, אורי asks ליאור for the article's media. Pe
 out as text and the result says so. The first image becomes the draft's featured image. Video and audio are made only
 when a caller names them; they land in the site's media library and are **not placed inside the text** (not built).
 A failure never fails the article.
+
+## 2026-12-07: editing, media inside the article, faults from anywhere — NEVER RUN LIVE
+
+- **ליאור edits the client's own files**: kinds `edit_video` / `edit_image` (docs/MEDIA-EDIT.md, which also lists what
+  cannot be built with the tools we have and what each would take).
+- **An article's media stands INSIDE the text** (`article_media.embed`): narration at the top, a video or an extra
+  image after the opening section, music at the end, in the site's own block markup built from the id and address the
+  site returned for the upload. One read and one write of the draft. No address from the site, or a write the site's
+  quality gate refused = not placed, and the result says so (`placement_in_text`).
+- **A fault anywhere reaches the operator** (`technical_escalation.fault`): every `agent_base.agent_alert` whose words
+  say something broke, a failed section of the account snapshot (`client_state`), and any `/api/` route that died with
+  an unhandled error (scheduler jobs included). Business notices are not his (`FAULT`, `NOT_HIS`); his own alerts never
+  come back in; the same fault once a day; at most `FAULTS_PER_HOUR` an hour per instance. What he does with it is
+  unchanged: queued, worked by `work-requests-sweep` within the daily cap, reported to the owner after.

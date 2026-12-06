@@ -349,8 +349,10 @@ def _mark_request_handled(params: dict) -> dict:
 
 def _run_reaper(params: dict) -> dict:
     """What the 5-minute scheduler job does, now."""
-    from core import agent_actions
-    return agent_actions.reap_stuck(by="operator")
+    from core import agent_actions, operator_stale
+    out = agent_actions.reap_stuck(by="operator")
+    stale = operator_stale.run(by="operator", force=True)     # approvals nobody completed close with their reason
+    return {**out, "stale_approvals": stale} if isinstance(out, dict) else {"reaped": out, "stale_approvals": stale}
 
 
 ACTIONS = {

@@ -1636,3 +1636,18 @@ TikTok campaign management) do not exist yet — today the system sells; it does
 - `overflow` / `text-overflow: ellipsis` do **nothing** on an inline element. Several
   header labels are `<span>`s and need an explicit `display: block` to actually clip
   instead of spilling over the controls next to them.
+- **2026-12-07, four things (NEVER RUN LIVE; `tests/test_four_things.py`, voice in `tests/test_voice.py`)**:
+  (1) **One voice call = one conversation** (docs/VOICE.md §One call): a dropped line is reconnected to the SAME session
+  (`voice_session.resume`), the greeting is the page's and only on the first connection (needs `bash scripts/voice_setup.sh`
+  after deploy), ending a call never reloads the window, slow work is said aloud and the answer is spoken when ready
+  (`pending` + the `READY` nudge), a spoken turn skips the collection window, the gap is the page's stopwatch
+  (`scripts/voice_report.sh`). Why the vendor closes the line is NOT known - do not write that it is.
+  (2) **An approval nobody completed closes itself and says why** (`core/operator_stale`, docs/OPERATOR.md §Stale
+  approvals): codes past their time, proposals, open pull requests (closed on GitHub first), unread deploys. A new
+  approval-waiting state must get its expiry there. Owner: `scripts/clear_stale_approvals.sh`.
+  (3) **ליאור edits the client's own file** (`core/media_edit`, card `edit_media_file`, docs/MEDIA-EDIT.md): the model
+  writes a PLAN, `clean_plan` checks it, the command is built by us - never pass model or client text to a command, and
+  never write a size there (social_formats). The bench does not watch or listen; what it cannot do is said (`cannot`),
+  never approximated. **An article's media is embedded in the text** (`article_media.embed`).
+  (4) **A fault anywhere reaches the operator** (`technical_escalation.fault`, wired at `agent_base.agent_alert`,
+  `client_state` and the request middleware) - deduped and capped; do not add a second path.

@@ -36,6 +36,14 @@ print(f"  per minute, USD (the vendor's figure): {show(c.get('usd_per_minute_ven
 print(f"  per minute, USD (from the typed rate): {show(c.get('usd_per_minute_from_typed_rate'))}")
 print(f"  a spoken turn, our server ({c.get('turns')} turns): median {show(c.get('turn_seconds_median'), ' s')}, "
       f"longest {show(c.get('turn_seconds_max'), ' s')}, past the wait {c.get('turns_past_the_wait')}")
+g = c.get("gap") or {}
+print("\nTHE GAP IN A CALL: the client finished speaking -> the agent's answer started")
+print(f"  BEFORE - never timed on the page. Our server's part alone, older calls ({g.get('before_server_only_turns')} turns): "
+      f"median {show(g.get('before_server_only_median_seconds'), ' s')} (the line's own listening and speech are not in it)")
+print(f"  AFTER  - the page's stopwatch ({g.get('timed_turns')} turns): median {show(g.get('median_seconds'), ' s')}, "
+      f"slowest tenth {show(g.get('slowest_tenth_seconds'), ' s')}")
+print(f"  said he is looking into it: {c.get('turns_past_the_wait')}; came back and spoke the answer: {c.get('came_back_and_spoke')}")
+print(f"  lines that dropped and were reconnected inside the call: {c.get('reconnects')}  reasons: {', '.join(c.get('reconnect_reasons') or []) or '-'}")
 print(f"\nREAD ALOUD  ({a.get('requests')} requests, {a.get('from_cache')} from the cache; {a.get('characters_read')} characters read, "
       f"{a.get('characters_sent')} sent; model {a.get('model')})")
 print(f"  per 1,000 characters WITHOUT the cache: {show(a.get('credits_per_1000_chars_without_cache'), ' credits')}   "

@@ -132,6 +132,15 @@ def vendor_agent_id(agent: str) -> str:
         return ""
 
 
+def greets_by_page(agent: str) -> bool:
+    """Was this vendor agent last set up WITHOUT a greeting of its own (the page hands it one per call)? Only then
+    may a dropped line be reconnected inside the same call: an agent that greets by itself would greet again."""
+    try:
+        return bool((_read().get(agent) or {}).get("greets_by_page"))
+    except Exception:
+        return False
+
+
 def tts_model() -> str:
     """The speech model of the CONVERSATION agents: the admin setting, or nothing (= the vendor's own default).
     Which model reads Hebrew well is exactly what the first live run measures - not asserted here."""
@@ -154,7 +163,10 @@ def config(agent: str) -> dict:
         "name": spec["name"],
         "conversation_config": {
             "agent": {
-                "first_message": spec["first_message"],
+                # EMPTY on purpose (2026-12-07): the greeting is handed in by the page on the FIRST connection of a
+                # call only, so a reconnection inside the same call never greets again. UNVERIFIED live: the override
+                # field below is from the vendor's reference and their SDK's own source.
+                "first_message": "",
                 "language": "he",
                 "prompt": {
                     "prompt": PROMPT,
@@ -172,7 +184,9 @@ def config(agent: str) -> dict:
         },
         "platform_settings": {
             "auth": {"enable_auth": True},                          # a conversation starts only from an address WE signed
-            "overrides": {"custom_llm_extra_body": True},           # lets the page hand OUR token through to our server
+            # lets the page hand OUR token through to our server, and the call's one greeting
+            "overrides": {"custom_llm_extra_body": True,
+                          "conversation_config_override": {"agent": {"first_message": True}}},
             "privacy": {"record_voice": False, "retention_days": RETENTION_DAYS},
         },
     }
@@ -217,7 +231,7 @@ def sync(agent: str = "itzik", dry_run: bool = False) -> dict:
         # their refusal, as they gave it: the shape above was never sent before
         return {"ok": False, "code": "ERR_VOICE_VENDOR", "status": e.status, "vendor_code": e.code, "vendor_said": e.said}
     stored[agent] = {"agent_id": agent_id, "voice_id": spec["voice_id"], "synced_at": datetime.now(timezone.utc).isoformat(),
-                     "llm_url": public_url() + LLM_PATH}
+                     "llm_url": public_url() + LLM_PATH, "greets_by_page": True}
     voice_session._write(STORE, stored)
     return {"ok": True, "agent": agent, "agent_id": agent_id, "did": "updated" if existing else "created", "body": redacted(body)}
 

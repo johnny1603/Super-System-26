@@ -33,7 +33,7 @@
   const WORKSPACE = '/admin/operator/';
   // The build of THIS file. Every admin page asks for /assets/itzik-chat.js?v=<BUILD> (tests keep them equal), so a
   // copy kept anywhere between the server and the screen is never the one that runs; the window shows it on hover.
-  const BUILD = '20261207b';
+  const BUILD = '20261207c';
   const SIZE_KEY = 'itzik_size';             // localStorage: the window's size, as he dragged it
   const TZ = 'Asia/Jerusalem';
   const SEEN_KEY = 'itzik_seen_at';          // localStorage: alerts older than this were seen
@@ -137,7 +137,11 @@
     return pre;
   }
   const STATUS_HE = { proposed: 'הוצע — לא נדחף לשום מקום', pr_open: 'PR פתוח — ממתין לאישור מיזוג ופריסה', merged: 'מוזג',
-    deploying: 'בפריסה…', deployed: 'נפרס ✓', deploy_failed: 'הפריסה נכשלה' };
+    deploying: 'בפריסה…', deployed: 'נפרס ✓', deploy_failed: 'הפריסה נכשלה', closed: 'נסגר בלי ביצוע' };
+  // an approval nobody completed closes itself and says why (core/operator_stale)
+  const CLOSED_HE = { not_approved_in_time: 'לא אושר בזמן. שום דבר לא נדחף.', pr_not_merged_in_time: 'ה-PR לא מוזג בזמן ונסגר. הקוד באוויר לא השתנה.',
+    pr_already_closed: 'ה-PR כבר היה סגור.', pr_merged_outside: 'ה-PR מוזג שלא דרך איציק.',
+    deploy_result_never_read: 'תוצאת הפריסה לא נקראה. לא ידוע אם עלתה - כדאי לבדוק את הגרסה.' };
   // The Tier 3 approval card: each step asks for an emailed code; the server (operator_changes + operator_gate)
   // is what checks it. Three rules of the flow (the owner, 2026-12-06):
   // 1. THE CODE BOX HAS NO TIMER. A card with its box open is "engaged" and nothing redraws it - not the page's
@@ -221,7 +225,8 @@
   function renderChange(ch) {
     const s = el('div', 'itz-card'); s.dataset.change = ch.id;
     s.appendChild(el('div', null, '🧩 שינוי קוד #' + ch.id + ': ' + ch.title));
-    s.appendChild(el('div', 'itz-muted', (STATUS_HE[ch.status] || ch.status) + (ch.status === 'pr_open' && TESTS_HE[ch.tests] ? ' · ' + TESTS_HE[ch.tests] : '')));
+    s.appendChild(el('div', 'itz-muted', (STATUS_HE[ch.status] || ch.status) + (ch.status === 'pr_open' && TESTS_HE[ch.tests] ? ' · ' + TESTS_HE[ch.tests] : '')
+      + (ch.status === 'closed' ? ' · ' + (CLOSED_HE[ch.closed_reason] || ch.closed_reason || '') : '')));
     if (ch.what_he) s.appendChild(el('div', null, 'מה משתנה: ' + ch.what_he));
     if (ch.why_he) s.appendChild(el('div', null, 'למה: ' + ch.why_he));
     s.appendChild(el('div', 'itz-muted', 'קבצים: ' + (ch.files || []).join(', ')));

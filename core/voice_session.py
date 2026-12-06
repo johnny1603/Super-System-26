@@ -40,19 +40,26 @@ SERVICE_NAME = "voice_session"
 PREFIX = "voice_session:"
 MAX_SESSION_SECONDS = 15 * 60
 TOKEN_GRACE_SECONDS = 90
-WAIT_SECONDS = 25                 # how long a spoken turn waits for the brain before the fixed "still working" line
+WAIT_SECONDS = 6                  # how long a spoken turn waits before the agent SAYS he is looking into it
+MAX_LEGS = 8                      # how many times ONE call may be reconnected after the line dropped
+READY = "[[uallak:ready]]"        # the page's nudge "an answer is waiting to be spoken": never a turn, never stored
 KEEPALIVE_SECONDS = 2.0
 POLL_SECONDS = 0.2
 HOLD_SECONDS = 240                # how long the service keeps a request of its own open for work that outlived its call
 HOLD_PATH = "/api/voice/llm/hold"
-SPOKEN_MAX_CHARS = 700
+SPOKEN_MAX_CHARS = 2500           # in a call the answer is HEARD: only a very long one is cut, at a sentence
 HEADER = "X-Uallak-Voice"
 SESSION_KEEP_HOURS = 24           # a session row older than this is removed; its figures are in the voice log
 DAILY_CAP_SETTING = "voice_daily_minutes_cap"
 DAILY_CAP_DEFAULT = 60
 
 # Fixed lines WE speak (Hebrew first; the other languages when stage 2 opens). Each one that is spoken is stored.
-STILL_WORKING = "זה לוקח לי קצת יותר זמן. אני ממשיך לעבוד, והתשובה תופיע בצ'אט."
+# Said out loud the moment a turn turns out to take time - then he comes back and SPEAKS the result (`owed`).
+# Fixed words, rotated; no number of minutes is promised here because none is measured for a turn.
+LOOKING = ("אני בודק את זה עכשיו. זה ייקח לי רגע, ואני חוזר אליך עם התשובה.",
+           "זה דורש בדיקה. אני על זה, ואחזור אליך מיד כשיהיה לי מה להגיד.",
+           "תן לי לבדוק את זה כמו שצריך. אני חוזר אליך עם התשובה.")
+STILL_WORKING = LOOKING[0]
 CARD_IN_CHAT = "שמתי כרטיס בצ'אט."
 REST_IN_CHAT = "ההמשך כתוב בצ'אט."
 NOT_HEARD = "לא שמעתי. אפשר לחזור על זה?"
@@ -60,6 +67,7 @@ TIME_IS_UP = "הגענו לסוף זמן השיחה. אפשר להמשיך בכ�
 
 _running = {}                     # session id -> the conversation's line of work (`_job`, this instance)
 _lock = threading.Lock()
+_row_lock = threading.Lock()      # read-change-write of a session's stored row (this instance)
 
 
 class VoiceError(RuntimeError):
@@ -218,8 +226,70 @@ def start(agent: str, who: str, client_id=None) -> dict:
         _brain_note(agent, spec["first_message"], who, client_id)      # what is spoken first is on the record too
     except Exception as e:
         print(f"[{SERVICE_NAME}] the first line was not stored ({type(e).__name__})")
-    return {"signed_url": signed, "token": make_token(sid, agent, client_id, started + MAX_SESSION_SECONDS + TOKEN_GRACE_SECONDS),
-            "session": sid, "max_seconds": MAX_SESSION_SECONDS, "first_message": spec["first_message"]}
+    out = {"signed_url": signed, "token": make_token(sid, agent, client_id, started + MAX_SESSION_SECONDS + TOKEN_GRACE_SECONDS),
+           "session": sid, "max_seconds": MAX_SESSION_SECONDS, "first_message": spec["first_message"],
+           "ready": READY, "bridges": [voice_agents.BRIDGE] + list(voice_agents.BRIDGE_MORE)}
+    if voice_agents.greets_by_page(agent):
+        # The vendor's agent says nothing by itself; the PAGE hands it the greeting on the call's first connection
+        # only. That is what lets a dropped line be reconnected inside the same call without a second "hi".
+        out["greeting"] = spec["first_message"]
+    return out
+
+
+def _change(sid: str, fn) -> dict:
+    """Read the STORED row, change it, save it. Calls of one conversation overlap: nobody saves his own old copy."""
+    with _row_lock:
+        row = _session(sid)
+        if row:
+            fn(row)
+            _save(sid, row)
+        return row or {}
+
+
+def _mine(sid: str, who: str) -> tuple:
+    sid = re.sub(r"[^0-9a-f]", "", str(sid or ""))[:32]
+    row = _session(sid) if sid else {}
+    if not row or row.get("who") != who:
+        raise VoiceError("ERR_VOICE_SESSION")
+    return sid, row
+
+
+def resume(sid: str, who: str, reason: str = "") -> dict:
+    """The line dropped and the client is still in the call: a new connection for the SAME conversation. No
+    greeting, no note, the same record. Refused when the call is over, too old or reconnected too often."""
+    from core import elevenlabs_service, voice_agents
+    sid, row = _mine(sid, who)
+    left = MAX_SESSION_SECONDS - (time.time() - float(row.get("started") or 0))
+    if row.get("ended_at") or left < 20 or len(row.get("legs") or []) >= MAX_LEGS:
+        raise VoiceError("ERR_VOICE_SESSION")
+    agent, client_id = row.get("agent"), row.get("client_id")
+    if not voice_agents.open_for(agent, client_id) or not voice_agents.greets_by_page(agent):
+        raise VoiceError("ERR_VOICE_NOT_OPEN")
+    try:
+        signed = elevenlabs_service.conversation_signed_url(voice_agents.api_key(), voice_agents.vendor_agent_id(agent))
+    except elevenlabs_service.ElevenLabsError as e:
+        raise VoiceError("ERR_VOICE_VENDOR", f"{e.status} {e.code}".strip())
+    leg = {"at": round(time.time() - float(row.get("started") or 0), 1), "why": re.sub(r"[^A-Za-z0-9_ :.\-]", "", str(reason or ""))[:80]}
+    _change(sid, lambda r: r.setdefault("legs", []).append(leg))
+    return {"signed_url": signed, "session": sid, "max_seconds": int(left),
+            "token": make_token(sid, agent, client_id, float(row.get("started") or 0) + MAX_SESSION_SECONDS + TOKEN_GRACE_SECONDS)}
+
+
+def pending(sid: str, who: str) -> dict:
+    """What the page asks while an answer is late: ready (an answer waits to be spoken) / working / none."""
+    sid, row = _mine(sid, who)
+    if row.get("owed"):
+        return {"state": "ready"}
+    return {"state": "working" if row.get("late") and not row.get("ended_at") else "none"}
+
+
+def note_gaps(sid: str, who: str, gaps) -> int:
+    """The page's own stopwatch: from the end of what the client said to the agent's answer starting. Numbers only."""
+    sid, _ = _mine(sid, who)
+    clean = [int(g) for g in (gaps if isinstance(gaps, list) else []) if isinstance(g, (int, float)) and 0 < g < 600000][:60]
+    if clean:
+        _change(sid, lambda r: r.__setitem__("gaps", ((r.get("gaps") or []) + clean)[-120:]))
+    return len(clean)
 
 
 def end(sid: str, who: str, conversation_id: str = "") -> dict:
@@ -231,6 +301,7 @@ def end(sid: str, who: str, conversation_id: str = "") -> dict:
     if not row or row.get("who") != who:
         raise VoiceError("ERR_VOICE_SESSION")
     if not row.get("ended_at"):
+        row = _session(sid) or row                        # the newest copy: gaps and legs were written meanwhile
         row["ended_at"] = _now().isoformat()
         row["seconds"] = round(min(MAX_SESSION_SECONDS + TOKEN_GRACE_SECONDS, max(0.0, time.time() - float(row.get("started") or time.time()))), 1)
         row["conversation_id"] = re.sub(r"[^A-Za-z0-9_\-]", "", str(conversation_id or ""))[:80]
@@ -420,7 +491,32 @@ def _drain(sid: str, agent, who, client_id):
             out = {}
         say = spoken(out.get("reply"), out.get("cards")) or NOT_HEARD
         with _lock:
-            job["answers"].append(say)
+            late = job["late_said"]
+            if not late:
+                job["answers"].append(say)
+        if late:
+            # He said he would come back: the answer is kept on the STORED row, so whichever call comes next - on
+            # any instance - speaks it, and the page is told one is waiting (`pending`).
+            try:
+                _change(sid, lambda r: r.setdefault("owed", []).append(say))
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] a late answer was not kept to be spoken ({type(e).__name__})")
+                with _lock:
+                    job["answers"].append(say)
+
+
+def _take_owed(sid: str) -> list:
+    taken = []
+
+    def take(row):
+        taken.extend(row.get("owed") or [])
+        row["owed"], row["late"] = [], False
+    try:
+        if (_session(sid) or {}).get("owed"):
+            _change(sid, take)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] the answers owed were not read ({type(e).__name__})")
+    return taken
 
 
 def _hold(sid: str):
@@ -477,7 +573,9 @@ def turn(sid: str, row: dict, body: dict):
     count, text = _last_user(body.get("messages"))
     model = str(body.get("model") or "uallak")[:60]
     agent, who, client_id = row.get("agent"), row.get("who") or "", row.get("client_id")
-    key = f"{count}:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
+    nudge = text.strip() == READY
+    # a reconnected line counts its turns from one again: the leg keeps two different turns from sharing a key
+    key = f"{len(row.get('legs') or [])}:{count}:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
     for done in row.get("turns") or []:
         if done.get("k") == key and not done.get("late"):    # the same turn asked again (a retry): the same words, no second run
             yield from (_chunks(done["spoken"], model) if done.get("spoken") else _silent(model))
@@ -485,9 +583,12 @@ def turn(sid: str, row: dict, body: dict):
     if row.get("ended_at") or time.time() - float(row.get("started") or 0) > MAX_SESSION_SECONDS:
         yield from _fixed(sid, row, key, TIME_IS_UP, model, store=not row.get("time_up_said"), flag="time_up_said")
         return
-    job, real = _job(sid), heard(text)
+    job, real = _job(sid), heard(text) and not nudge
     with _lock:
-        pending = bool(job["running"] or job["queue"] or job["answers"])
+        pending = bool(job["running"] or job["queue"] or job["answers"]) or bool(row.get("owed"))
+    if nudge and not pending:
+        yield from _silent(model)                        # the page asked, and nothing is waiting to be said
+        return
     if not real and not pending:
         # Nothing was said and nothing is owed: asked once to repeat, then quiet until a real turn comes
         turns = row.get("turns") or []
@@ -510,9 +611,13 @@ def turn(sid: str, row: dict, body: dict):
         if _busy(job):
             _hold(sid)                                   # the vendor hung up on this call; the work goes on
         raise
+    owed = _take_owed(sid)
     with _lock:
-        answers, job["answers"] = job["answers"], []
-    still = _busy(job)
+        answers, job["answers"] = owed + job["answers"], []
+        still = bool(job["running"] or job["queue"])
+        first = not answers and still and not job["late_said"]
+        if not answers and still:
+            job["late_said"] = True                      # from here the answer is OWED: `_drain` keeps it to be spoken
     if still:
         _hold(sid)
     ms = int((time.time() - t0) * 1000)
@@ -520,16 +625,17 @@ def turn(sid: str, row: dict, body: dict):
         yield from _silent(model)                        # another call of this conversation already spoke the answer
         return
     if not answers:
-        # Too long for a conversation. Said ONCE per wait; the answer is written in the chat by the agent itself and
-        # is spoken by the next call of this conversation.
-        first = not job["late_said"]
-        job["late_said"] = True
+        # It takes time. He SAYS so at once, in a call's own words, ONCE per wait - and comes back and speaks the
+        # result: the page is told an answer is waiting and nudges this conversation (`pending`, `READY`).
         if first:
-            yield from _fixed(sid, row, key, STILL_WORKING, model, ms=ms, late=True)
+            line = LOOKING[len(row.get("turns") or []) % len(LOOKING)]
+            yield from _fixed(sid, row, key, line, model, flag="late", ms=ms, late=True)
         else:
             yield from _silent(model)
         return
-    job["late_said"] = False
+    with _lock:
+        if not (job["running"] or job["queue"]):
+            job["late_said"] = False
     say, handed = " ".join(answers), False
     try:
         for chunk in _chunks(say, model):
@@ -540,7 +646,8 @@ def turn(sid: str, row: dict, body: dict):
             with _lock:
                 job["answers"] = answers + job["answers"]    # nobody heard it: the next call says it
         raise
-    _record_turn(sid, row, {"k": key, "spoken": say, "ms": ms, "chars": len(say), "heard_chars": len(text) if real else 0})
+    _record_turn(sid, row, {"k": key, "spoken": say, "ms": ms, "chars": len(say), "heard_chars": len(text) if real else 0,
+                            **({"came_back": True} if owed else {})})
 
 
 def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False):
@@ -557,9 +664,14 @@ def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False):
 
 def _record_turn(sid: str, row: dict, entry: dict):
     try:
-        # calls of one conversation overlap now: append to what is STORED, not to this call's copy
-        stored = (_session(sid) or {}).get("turns")
-        row["turns"] = (stored if isinstance(stored, list) else row.get("turns") or [])[-199:] + [entry]
-        _save(sid, row)
+        # calls of one conversation overlap: the STORED row is changed, never this call's old copy saved over it
+        def add(stored):
+            stored["turns"] = (stored.get("turns") or [])[-199:] + [entry]
+            if row.get("time_up_said"):
+                stored["time_up_said"] = True
+            if entry.get("late"):
+                stored["late"] = True                    # an answer is owed from here (cleared when it is spoken)
+        fresh = _change(sid, add)
+        row["turns"] = fresh.get("turns") or (row.get("turns") or []) + [entry]
     except Exception as e:
         print(f"[{SERVICE_NAME}] the turn's measurement was not stored ({type(e).__name__})")

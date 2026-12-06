@@ -33,6 +33,8 @@ Guards against burning money: one request per problem per `DEDUP_HOURS`, at most
 """
 import hashlib
 import re
+import time
+import threading
 from datetime import datetime, timedelta, timezone
 
 SERVICE_NAME = "technical_escalation"
@@ -110,6 +112,67 @@ def report(agent: str, client_id, what: str) -> dict:
     except Exception as e:
         print(f"[{SERVICE_NAME}] the problem was not passed on ({type(e).__name__})")
         return {"status": "failed"}
+
+
+# ─── A fault ANYWHERE reaches him, not only one inside a chat (2026-12-07) ───────────────────────
+# Every agent's failure already ends in ONE place: `agent_base.agent_alert`. That call now also hands the fault here.
+# A fault = the alert's own words say something broke (FAULT); a business notice (a buying signal, a tier crossed, a
+# request for the team) is not his. His own alerts and this module's never come back in (no loop). The same fault is
+# passed once a day (memory first, then the stored fingerprint), and a storm is capped per hour.
+FAULT = re.compile(r"\b(fail(ed|s|ure|ing)?|error|exception|timed? ?out|timeout|unreachable|could not|couldn't|cannot|"
+                   r"can't|broke|broken|died|dead|crash(ed)?|lost|stuck|invalid_grant|not written|not saved|"
+                   r"did not (run|finish|answer|load|return)|no answer|unreadable|HTTP 5\d\d|5\d\d)\b", re.I)
+NOT_HIS = ("operator", "technical_escalation", "chat_fallback", "work_requests", "capability_gap", "frustration", "credits",
+           "admin_view", "bulk_delete", "client_deletion", "governance", "intake_sla", "review")
+OWNERS = (("website", "uri"), ("seo", "uri"), ("landing", "uri"), ("store", "uri"), ("wordpress", "uri"),
+          ("media", "lior"), ("avatar", "lior"), ("production", "lior"), ("brand", "lior"), ("drive", "lior"),
+          ("google_ads", "yoav"), ("meta_ads", "yoav"), ("campaign", "yoav"), ("search", "yoav"),
+          ("meta_content", "maya"), ("tiktok", "maya"), ("youtube", "maya"), ("social", "maya"), ("content", "maya"))
+FAULTS_PER_HOUR = 12
+_passed = {}                                # fingerprint -> when (this instance)
+_busy = threading.local()
+
+
+def owner_of(source: str) -> str:
+    source = str(source or "").lower()
+    return next((agent for word, agent in OWNERS if word in source), "johnny")
+
+
+def is_fault(source: str, issue: str) -> bool:
+    source = str(source or "").lower()
+    if any(source == s or source.startswith(s + "_") or source.startswith(s + ":") for s in NOT_HIS):
+        return False
+    return bool(FAULT.search(str(issue or "")))
+
+
+def fault(source: str, issue: str) -> dict:
+    """One failure, from anywhere: a connection that fails, data that will not load, a job that died. Never raises,
+    never reaches a client. {"passed": bool, "why": str}."""
+    try:
+        if getattr(_busy, "on", False):
+            return {"passed": False, "why": "inside his own work"}
+        if not is_fault(source, issue):
+            return {"passed": False, "why": "not a fault"}
+        found = re.search(r"\bclient (\d+)\b", str(issue))
+        client_id = int(found.group(1)) if found else None
+        agent = owner_of(source)
+        mark, now = fingerprint(agent, client_id, f"{source}: {issue}"), time.time()
+        for key in [k for k, at in _passed.items() if now - at > DEDUP_HOURS * 3600]:
+            _passed.pop(key, None)
+        if mark in _passed:
+            return {"passed": False, "why": "already passed today"}
+        if sum(1 for at in _passed.values() if now - at < 3600) >= FAULTS_PER_HOUR:
+            return {"passed": False, "why": "hourly cap"}
+        _passed[mark] = now
+        _busy.on = True
+        try:
+            record = report(agent, client_id, f"[{source}] {issue}")
+        finally:
+            _busy.on = False
+        return {"passed": record.get("status") not in ("failed", "refused"), "why": str(record.get("status") or "")}
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] a fault was not passed on ({type(e).__name__})")
+        return {"passed": False, "why": type(e).__name__}
 
 
 def _queue(client_id, params: dict) -> dict:

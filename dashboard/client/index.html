@@ -4208,6 +4208,7 @@ const DASH_I18N = {
   vc_failed: { he:'השיחה הקולית לא זמינה כרגע. אפשר להמשיך כאן בכתב.', en:'The voice conversation is not available right now. You can carry on here in writing.', fr:'La conversation vocale n\'est pas disponible pour le moment. Vous pouvez continuer ici par écrit.', ar:'المحادثة الصوتية غير متاحة الآن. يمكنكم المتابعة هنا كتابةً.', ru:'Голосовой разговор сейчас недоступен. Можно продолжить здесь письменно.' },
   vc_mic: { he:'אין גישה למיקרופון. אפשר לאשר אותה בהגדרות האתר בדפדפן, או להמשיך בכתב.', en:'No access to the microphone. You can allow it in the browser\'s site settings, or carry on in writing.', fr:'Pas d\'accès au micro. Vous pouvez l\'autoriser dans les réglages du site, ou continuer par écrit.', ar:'لا يوجد وصول إلى الميكروفون. يمكنكم السماح به من إعدادات الموقع في المتصفح، أو المتابعة كتابةً.', ru:'Нет доступа к микрофону. Его можно разрешить в настройках сайта в браузере или продолжить письменно.' },
   vc_cap: { he:'הגענו לזמן השיחה הקולית של היום. אפשר להמשיך כאן בכתב.', en:'Today\'s voice conversation time is used up. You can carry on here in writing.', fr:'Le temps de conversation vocale du jour est écoulé. Vous pouvez continuer ici par écrit.', ar:'انتهى وقت المحادثة الصوتية لليوم. يمكنكم المتابعة هنا كتابةً.', ru:'Время голосового разговора на сегодня закончилось. Можно продолжить здесь письменно.' },
+  vc_dropped: { he:'הקו נותק. מה שנאמר נשמר כאן. אפשר להתקשר שוב, או להמשיך בכתב.', en:'The line dropped. What was said is kept here. You can call again, or carry on in writing.', fr:'La ligne a été coupée. Ce qui a été dit est conservé ici. Vous pouvez rappeler, ou continuer par écrit.', ar:'انقطع الخط. ما قيل محفوظ هنا. يمكنك الاتصال مجددًا، أو المتابعة كتابةً.', ru:'Связь прервалась. Сказанное сохранено здесь. Можно позвонить снова или продолжить письменно.' },
   vc_spoken: { he:'נאמר בקול', en:'Spoken', fr:'Dit à voix haute', ar:'قيل بالصوت', ru:'Сказано голосом' },
   vc_not_now: { he:'קודם מסיימים את שיחת האיפיון כאן בכתב, ואז אפשר לדבר.', en:'First we finish the characterization conversation here in writing, then we can talk.', fr:'Terminons d\'abord la conversation de cadrage ici par écrit, puis nous pourrons parler.', ar:'ننهي أولًا محادثة التعريف هنا كتابةً، ثم يمكننا التحدث.', ru:'Сначала закончим разговор-знакомство здесь письменно, потом можно говорить.' },
   vc_read: { he:'הקראה', en:'Read aloud', fr:'Lire à voix haute', ar:'قراءة بصوت', ru:'Прочитать вслух' },
@@ -7897,11 +7898,13 @@ async function toggleVoiceCall(id, b, label) {
     persona: id,
     onState: s => { note.textContent = uallakI18n.t(s === 'speaking' ? 'vc_speaking' : 'vc_listening'); label(); b.disabled = false;
                     w.root.classList.toggle('cw-speaking', s === 'speaking'); },
-    onMessage: (who, text) => { appendMsg(w.msgsEl, text, who === 'user' ? 'user' : 'bot', null, true); w.msgsEl.appendChild(note); },
+    // A spoken turn is APPENDED like a typed one. Nothing reloads the window - not per turn, not at the end: what was
+    // said is already here, and it is in the record on the server. A card he opened while talking is drawn in place.
+    onMessage: (who, text) => { appendMsg(w.msgsEl, text, who === 'user' ? 'user' : 'bot', null, true); w.msgsEl.appendChild(note);
+                                if (who !== 'user') loadWindowActions(id).then(() => { keepCardsLast(w.msgsEl); w.msgsEl.appendChild(note); }).catch(() => {}); },
     onEnd: err => {
       note.remove(); label(); b.disabled = false; w.root.classList.remove('cw-speaking');
-      if (err) voiceNotice(w.msgsEl, errors[err] || 'vc_failed');
-      else if (CHAT_WINDOWS[id]) CHAT_WINDOWS[id].historyLoaded = loadWindowHistory(id);   // the record, as the server stored it
+      if (err) voiceNotice(w.msgsEl, errors[err] || (err === 'ERR_VOICE_DROPPED' ? 'vc_dropped' : 'vc_failed'));
     },
   });
 }

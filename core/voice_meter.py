@@ -129,6 +129,10 @@ def note_conversation(sid: str, row: dict):
              "conversation_id": row.get("conversation_id") or "", "turns": len(turns),
              "turn_ms": [int(t.get("ms") or 0) for t in turns][:60],
              "late_turns": sum(1 for t in (row.get("turns") or []) if t.get("late")),
+             "came_back": sum(1 for t in (row.get("turns") or []) if t.get("came_back")),
+             # the PAGE's stopwatch: the client's words ended -> the agent's answer started (core/voice_session.note_gaps)
+             "gap_ms": [int(g) for g in (row.get("gaps") or [])][:120],
+             "reconnects": [str(leg.get("why") or "") for leg in (row.get("legs") or [])][:10],
              "settled": False, "tries": 0}
     try:
         log = _read()
@@ -440,6 +444,21 @@ def _median(values: list):
     return values[mid] if len(values) % 2 else round((values[mid - 1] + values[mid]) / 2, 1)
 
 
+GAP_SINCE = "2026-12-08"           # conversations from this day on carry the page's stopwatch
+
+
+def _gap(convs: list) -> dict:
+    """The client finished speaking -> the agent started answering, as the client's own page timed it. There is NO
+    such figure for conversations before the stopwatch existed: `before` is our server's time alone, said as that."""
+    gaps = sorted(g for c in convs for g in (c.get("gap_ms") or []))
+    older = [m for c in convs if str(c.get("started_at") or "") < GAP_SINCE for m in (c.get("turn_ms") or []) if m]
+    return {"timed_turns": len(gaps),
+            "median_seconds": round(_median(gaps) / 1000.0, 2) if gaps else None,
+            "slowest_tenth_seconds": round(gaps[int(len(gaps) * 0.9)] / 1000.0, 2) if len(gaps) >= 10 else None,
+            "before_server_only_turns": len(older),
+            "before_server_only_median_seconds": round(_median(older) / 1000.0, 2) if older else None}
+
+
 def report() -> dict:
     """Every figure with what it stands on; None = not measured (never a zero in its place)."""
     settle()
@@ -463,6 +482,10 @@ def report() -> dict:
         "turns": len(ms), "turn_seconds_median": round(_median(ms) / 1000.0, 2) if ms else None,
         "turn_seconds_max": round(max(ms) / 1000.0, 2) if ms else None,
         "turns_past_the_wait": sum(int(c.get("late_turns") or 0) for c in convs),
+        "came_back_and_spoke": sum(int(c.get("came_back") or 0) for c in convs),
+        "gap": _gap(convs),
+        "reconnects": sum(len(c.get("reconnects") or []) for c in convs),
+        "reconnect_reasons": sorted({r for c in convs for r in (c.get("reconnects") or []) if r})[:12],
     }
     reads = log["reads"]
     sent = [r for r in reads if not r.get("cached")]

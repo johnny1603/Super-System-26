@@ -34,4 +34,13 @@ def agent_alert(agent_name: str, issues: list):
     reads on its next pass. Likely secrets in an issue are [REDACTED] first —
     alerts quote client messages and API errors."""
     from core.redaction import redact
-    _master_alert(agent_name, [redact(str(i)) for i in (issues or [])])
+    issues = [redact(str(i)) for i in (issues or [])]
+    _master_alert(agent_name, issues)
+    # A fault anywhere - not only inside a chat - also goes to the operator (core/technical_escalation.fault):
+    # deduped, capped, never raises, never his own alerts
+    try:
+        from core import technical_escalation
+        for issue in issues[:3]:
+            technical_escalation.fault(agent_name, issue)
+    except Exception:
+        pass

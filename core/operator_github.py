@@ -301,6 +301,13 @@ def pr_state(number: int) -> dict:
             "url": pr.get("html_url")}
 
 
+def close_pr(number: int) -> str:
+    """Close an open pull request WITHOUT merging it (an approval nobody completed, core/operator_stale). Returns
+    the state GitHub answered. The branch is left as it is. NEVER RUN LIVE."""
+    pr = _call("PATCH", _repo(f"/pulls/{int(number)}"), json={"state": "closed"})
+    return str(pr.get("state") or "")
+
+
 def merge_pr(number: int, head: str, title: str) -> str:
     """Squash-merge — ONLY if the PR head is still exactly `head` (GitHub
     refuses with 409 otherwise), so what merges is what was approved."""

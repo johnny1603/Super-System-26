@@ -123,6 +123,8 @@ PARITY = {
     # voice IS the chat, spoken (core/voice_session): the same agent, the same turn, the same record
     "GET /api/client/voice/status": (NOT_CHAT, _PLUMBING),
     "POST /api/client/voice/end": (NOT_CHAT, _PLUMBING),
+    "POST /api/client/voice/resume": (NOT_CHAT, _PLUMBING),
+    "POST /api/client/voice/pending": (NOT_CHAT, _PLUMBING),
     "GET /api/client/interview/state": (NOT_CHAT, _ONBOARDING),
     "GET /api/client/connection-checklist": (READ, "channels"),
     "POST /api/client/connection-nudge": (NOT_CHAT, _ONBOARDING),

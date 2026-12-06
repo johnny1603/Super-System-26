@@ -163,7 +163,7 @@ class Identity(Base):
         block = api.split("# ─── Voice for the CLIENT agents", 1)[1].split("def _voice_llm", 1)[0]
         self.assertNotIn("client_id: int =", block)                                          # no client id in any request body
         self.assertNotIn("agent: str", block.split("class ClientVoiceStartRequest", 1)[1].split("def _client_voice(", 1)[0])
-        self.assertEqual(block.count("client_id = _require_session(request)"), 3)            # the client is the session's
+        self.assertEqual(block.count("client_id = _require_session(request)"), 5)            # the client is the session's
         self.assertIn("voice_agents.open_for_client(client_id)", block)
 
     def test_a_client_agents_turn_is_its_own_chat_turn_and_decides_nothing(self):
@@ -265,13 +265,82 @@ class OneBrain(Base):
         self._call(started, "ומה עם ההתראות?", history=["מה המצב?"])
         self.assertEqual(len(self.asked), 2)
 
+    def test_one_call_is_one_conversation_a_dropped_line_never_greets_again(self):
+        # the vendor's agent has NO greeting of its own; the page hands it one on the call's first connection only
+        self.assertEqual(voice_agents.config("yoav")["conversation_config"]["agent"]["first_message"], "")
+        self.assertTrue(voice_agents.config("yoav")["platform_settings"]["overrides"]["conversation_config_override"]["agent"]["first_message"])
+        started = self._open()
+        self.assertNotIn("greeting", started)                    # set up the old way: it greets by itself, so no reconnection
+        with self.assertRaises(vs.VoiceError):
+            vs.resume(started["session"], "admin-1", "closed")
+        self.store[voice_agents.STORE] = {"itzik": {"agent_id": "agent_1", "greets_by_page": True}}
+        self._patch(voice_agents, "open_for", lambda agent, client_id=None: True)
+        started = self._open()
+        self.assertEqual(started["greeting"], voice_agents.AGENTS["itzik"]["first_message"])
+        self.assertEqual(self._said(self._call(started, "מה המצב?")), self.reply["reply"])
+        notes = list(self.notes)
+        again = vs.resume(started["session"], "admin-1", "closed")
+        self.assertEqual(again["session"], started["session"])   # the SAME conversation, the same record
+        self.assertNotIn("greeting", again)
+        self.assertNotIn("first_message", again)
+        self.assertEqual(self.notes, notes)                      # nothing was said or written for the reconnection
+        # the new line counts its turns from one again: the same words at the same count are a NEW turn, answered anew
+        self.assertEqual(self._said(self._call({"token": again["token"]}, "מה המצב?")), self.reply["reply"])
+        self.assertEqual(len(self.asked), 2)
+        with self.assertRaises(vs.VoiceError):
+            vs.resume(started["session"], "someone-else", "closed")
+        page = _src("dashboard", "assets", "agent-voice.js")
+        self.assertIn("post('/resume'", page)
+        self.assertIn("if (greeting) {", page)
+        self.assertIn("await connect(session, d, '')", page)     # a reconnection carries no greeting
+        client = _src("dashboard", "client", "index.html")
+        call = client.split("async function toggleVoiceCall(")[1].split("\n}")[0]
+        self.assertNotIn("loadWindowHistory", call)              # nothing reloads the window, per turn or at the end
+
+    def test_he_says_he_is_looking_into_it_and_comes_back_and_speaks(self):
+        self._patch(vs, "WAIT_SECONDS", 0.15)
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.03)
+        release = []
+
+        def slow():
+            while not release:
+                time.sleep(0.01)
+            return {"reply": "מצאתי: שלושה לידים השבוע."}
+        self.reply = slow
+        started = self._open()
+        self.assertIn(self._said(self._call(started, "תבדוק כמה לידים נכנסו")), vs.LOOKING)
+        self.assertEqual(vs.pending(started["session"], "admin-1"), {"state": "working"})
+        self.assertEqual(self._said(self._call(started, vs.READY, history=["תבדוק כמה לידים נכנסו"])), "")
+        release.append(1)
+        self._idle(started)
+        self.assertEqual(vs.pending(started["session"], "admin-1"), {"state": "ready"})
+        # the page's nudge is not a turn: nothing is asked of the agent, and what he owed is SPOKEN
+        self.assertEqual(self._said(self._call(started, vs.READY, history=["תבדוק כמה לידים נכנסו", "x"])), "מצאתי: שלושה לידים השבוע.")
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(vs.pending(started["session"], "admin-1"), {"state": "none"})
+        self.assertNotIn("תופיע בצ'אט", " ".join(vs.LOOKING))     # in a call he speaks the answer; he does not send the client to read it
+
+    def test_a_spoken_turn_does_not_wait_for_more_messages(self):
+        src = _src("core", "chat_turns.py")
+        self.assertIn("if chat_route.small_talk(self.own_text) or voice_mode.active():", src)
+
+    def test_the_gap_is_the_pages_stopwatch_and_is_never_invented(self):
+        started = self._open()
+        self.assertEqual(vs.note_gaps(started["session"], "admin-1", [1200, "x", -5, 900]), 2)
+        vs.end(started["session"], "admin-1")
+        self.assertIn('"gap": _gap(convs)', _src("core", "voice_meter.py"))
+        gap = voice_meter._gap(voice_meter._read()["conversations"])     # an instant test call has no length of its own
+        self.assertEqual((gap["timed_turns"], gap["median_seconds"]), (2, 1.05))
+        self.assertIsNone(gap["slowest_tenth_seconds"])          # fewer than ten turns: not stated
+        self.assertIsNone(voice_meter._gap([])["median_seconds"])
+
     def test_a_card_waits_in_the_chat(self):
         self.reply = {"reply": "מצאתי את הבעיה.", "cards": [{"type": "action"}]}
         self.assertEqual(self._said(self._call(self._open(), "תבדוק את האתר")), "מצאתי את הבעיה. " + vs.CARD_IN_CHAT)
 
     def test_only_what_can_be_said_is_removed_and_a_long_answer_is_cut_at_a_sentence(self):
         self.assertEqual(vs.spoken("**שלום** `x` ראה https://a.example/b\n- אחד\n- שניים"), "שלום x ראה אחד שניים")
-        long = " ".join(f"משפט מספר {i} נגמר כאן." for i in range(80))
+        long = " ".join(f"משפט מספר {i} נגמר כאן." for i in range(400))
         said = vs.spoken(long)
         self.assertTrue(said.endswith(vs.REST_IN_CHAT))
         self.assertTrue(long.startswith(said[:-len(vs.REST_IN_CHAT)].strip()))               # a prefix of his own words
@@ -758,7 +827,7 @@ class TheWaitBeforeTheFirstSound(Base):
     def test_a_notice_of_the_page_is_shown_once_and_is_not_a_message(self):
         client = _src("dashboard", "client", "index.html")
         call = client.split("async function toggleVoiceCall(")[1].split("\n}")[0]
-        self.assertIn("if (err) voiceNotice(w.msgsEl, errors[err] || 'vc_failed');", call)
+        self.assertIn("if (err) voiceNotice(w.msgsEl, errors[err] || (err === 'ERR_VOICE_DROPPED' ? 'vc_dropped' : 'vc_failed'));", call)
         self.assertNotIn("appendMsg(w.msgsEl, uallakI18n.t(errors", call)
         notice = client.split("function voiceNotice(")[1].split("\n}")[0]
         self.assertLess(notice.index(".forEach(m => m.remove())"), notice.index("appendMsg("))   # the old copy goes first
