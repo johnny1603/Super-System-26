@@ -14,9 +14,6 @@ case "$MODE" in
   *) echo "Usage: bash scripts/page_speed_report.sh [reset]"; exit 1 ;;
 esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/request-timing"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

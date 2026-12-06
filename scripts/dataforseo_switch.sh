@@ -12,9 +12,6 @@ case "$MODE" in
   *) echo "Usage: bash scripts/dataforseo_switch.sh status|on|off"; exit 1 ;;
 esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/dataforseo/switch"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

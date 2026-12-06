@@ -14,9 +14,6 @@
 #
 # Needs the key first: bash scripts/set_elevenlabs_agents_key.sh. Never prints a key. Run in Cloud Shell.
 set -u
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 BASE="https://app.uallak.com"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

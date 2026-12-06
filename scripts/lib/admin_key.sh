@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # THE ONE WAY a script of ours reads the admin key. Sourced, never run:
 #
-#   PROJECT=...; SERVICE=...; REGION=...
 #   . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"
 #   load_admin_key
 #   [ -n "$AK" ] || { echo "No ADMIN_KEY - nothing sent."; exit 1; }
+#
+# SOURCING IT IS ENOUGH (2026-12-07). Which deployment it reads is decided HERE, so no caller has to know: the three
+# values below are this deployment's, and each one is taken from the environment when it is set there
+# (SERVICE=other bash scripts/x.sh). A caller that set none of them died under `set -u` with "SERVICE: unbound
+# variable" before doing anything (scripts/reviews_check.sh) - tests/test_admin_key_scripts.py sources this file in
+# an empty environment and fails on that message.
+#
+# The key comes from gcloud, or - only at a terminal - from a hidden paste. It is never read from a pipe: a script
+# that sources this must leave its standard input alone before load_admin_key, or the paste has nothing to read.
 #
 # ADMIN_KEY on the Cloud Run service is EITHER a Secret Manager reference
 # (valueFrom.secretKeyRef: the secret's name and its version) OR a plain value.
@@ -15,7 +23,12 @@
 # The key is never printed. Every line this prints says what was actually found,
 # and goes to stderr so it can never end up inside a captured value.
 
+: "${PROJECT:=super-system-500410}"
+: "${SERVICE:=super-system}"
+: "${REGION:=me-west1}"
+
 load_admin_key() {
+  : "${PROJECT:=super-system-500410}" "${SERVICE:=super-system}" "${REGION:=me-west1}"    # a caller may have unset one since
   AK=""
   local desc="" ref="" kind="" name="" version="" why=""
   desc=$(gcloud run services describe "$SERVICE" --region "$REGION" --project="$PROJECT" --format=json 2>/dev/null)

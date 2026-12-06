@@ -12,9 +12,6 @@ MODE="${2:-hold}"
 case "$ID" in ''|*[!0-9]*) echo "Usage: bash scripts/seo_audit_hold.sh CLIENT_ID [release]"; exit 1 ;; esac
 case "$MODE" in hold|release) ;; *) echo "Usage: bash scripts/seo_audit_hold.sh CLIENT_ID [release]"; exit 1 ;; esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/seo-audit/hold/$ID"
 [ "$MODE" = "release" ] && URL="$URL?release=true"
 

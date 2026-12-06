@@ -49,9 +49,6 @@ if [ "$MODE" = "live" ]; then
   fi
 fi
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 BASE="https://app.uallak.com/api/admin/dataforseo"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

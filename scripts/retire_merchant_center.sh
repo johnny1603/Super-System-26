@@ -5,9 +5,6 @@
 # Prints only the HTTP status and counts - never the admin key.
 set -u
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/merchant-center/retire"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

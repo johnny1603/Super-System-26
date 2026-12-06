@@ -14,9 +14,6 @@ fi
 CLIENT_ID="$1"
 DRIVE_FILE_ID="$2"
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/tiktok-content/publish"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

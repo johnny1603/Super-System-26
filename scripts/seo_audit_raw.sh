@@ -8,9 +8,6 @@ set -u
 ID="${1:-}"
 case "$ID" in ''|*[!0-9]*) echo "Usage: bash scripts/seo_audit_raw.sh CLIENT_ID"; exit 1 ;; esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/seo-audit/raw/$ID"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

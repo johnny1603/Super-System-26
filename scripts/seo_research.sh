@@ -23,9 +23,6 @@ USAGE="Usage: bash scripts/seo_research.sh CLIENT_ID [run [as_new] | as_new | st
 case "$ID" in ''|*[!0-9]*) echo "$USAGE"; exit 1 ;; esac
 case "$MODE" in show|run|status|dropped|cost|as_new) ;; *) echo "$USAGE"; exit 1 ;; esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/seo-research/$ID"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

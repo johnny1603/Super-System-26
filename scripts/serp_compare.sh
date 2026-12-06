@@ -30,9 +30,6 @@ if [ "$MODE" = "cost" ]; then
   exit 0
 fi
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/serp-compare/$ID"
 
 BODY=$(mktemp)

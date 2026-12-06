@@ -13,9 +13,6 @@ case "$CLIENT_ID" in
   *[!0-9]*|"") echo "Usage: bash scripts/round2_first_read.sh CLIENT_ID"; exit 1 ;;
 esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/round2/first-read/${CLIENT_ID}"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

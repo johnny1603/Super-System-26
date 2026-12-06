@@ -20,9 +20,6 @@ case "$REQUEST_ID$CLIENT_ID" in *[!0-9]*) echo "REQUEST_ID and CLIENT_ID must be
 BASE="https://app.uallak.com"
 URL="$BASE/api/team-requests/$REQUEST_ID/fulfil-landing"
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"
 load_admin_key
 [ -n "$AK" ] || { echo "No ADMIN_KEY - nothing sent."; exit 1; }

@@ -21,9 +21,6 @@ case "$MODE" in
   *) echo "Usage: bash scripts/seo_audit_run.sh CLIENT_ID [collect|stored]"; exit 1 ;;
 esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 BASE="https://app.uallak.com/api/admin/seo-audit"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

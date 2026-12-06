@@ -13,9 +13,6 @@ ID="${1:-}"
 MODE="${2:-show}"
 case "$ID" in ''|*[!0-9]*) echo "Usage: bash scripts/organic_report_preview.sh CLIENT_ID [json]"; exit 1 ;; esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/organic-report/$ID"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

@@ -16,9 +16,6 @@ case "$CLIENT_ID" in
   *[!0-9]*|"") echo "CLIENT_ID must be a number."; exit 1 ;;
 esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/higgsfield/check?client_id=${CLIENT_ID}"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

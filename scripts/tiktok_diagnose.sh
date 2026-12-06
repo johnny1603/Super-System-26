@@ -17,9 +17,6 @@ case "$CLIENT_ID$LIMIT" in
   *[!0-9]*) echo "CLIENT_ID and LIMIT must be numbers."; exit 1 ;;
 esac
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/tiktok/diagnose?client_id=${CLIENT_ID}&limit=${LIMIT}"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

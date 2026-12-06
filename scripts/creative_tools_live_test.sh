@@ -47,9 +47,6 @@ else
   usage
 fi
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"
 load_admin_key
 if [ -z "$AK" ]; then

@@ -5,9 +5,6 @@
 # Never prints the admin key. Run in Cloud Shell.
 set -u
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/article-cost"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"

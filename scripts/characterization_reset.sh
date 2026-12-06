@@ -21,9 +21,6 @@ for word in "${3:-}" "${4:-}"; do
   case "$word" in goals) GOALS=true ;; cold) COLD=true ;; '') ;; *) echo "Unknown word: $word (goals | cold)"; exit 1 ;; esac
 done
 
-PROJECT="super-system-500410"
-SERVICE="super-system"
-REGION="me-west1"
 URL="https://app.uallak.com/api/admin/characterization-reset/$ID"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/admin_key.sh"
