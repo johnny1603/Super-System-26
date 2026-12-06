@@ -380,9 +380,13 @@ def _planner_volumes(client_id: int, keywords: list, with_bids: bool = False) ->
     failed, said to the owner, and leaves every volume an estimate."""
     record = {"source": "google_keyword_planner", "at": _now().isoformat(), "asked": len(keywords), "measured": 0, "no_data": []}
     try:
-        from agents import google_ads_agent
-        got = (google_ads_agent.keyword_volumes(client_id, keywords, with_bids=True) if with_bids
-               else google_ads_agent.keyword_volumes(client_id, keywords))
+        # Search volumes are יואב's domain: asked through the team's work requests (core/work_requests), so the
+        # owner sees who asked whom - the SAME function answers, with the same quota and the same record
+        from core import work_requests
+        asked = work_requests.ask("uri", "yoav", "search_volume", client_id,
+                                  {"phrases": list(keywords), "with_bids": bool(with_bids)}, why="organic keyword research")
+        got = asked.get("output") if asked.get("status") != "refused" else {
+            "state": "error", "error": f"work request refused: {asked.get('refusal')}"}
     except Exception as e:
         got = {"state": "error", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     if not isinstance(got, dict):

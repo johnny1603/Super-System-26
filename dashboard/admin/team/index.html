@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>uallak — בקשות עבודה בין הסוכנים</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/favicon.png">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;700;900&display=swap');
+/* Who asked whom for what (core/work_requests). Admin session only - the API answers 401 without it. Read-only. */
+:root {
+  --bg: #0D0D0D; --panel: #171717; --panel-2: #1F1F1F; --accent: #FF4C1F;
+  --white: #F7F4EF; --gray: #8A8A85; --border: rgba(255,255,255,0.08);
+  --green: #00C96E; --yellow: #FFB020; --red: #FF3B3B;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { overflow-x: hidden; }
+body { font-family:'Heebo',sans-serif; background:var(--bg); color:var(--white); min-height:100vh; font-size:15px; }
+.wrap { max-width:820px; margin:0 auto; padding:0 16px 60px; }
+.topbar { display:flex; align-items:center; justify-content:space-between; padding:14px 16px;
+  border-bottom:1px solid var(--border); background:linear-gradient(180deg,#141414,#0D0D0D); }
+.logo { font-size:19px; font-weight:900; letter-spacing:-1px; }
+.logo span { color:var(--accent); }
+.topbar a { color:var(--gray); font-size:13px; text-decoration:none; border:1px solid var(--border); padding:6px 12px; border-radius:100px; }
+.card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; margin-top:14px; }
+.card h2 { font-size:15px; font-weight:700; margin-bottom:8px; }
+.muted { color:var(--gray); font-size:13px; }
+.row { background:var(--panel-2); border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin-top:8px; overflow-wrap:anywhere; }
+.row .head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-weight:700; }
+.row .more { margin-top:4px; }
+.badge { display:inline-block; font-size:12px; padding:2px 9px; border-radius:100px; background:var(--panel); border:1px solid var(--border); font-weight:500; }
+.badge.done { color:var(--green); } .badge.waiting, .badge.running { color:var(--yellow); }
+.badge.failed, .badge.refused { color:var(--red); }
+input { font-family:inherit; font-size:14px; background:var(--panel-2); color:var(--white); border:1px solid var(--border);
+  border-radius:10px; padding:8px 10px; width:110px; }
+ul { list-style:none; } li { margin-top:6px; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="logo">u<span>allak</span> · בקשות עבודה בין הסוכנים</div>
+  <a href="/admin/">← לניהול</a>
+</div>
+<div class="wrap">
+  <div id="authNote" class="card" style="display:none;">לא מחובר לניהול. <a href="/admin/" style="color:var(--accent)">להתחברות</a></div>
+  <div class="card">
+    <h2>איציק ושינויי קוד</h2>
+    <div id="autonomy" class="muted">טוען…</div>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <h2 style="margin:0">מי ביקש ממי, ומה</h2>
+      <label class="muted">לקוח <input id="client" inputmode="numeric" placeholder="כולם"></label>
+    </div>
+    <div id="requests" class="muted" style="margin-top:10px;">טוען…</div>
+  </div>
+  <div class="card">
+    <h2>מה כל סוכן עושה לבקשת האחרים</h2>
+    <div id="team" class="muted">טוען…</div>
+  </div>
+</div>
+<script>
+const NAMES = {johnny: "ג'וני", yoav: "יואב", maya: "מאיה", uri: "אורי", lior: "ליאור", itzik: "איציק"};
+const STATUS = {done: "בוצע", failed: "נכשל", waiting: "בטיפול", running: "רץ", refused: "נדחה"};
+const REFUSAL = {unknown_agent: "סוכן לא מוכר", to_himself: "בקשה לעצמו", outside_domain: "מחוץ לתחום של המקבל",
+  no_client: "בלי לקוח", too_deep: "שרשרת ארוכה מדי", loop: "לולאה - אותו סוכן כבר בשרשרת", over_package: "חורג ממה שנשאר בחבילה"};
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+function when(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleString("he-IL", {timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
+}
+function drawRequests(box, rows) {
+  box.textContent = "";
+  box.className = "";
+  if (!rows.length) { box.className = "muted"; box.textContent = "אין בקשות רשומות."; return; }
+  rows.forEach(r => {
+    const row = el("div", "row");
+    const head = el("div", "head");
+    head.appendChild(el("span", "", (NAMES[r.requester] || r.requester) + " ← " + (NAMES[r.receiver] || r.receiver)));
+    head.appendChild(el("span", "badge", r.kind));
+    head.appendChild(el("span", "badge " + r.status, STATUS[r.status] || r.status));
+    head.appendChild(el("span", "muted", (r.client_id ? "לקוח " + r.client_id + " · " : "") + when(r.at)));
+    row.appendChild(head);
+    if (r.refusal) row.appendChild(el("div", "more muted", "נדחה: " + (REFUSAL[r.refusal] || r.refusal) + (r.detail ? " (" + r.detail + ")" : "")));
+    if (r.why) row.appendChild(el("div", "more muted", "למה: " + r.why));
+    const p = r.package || {};
+    if (p.basis === "package") row.appendChild(el("div", "more muted", "חבילה: הערכה " + p.estimate + " מתוך " + p.left + " שנשארו"));
+    else if (p.basis === "cost_not_known_in_advance") row.appendChild(el("div", "more muted", "חבילה: העלות לא נמדדה מראש"));
+    else if (p.basis === "no_package_size_set") row.appendChild(el("div", "more muted", "חבילה: לא הוגדר גודל חבילה ללקוח"));
+    if (r.chain && r.chain.length > 2) row.appendChild(el("div", "more muted", "שרשרת: " + r.chain.map(a => NAMES[a] || a).join(" ← ")));
+    if (r.params && Object.keys(r.params).length) row.appendChild(el("div", "more muted", "מה התבקש: " + JSON.stringify(r.params)));
+    if (r.result && Object.keys(r.result).length) row.appendChild(el("div", "more", "מה חזר: " + JSON.stringify(r.result)));
+    if (r.error) row.appendChild(el("div", "more muted", "שגיאה: " + r.error));
+    box.appendChild(row);
+  });
+}
+function drawTeam(box, team) {
+  box.textContent = "";
+  box.className = "";
+  Object.keys(team).forEach(agent => {
+    const row = el("div", "row");
+    row.appendChild(el("div", "head", (NAMES[agent] || agent) + " — " + team[agent].domain));
+    const list = el("ul", "muted");
+    const does = team[agent].does || {};
+    if (!Object.keys(does).length) list.appendChild(el("li", "", "לא מבצע עבודה לבקשת אחרים"));
+    Object.keys(does).forEach(kind => list.appendChild(el("li", "", kind + ": " + does[kind])));
+    row.appendChild(list);
+    box.appendChild(row);
+  });
+}
+async function load() {
+  const client = document.getElementById("client").value.trim();
+  const query = /^\d+$/.test(client) ? "?client_id=" + client : "";
+  const res = await fetch("/api/admin/operator/work-requests" + query, {credentials: "same-origin"});
+  if (res.status === 401) { document.getElementById("authNote").style.display = "block"; return; }
+  if (!res.ok) { document.getElementById("requests").textContent = "לא נקרא (" + res.status + ")."; return; }
+  const data = (await res.json()).data || {};
+  drawRequests(document.getElementById("requests"), data.requests || []);
+  drawTeam(document.getElementById("team"), data.team || {});
+  document.getElementById("autonomy").textContent = data.itzik_ships_without_owner
+    ? "פועל: איציק מתקן קוד ופורס בלי קוד אישור ממך, ומדווח אחרי. מחיקת נתונים, מפתחות ופריסה שנכשלה - תמיד מחכים לך."
+    : "כבוי: איציק חוקר ומכין את התיקון, והפריסה מחכה לקוד האישור שלך כמו תמיד. להפעלה: bash scripts/set_itzik_autonomy.sh on";
+}
+document.getElementById("client").addEventListener("change", load);
+load();
+</script>
+<script src="/assets/itzik-chat.js?v=20261207b" defer></script>
+<script src="/assets/credits-widget.js" defer></script>
+<script src="/assets/frustration-widget.js" defer></script>
+<script src="/assets/warmup.js" async></script>
+</body>
+</html>

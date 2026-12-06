@@ -9045,6 +9045,29 @@ def operator_voice_report(request: Request):
     from core import voice_agents, voice_meter
     return {"success": True, "data": {"report": voice_meter.report(), "status": voice_agents.status()}}
 
+# ─── Agent-to-agent work requests (core/work_requests): who asked whom for what. Admin only; no client route. ───
+
+@app.get("/api/admin/work-requests", dependencies=[Depends(_require_admin_key)])
+def admin_work_requests(client_id: int = None, limit: int = 100):
+    # scripts/work_requests.sh
+    from core import work_requests
+    return {"success": True, "data": {"requests": work_requests.listing(client_id, limit), "team": work_requests.domains()}}
+
+@app.get("/api/admin/operator/work-requests")
+def operator_work_requests(request: Request, client_id: int = None, limit: int = 100):
+    # the admin page /admin/team/ (the admin session)
+    _operator_admin(request)
+    from core import operator_changes, work_requests
+    return {"success": True, "data": {"requests": work_requests.listing(client_id, limit), "team": work_requests.domains(),
+                                      "itzik_ships_without_owner": operator_changes.autonomy_enabled()}}
+
+@app.get("/api/work-requests/sweep", dependencies=_admin_only)
+def work_requests_sweep():
+    # Cloud Scheduler, every 5 minutes (scripts/schedule_jobs.sh): a technical problem an agent passed to the
+    # operator is worked INSIDE this request (core/technical_escalation.sweep), at most one a call
+    from core import technical_escalation
+    return {"success": True, "data": technical_escalation.sweep()}
+
 @app.get("/api/admin/voice/report", dependencies=[Depends(_require_admin_key)])
 def admin_voice_report():
     # The owner's script (scripts/voice_report.sh): cost per minute, cost per 1,000 characters, turn times

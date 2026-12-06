@@ -35,6 +35,11 @@ FIELDS = {
     "article_weekly_cap": {
         "type": "int_or_none", "paying": 2, "exempt": None, "min": 0, "max": 50,
         "label_he": "מכסת מאמרים שבועית (ריק = ללא הגבלה)"},
+    "article_media_max": {
+        # core/article_media: how many media pieces ליאור produces for ONE article of אורי's (0 = text only).
+        # Each is a real cost against the package, so the default is the one image an article needs.
+        "type": "int", "paying": 1, "exempt": 1, "min": 0, "max": 3,
+        "label_he": "Media per article: how many pieces are produced for one article (0 = text only)"},
     "article_package_check": {
         "type": "bool", "paying": True, "exempt": True,
         "label_he": "בדיקת חבילה לפני טיוטה מהצ׳אט"},

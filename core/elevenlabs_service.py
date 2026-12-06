@@ -179,6 +179,27 @@ def conversation_details(api_key: str, conversation_id: str) -> dict:
     return response.json() or {}
 
 
+def compose_music(api_key: str, prompt: str, length_ms: int, instrumental: bool = True, model_id: str = "") -> tuple:
+    """(MP3 bytes, what the vendor's answer says it charged or None). Their documented POST /v1/music (read
+    2026-12-07): `prompt`, `music_length_ms` 3000-600000, `force_instrumental`; `model_id` only when we name one
+    (their default otherwise). Their reference names no charge header for this answer: `character-cost` is read when
+    it is there and a number, else the price of the piece is NOT measured. NEVER RUN LIVE."""
+    body = {"prompt": prompt, "music_length_ms": int(length_ms), "force_instrumental": bool(instrumental)}
+    if model_id:
+        body["model_id"] = model_id
+    response = httpx.post(f"{API_BASE}/v1/music", headers={**_headers(api_key), "Content-Type": "application/json"},
+                          json=body, timeout=600)
+    if response.status_code != 200:
+        raise _error(response, "music")
+    charged = None
+    try:
+        raw = response.headers.get("character-cost")
+        charged = float(raw) if raw not in (None, "") else None
+    except Exception:
+        charged = None
+    return response.content, charged
+
+
 def speech_stream(api_key: str, voice_id: str, text: str, model_id: str, info: dict = None):
     """The same speech, AS IT IS MADE: yields the audio in the pieces the vendor sends (their documented
     POST /v1/text-to-speech/{voice_id}/stream, read 2026-12-07: same `text` and `model_id`, mp3 by default), so the

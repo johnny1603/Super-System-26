@@ -362,3 +362,133 @@ def recent(limit: int = 10) -> list:
     rows = (_db().table("app_settings").select("value").like("key", PREFIX + "%")
             .order("updated_at", desc=True).limit(int(limit)).execute().data or [])
     return [public(r["value"]) for r in rows if isinstance(r.get("value"), dict)]
+
+
+# ─── Without the owner (2026-12-07, core/technical_escalation, docs/WORK-REQUESTS.md §Technical) ─────────────
+# A problem another agent passed to the operator may be fixed and deployed with no emailed code ONLY while the owner's own
+# switch is on: the env var below, on the service (scripts/set_itzik_autonomy.sh). It is read HERE, in a protected
+# file, so no change of his can turn it on. Off = these two functions refuse and the gated steps above are the only way.
+# THE THREE STOPS hold whatever the switch says (`stop_reason`): a change that deletes client data, a change that
+# touches keys or secrets, and a deploy that already failed once.
+
+AUTONOMY_ENV = "OPERATOR_AUTONOMOUS_ENABLED"
+AUTONOMY_FAILED_HOURS = 72
+DATA_DELETION_FILES = ("core/client_deletion.py", "core/deletion_guard.py", "core/bulk_delete.py", "core/intake_reset.py",
+                       "core/google_data_purge.py", "core/media_inventory.py")
+_DELETES_DATA = re.compile(r"\.delete\(\)|\bdrop\s+table\b|\btruncate\b|\bdelete\s+from\b|delete_client|bulk_delete|"
+                           r"delete_file\(|\.remove\(|rmtree", re.I)
+_TOUCHES_SECRETS = re.compile(r"os\.environ|getenv|secret|api[_-]?key|password|token|credential|private[_-]?key", re.I)
+
+
+def _titled(change: dict) -> str:
+    from core.operator_agent import DISPLAY_NAME
+    return f"{DISPLAY_NAME}: {change['title']}"
+
+
+def autonomy_enabled() -> bool:
+    import os
+    return os.environ.get(AUTONOMY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _added_lines(diff: str) -> str:
+    return "\n".join(line[1:] for line in str(diff or "").splitlines()
+                     if (line.startswith("+") or line.startswith("-")) and not line.startswith(("+++", "---")))
+
+
+def stop_reason(change_id: str) -> str:
+    """Why this change may NOT ship without the owner ("" = it may). Decided from the change itself, never from
+    what anyone says about it. A change that cannot be read is a stop."""
+    try:
+        change = get(change_id)
+    except Exception:
+        return "the change could not be read"
+    touched = _added_lines(change.get("diff"))
+    if any(f in DATA_DELETION_FILES for f in change.get("files") or []) or _DELETES_DATA.search(touched):
+        return "it deletes data (a client's data cannot be brought back)"
+    if _TOUCHES_SECRETS.search(touched):
+        return "it touches keys or secrets"
+    if change.get("status") == "deploy_failed":
+        return "its deploy already failed once"
+    try:
+        since = (datetime.now(timezone.utc) - timedelta(hours=AUTONOMY_FAILED_HOURS)).isoformat()
+        rows = (_db().table("app_settings").select("value").like("key", PREFIX + "%")
+                .order("updated_at", desc=True).limit(20).execute().data or [])
+        for row in rows:
+            other = row.get("value") if isinstance(row.get("value"), dict) else {}
+            if (other.get("autonomous") and other.get("status") == "deploy_failed"
+                    and str(other.get("updated_at") or "") >= since and other.get("id") != change.get("id")):
+                return f"a deploy of his already failed (change #{other.get('id')}) and the owner has not looked yet"
+    except Exception:
+        return "earlier deploys could not be read"
+    return ""
+
+
+def _autonomous(change_id: str, expected: str, who: str) -> dict:
+    from core import operator_actions
+    if not autonomy_enabled():
+        raise ChangeError("ERR_AUTONOMY_OFF")
+    change = get(change_id)
+    if change["status"] != expected:
+        raise ChangeError("ERR_WRONG_STATE", change["status"])
+    stop = stop_reason(change_id)
+    if stop:
+        operator_actions.audit(f"tier3 AUTONOMOUS REFUSED change {change['id']}: {stop}", who)
+        raise ChangeError("ERR_OWNER_FIRST", stop)
+    return change
+
+
+def autonomous_open_pr(change_id: str, who: str) -> dict:
+    from core import operator_actions, operator_github as gh
+    change = _autonomous(change_id, "proposed", who)
+    base = gh.head_sha()
+    originals = _fetch(change["files"], base)
+    try:
+        updated = apply_edits(originals, change["edits"])
+    except ChangeError as e:
+        raise ChangeError("ERR_MASTER_MOVED", e.detail)
+    branch = f"{gh.BRANCH_PREFIX}{change['id']}"
+    operator_actions.audit(f"tier3 AUTONOMOUS open_pr START change {change['id']} branch {branch}", who)
+    head = gh.create_branch_commit(branch, base, updated, _titled(change))
+    body = (f"{change['what_he']}\n\n{change['why_he']}\n\n"
+            f"Change #{change['id']}, opened WITHOUT the owner (a problem another agent reported). "
+            f"It merges and deploys by itself once the tests pass.")
+    pr = gh.open_pr(branch, _titled(change), body)
+    change.update(status="pr_open", branch=branch, base_sha=base, pr_number=pr["number"], pr_url=pr["url"],
+                  head_sha=pr["head_sha"] or head, diff=unified_diff(originals, updated), autonomous=True)
+    _save(change)
+    operator_actions.audit(f"tier3 AUTONOMOUS open_pr OK change {change['id']} PR #{pr['number']}", who)
+    return public(change)
+
+
+def autonomous_merge_and_deploy(change_id: str, who: str) -> dict:
+    """The same checks as the gated merge, in the same order; only the emailed code is absent. Failing or pending
+    tests never merge (`ERR_TESTS_PENDING` = come back later)."""
+    from core import operator_actions, operator_github as gh
+    change = _autonomous(change_id, "pr_open", who)
+    pr = gh.pr_state(change["pr_number"])
+    if pr["state"] != "open" or pr["merged"]:
+        raise ChangeError("ERR_PR_NOT_OPEN")
+    if pr["head_sha"] != change["head_sha"]:
+        raise ChangeError("ERR_PR_CHANGED")
+    if pr["base_ref"] != gh.BASE_BRANCH or not pr["head_ref"].startswith(gh.BRANCH_PREFIX):
+        raise ChangeError("ERR_PR_SHAPE")
+    tests = gh.checks(change["head_sha"])
+    if tests["state"] != "passed":
+        raise ChangeError("ERR_TESTS_" + str(tests["state"]).upper())      # none / unknown never merges either
+    operator_actions.audit(f"tier3 AUTONOMOUS merge_deploy START change {change['id']} PR #{change['pr_number']} "
+                           f"head {change['head_sha'][:12]}", who)
+    merge_sha = gh.merge_pr(change["pr_number"], change["head_sha"], _titled(change))
+    change.update(status="merged", merge_sha=merge_sha, autonomous=True)
+    _save(change)
+    dispatched_at = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    try:
+        gh.dispatch_deploy(merge_sha)
+    except gh.GitHubError as e:
+        change.update(status="deploy_failed", error=f"dispatch: {e.code}")
+        _save(change)
+        operator_actions.audit(f"tier3 AUTONOMOUS MERGED but deploy not started ({e.code}) change {change['id']}", who)
+        raise ChangeError("ERR_DEPLOY_NOT_STARTED", e.code)
+    change.update(status="deploying", dispatched_at=dispatched_at)
+    _save(change)
+    operator_actions.audit(f"tier3 AUTONOMOUS merge_deploy OK change {change['id']} merged {merge_sha[:12]}", who)
+    return public(change)

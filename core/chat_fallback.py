@@ -353,6 +353,15 @@ def alert_handoff(kind: str, source_agent: str, detail: str, *, client_id: int =
             log_activity(client_id, AGENT_NAME, HANDOFF_ACTION,
                          {"issue_key": key, "kind": kind, "persona": persona,
                           "source_agent": source_agent})
+            if kind == KIND_TECHNICAL:
+                # Something of OURS broke: the agent passes it straight to the operator (core/technical_escalation),
+                # who investigates and fixes without waiting for the owner. The client is told nothing of it.
+                try:
+                    from core import technical_escalation, work_requests
+                    technical_escalation.report(work_requests.agent_of_persona(persona) or "johnny", client_id,
+                                                f"{source_agent}: {detail[:1200]}")
+                except Exception as e:
+                    print(f"[{AGENT_NAME}] the problem was not passed to the operator ({type(e).__name__})")
             return True
         scoped = f"{lead_id or '-'}:{key}"
         now = time.monotonic()

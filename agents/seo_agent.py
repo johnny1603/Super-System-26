@@ -610,8 +610,13 @@ def write_article(client_id: int, topic: str, target_keyword: str = "", notes: s
     if not published.get("success"):
         return {"success": False, "errors": published.get("errors", ["publish failed"])}
 
+    # An article is not bare text: its media is asked from ליאור (core/article_media -> core/work_requests),
+    # inside the client's package. A piece that was refused or failed never fails the draft.
+    from core import article_media
+    media = article_media.attach(client_id, published.get("id"), article["title"], article["image_suggestions"])
+
     _log_activity(client_id, "seo_article_generated",
-                  {"topic": topic, "target_keyword": target_keyword,
+                  {"topic": topic, "target_keyword": target_keyword, "media": media,
                    "title": article["title"],
                    "language": article["language"],
                    "language_source": article["language_source"],
@@ -635,7 +640,7 @@ def write_article(client_id: int, topic: str, target_keyword: str = "", notes: s
             # What the client must be told is missing (visible in the draft)
             "placeholders": article["placeholders"],
             "language": article["language"], "translation": article["translation"],
-            "image_suggestions": article["image_suggestions"],
+            "image_suggestions": article["image_suggestions"], "media": media,
             "internal_links": article["internal_links"], "words": article["words"]}
 
 

@@ -545,6 +545,23 @@ def _to_webp(content: bytes, content_type: str, name: str):
         return content, content_type, name
 
 
+def upload_media_bytes(site_url: str, username: str, app_password: str, content: bytes,
+                       content_type: str, filename: str) -> dict:
+    """Bytes WE hold (a file from the client's own media folder) into the WP media library - nothing is made
+    public on the way. JPEG/PNG images become WebP (the standing site rule); video and audio go as they are."""
+    if len(content) > MAX_MEDIA_BYTES:
+        raise WordPressError(f"media too large ({len(content)} bytes, cap {MAX_MEDIA_BYTES})")
+    content, content_type, name = _to_webp(content, content_type or "application/octet-stream", filename or "upload")
+    headers = _headers(username, app_password)
+    headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    headers["Content-Type"] = content_type
+    response = httpx.post(f"{site_url}/wp-json/wp/v2/media", headers=headers, content=content,
+                          timeout=MEDIA_FETCH_TIMEOUT, follow_redirects=True)
+    if response.status_code >= 400:
+        _raise_rest_error(response)
+    return response.json()
+
+
 def upload_media_from_url(site_url: str, username: str, app_password: str,
                           media_url: str, filename: str = "") -> dict:
     """Fetch a PUBLIC media URL and upload the bytes to the WP media library

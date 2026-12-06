@@ -1,0 +1,79 @@
+# Work requests between the agents
+
+Built 2026-12-07. **Nothing here has run live.** What an outside service allows is known only once it is asked.
+
+## The mechanism (`core/work_requests.py`)
+
+Any agent opens a request to another agent for work inside that agent's own domain:
+
+    work_requests.ask("uri", "yoav", "search_volume", client_id, {"phrases": [...]}, why="organic keyword research")
+
+The receiver does the work, the requester gets the full answer (`output`) and uses it in his own deliverable. He
+stays the one who faces the client.
+
+- **The fence.** A request is valid only for a `kind` the receiver registered himself (`register`). Anything else is
+  refused `outside_domain`. Data crosses, roles do not: יואב offers `search_volume` and nothing that presents a plan.
+- **The client sees nothing.** No module here writes a message, a card or an email. There is no client route.
+- **On the record.** Every request, refusal and result is a row in `work_requests:<client id>` (`0` = no client):
+  who, whom, what, why, the chain, the package check, the short result. Read it at `/admin/team/` or with
+  `bash scripts/work_requests.sh [client id | team]`.
+- **The package.** A kind may declare an `estimate` (generation credits, MEASURED from this client's own past
+  pieces, or None). `package_check` compares it with what is left of the month (`governance.credits`). Over = refused
+  `over_package` before anything runs. No measured cost, or no package size set for the client, is recorded as such -
+  never an invented number, never a silent pass presented as a check.
+- **No loops.** A request to an agent already in the chain is refused `loop`. A chain deeper than `MAX_DEPTH` (3) is
+  refused `too_deep`.
+
+What each agent does on request today: `bash scripts/work_requests.sh team`.
+
+## Technical problems go to the operator (`core/technical_escalation.py`)
+
+An agent that hits something broken calls `technical_escalation.report(agent, client_id, what)`. Today one caller is
+wired: every TECHNICAL chat failure (`chat_fallback.alert_handoff`). The client still gets only the calm fixed line.
+
+The problem is queued and worked inside the scheduler job `work-requests-sweep` (every 5 minutes, one problem a run):
+the operator's real loop investigates and repairs what he may. He writes to the owner's conversation AFTER, built
+from facts (his answer, the change's real status), never a plan.
+
+**Code changes without the owner are OFF by default.** Until 2026-12-07 every code step was behind the owner's
+emailed code, on purpose. The unattended path (pull request -> tests must pass -> merge -> deploy) exists in
+`core/operator_changes.py` and runs only while the service has `OPERATOR_AUTONOMOUS_ENABLED`:
+
+    bash scripts/set_itzik_autonomy.sh status | on | off
+
+Off = he prepares the change and it waits for the owner's code, and the report says so.
+
+**The three stops** hold whatever the switch says (`operator_changes.stop_reason`, decided from the change itself):
+a change that deletes data, a change that touches keys or secrets, a deploy that already failed once (this change's,
+or an earlier unattended one in the last 72 hours). The patterns are deliberately wide: an ordinary change that only
+mentions a token or an environment variable also stops and waits for the owner.
+
+Known limits, said plainly:
+- The problem text can quote a client. It is framed as data, which is a prompt and only as good as a prompt. The real
+  protection is the switch, the protected files and the three stops.
+- The owner-tap repairs (rollback, flags, re-send) are NOT opened to the unattended path.
+- Guards on spend: one request per problem per 24 h, `operator_autonomous_daily_runs` (default 6) a day, and his
+  per-task budget.
+
+## The production house (`core/production_house.py`)
+
+ליאור produces on request from מאיה, יואב and אורי: `image`, `video`, `music`, `voice`, `avatar`.
+
+- Images and video: the same `media_agent` functions as his own chat, on the client's own media connection.
+- Music and narration: on uallak's own account, key `ELEVENLABS_MEDIA_KEY`, set once with
+  `bash scripts/set_elevenlabs_media_key.sh` (hidden input, never printed). Without it those two kinds fail by name.
+  A narration also needs the admin setting `media_narration_voice_id`.
+- `source`: `generate` | `client_material` (a real file of the client's, never a generated one in its place) | `auto`.
+- **Not built:** cutting, grading or retouching existing footage or photos. "From the client's material" means
+  choosing the right real file and fitting it to the format.
+- The music endpoint is written from the vendor's documentation and has not been called. Its answer names no charge;
+  when none arrives the cost row says the price was not measured.
+- Music and narration have no measured cost in advance, so the package check records `cost_not_known_in_advance`.
+
+## Media in an article (`core/article_media.py`)
+
+After the draft is created, אורי asks ליאור for the article's media. Per-client setting `article_media_max`
+(default 1, 0 = text only, max 3). Each piece passes the package check; over the package = not made, the article goes
+out as text and the result says so. The first image becomes the draft's featured image. Video and audio are made only
+when a caller names them; they land in the site's media library and are **not placed inside the text** (not built).
+A failure never fails the article.

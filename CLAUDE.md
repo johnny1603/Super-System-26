@@ -1477,6 +1477,21 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   digest of the message, never words. Page: `dashboard/assets/agent-voice.js`, loaded only when status says open. `core/voice_meter`: conversations + the read-aloud button (`/api/admin/operator/speak`,
   message id only, content cache) metered in the `voice` bucket; figures are the vendor's own or "not measured".
   Scripts: `set_elevenlabs_agents_key.sh`, `voice_setup.sh`, `voice_report.sh`. `tests/test_voice.py`.
+- **Work requests between the agents (2026-12-07, `core/work_requests.py`, docs/WORK-REQUESTS.md, NEVER RUN LIVE)**:
+  `work_requests.ask(requester, receiver, kind, client_id, params, why)` is the ONE way an agent gets work from another
+  agent. A `kind` exists only when the receiver's own module `register`s it (the fence: data crosses, roles do not);
+  refusals `outside_domain` / `loop` / `too_deep` (`MAX_DEPTH` 3) / `over_package` (a MEASURED estimate against
+  `governance.credits`; no measurement or no package size is recorded as such, never invented). Every request is a row
+  in `work_requests:<id>`, admin only (`/admin/team/`, `scripts/work_requests.sh`); nothing in these modules may write
+  to a client (a test scans). `core/production_house` = ליאור's kinds (image / video / music / voice / avatar; music
+  and narration on uallak's `ELEVENLABS_MEDIA_KEY`, `scripts/set_elevenlabs_media_key.sh`; editing existing footage is
+  NOT built). `core/article_media` = אורי asks ליאור for an article's media (client setting `article_media_max`).
+  `core/technical_escalation` = a technical problem goes to the operator (queued, worked by the job
+  `work-requests-sweep`, reported to the owner AFTER). **Unattended code + deploy is OFF by default**: env
+  `OPERATOR_AUTONOMOUS_ENABLED`, read only in the protected `core/operator_changes.py`, turned by the owner
+  (`scripts/set_itzik_autonomy.sh`); `operator_changes.stop_reason` (deletes data / keys or secrets / a deploy that
+  already failed) stops it whatever the switch says. Do not widen those patterns' exceptions or open the owner-tap
+  Tier 2 actions to it without the owner. `tests/test_work_requests.py`.
 - `core/export_service.py` — .xlsx written with stdlib `zipfile` (no openpyxl), a
   print-styled HTML view the browser turns into a PDF (Hebrew needs an embedded font +
   bidi shaping the container lacks), and Google Doc HTML for `drive_service`. Adding an

@@ -74,7 +74,8 @@ class AdminOnly(unittest.TestCase):
                                            "dashboard/admin/i18n/index.html",
                                            "dashboard/admin/index.html", "dashboard/admin/landing/index.html",
                                            "dashboard/admin/models/index.html",
-                                           "dashboard/admin/operator/index.html"])
+                                           "dashboard/admin/operator/index.html",
+                                           "dashboard/admin/team/index.html"])
 
     def test_every_admin_page_has_it(self):
         admin = [rel for rel, _ in _pages() if rel.startswith("dashboard/admin/")]
