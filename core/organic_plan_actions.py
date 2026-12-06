@@ -139,8 +139,9 @@ def build(aa) -> dict:
                     organic_plan.note_failure(client_id, step, f"{type(e).__name__}: {str(e)[:300]}", 1, where(e), final=False)
                     value = organic_plan.current(client_id)
         except organic_plan.PlanError as e:
-            organic_plan.note_failure(client_id, step, e.code, 1, where(e))
-            aa._alert(f"client {client_id}: organic plan step '{step}' stopped ({e.code}), ran once")
+            said = e.code + (f": {e.detail}" if getattr(e, "detail", "") else "")
+            organic_plan.note_failure(client_id, step, said, 1, where(e))
+            aa._alert(f"client {client_id}: organic plan step '{step}' stopped ({said}), ran once")
             raise ActionFailed("stopped", e.code)
         except Exception as e:
             from core import seo_report

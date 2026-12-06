@@ -115,3 +115,17 @@ Voice does not open on the manager's window while the deep characterization is r
 
 Read aloud: the page sends the SHA-256 of the message text; the server finds its own stored message in that client's
 window and reads that. The page never supplies the words. Metered like Itzik's (`voice_meter`, content cache).
+
+## One turn at a time (2026-12-06, after the first live call with client 27)
+
+What happened live: the recogniser sent "..." for noise, each one was run as a turn, and every call that arrived while
+the first was still being answered got a holding line. The real answer was never spoken.
+
+- A turn with nothing in it (`voice_session.heard`: fewer than two letters and no digit) is never forwarded to an
+  agent. With nothing owed: "I did not hear" once, then a stream that says nothing (UNVERIFIED with the vendor).
+- A conversation has ONE line of work (`_job`): turns are answered in order, one at a time. A call that arrives while
+  a turn is being answered waits for the answer and speaks it. There is no "still on the previous request" line.
+- An answer nobody spoke (its call was hung up on, or it took longer than `WAIT_SECONDS`) is spoken by the next call
+  of the conversation. It is in the chat either way: the agent's own entry point stores it.
+- Work that outlives its call: the service calls itself (`POST /api/voice/llm/hold`, the header secret) so a request
+  stays open until the answer is written. Best effort, one instance.

@@ -9172,6 +9172,17 @@ def _voice_llm(request: Request, body: dict):
     return StreamingResponse(voice_session.turn(sid, row, body), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"})
 
+@app.post("/api/voice/llm/hold")
+def voice_llm_hold(request: Request, body: dict = Body(...)):
+    # The service's call to ITSELF (core/voice_session._hold): a request that stays open while a spoken turn is still
+    # being answered, so the answer is written although its own call ended. The header secret is its lock; it
+    # returns nothing of the conversation.
+    import hmac as _hmac
+    from core import voice_session
+    if not _hmac.compare_digest(str(request.headers.get(voice_session.HEADER, "")), voice_session.llm_secret()):
+        raise HTTPException(status_code=401, detail={"code": "ERR_VOICE_CALLER"})
+    return {"success": True, "data": voice_session.hold_wait(str((body or {}).get("session") or "")[:64])}
+
 @app.post("/api/voice/llm/v1/chat/completions")
 def voice_llm_v1(request: Request, body: dict = Body(...)):
     return _voice_llm(request, body)

@@ -310,13 +310,17 @@ def research_keywords(client_id: int, lang: str = None) -> dict:
     words = _client_words(client_id)
     payload = {"language": lang, "business": _business(client_id), "client_phrases": words,
                "competitors": value["state"].get("competitors") or [], "domain": value["state"].get("domain", "")}
+    search_failure = ""
     with cost_action("organic_keywords", f"organic-keywords-{int(client_id)}"):
         try:
             notes = claude_json.claude_web_search_call(KEYWORD_SEARCH_SYSTEM, json.dumps(payload, ensure_ascii=False),
                                                        max_tokens=1800, client_id=client_id,
                                                        cost_category="claude_seo_research")
         except Exception as e:
-            print(f"[{SERVICE_NAME}] client {client_id}: keyword search failed ({type(e).__name__})")
+            # THE WEB SEARCH (our AI provider's search tool - not Keyword Planner, which is read further down).
+            # What it answered is kept: a refused search is never a silent "no candidates".
+            search_failure = _failure_words(e)
+            print(f"[{SERVICE_NAME}] client {client_id}: keyword search failed ({search_failure})")
             notes = ""
         from core.model_routing import TIER_MODELS
         raw = claude_json.safe_claude_json_call(
@@ -340,9 +344,19 @@ def research_keywords(client_id: int, lang: str = None) -> dict:
         except Exception as e:
             print(f"[{SERVICE_NAME}] client {client_id}: real volumes unavailable ({type(e).__name__})")
     if not candidates:
+        if search_failure:
+            raise PlanError("search_failed", search_failure)     # the cause, by name - not "no candidates"
         raise PlanError("no_candidates")
     value["research"] = {"built_at": _now().isoformat(), "candidates": candidates,
                          "basis": "measured" if real else "judgment"}
+    if search_failure:
+        # the research stands on the business's own words and our judgment only: said to the owner, kept on the row
+        value["research"]["search"] = {"state": "failed", "error": search_failure, "at": _now().isoformat()}
+        try:
+            _volumes_alert([f"client {client_id}: the organic keyword research ran WITHOUT its web search - the search call "
+                            f"failed ({search_failure}). The candidates come from the business's own words only."])
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] client {client_id}: search alert not sent ({type(e).__name__})")
     if volumes:
         value["research"]["volumes"] = volumes
     value.pop("approved", None)          # a new research = a new choice
@@ -500,9 +514,22 @@ def _business(client_id: int) -> dict:
 
 
 class PlanError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, detail: str = ""):
         super().__init__(code)
         self.code = code
+        self.detail = detail          # the other side's own words, for the owner - never shown to a client
+
+
+def _failure_words(e: Exception) -> str:
+    """The type AND what the other side said (status + message), with anything key-shaped removed."""
+    words = str(getattr(e, "message", "") or e)
+    status = getattr(e, "status_code", None)
+    try:
+        from core import redaction
+        words = redaction.redact(words)
+    except Exception:
+        words = ""
+    return (f"{type(e).__name__}" + (f" {status}" if status else "") + (f": {' '.join(words.split())[:300]}" if words else ""))
 
 
 # ─── Words ───────────────────────────────────────────────────────────────────

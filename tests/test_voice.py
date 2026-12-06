@@ -40,6 +40,8 @@ class Base(unittest.TestCase):
         self._patch(voice_meter, "_record_cost", lambda cat, cid, usd, details: self.costs.append((cat, cid, usd, details)))
         self._patch(voice_meter, "_setting", lambda key, default="": self.settings.get(key, default))
         self._patch(vs, "daily_cap_minutes", lambda: 60)
+        self.held = []
+        self._patch(vs, "_hold", lambda sid: self.held.append(sid))
         self._patch(elevenlabs_service, "conversation_signed_url", lambda key, agent_id: f"wss://vendor.example/{agent_id}?sig=1")
         self._patch(elevenlabs_service, "conversation_details", lambda key, cid: {"status": "processing"})
         self.store[voice_agents.STORE] = {"itzik": {"agent_id": "agent_1"}}
@@ -297,9 +299,82 @@ class OneBrain(Base):
         self.assertEqual(self._said(stream), vs.STILL_WORKING)
         self.assertTrue(any(line.startswith(": ") for line in stream))                       # kept alive, nothing spoken meanwhile
         self.assertIn(vs.STILL_WORKING, self.notes)
-        self.assertEqual(self._said(self._call(started, "נו?", history=["תבדוק את כל הלוגים"])), vs.STILL_ON_PREVIOUS)
+        self.assertEqual(self.held, [started["session"]])                                    # the work is kept moving after its call
+        # a second real turn while the first is still answered JOINS THE LINE: no holding line of its own, no second run yet
+        self.assertEqual(self._said(self._call(started, "נו, מה קורה?", history=["תבדוק את כל הלוגים"])), "")
         self.assertEqual(len(self.asked), 1)
+        self.assertEqual(self.notes.count(vs.STILL_WORKING), 1)                              # said once, not on every call
         release.append(1)
+        self._idle(started)
+        self.assertEqual(len(self.asked), 2)                                                 # answered in order, one at a time
+        # ...and what nobody spoke is spoken by the next call, whatever it carried
+        self.assertEqual(self._said(self._call(started, "...", history=["a", "b"])), "סיימתי. סיימתי.")
+        self.assertEqual(self._said(self._call(started, "...", history=["a", "b", "c"])), vs.NOT_HEARD)   # nothing owed any more
+
+    def _idle(self, started):
+        job, t0 = vs._job(started["session"]), time.time()
+        while vs._busy(job) and time.time() - t0 < 5:
+            time.sleep(0.01)
+
+    def test_noise_is_never_a_turn(self):
+        # production, client 27: the recogniser sent "..." for a breath and each one ran the agent
+        started = self._open()
+        for noise in ("...", "…", " . ", "?", "א"):
+            self.assertFalse(vs.heard(noise), noise)
+        for real in ("כן", "5", "ok", "מה המצב?"):
+            self.assertTrue(vs.heard(real), real)
+        self.assertEqual(self._said(self._call(started, "...")), vs.NOT_HEARD)               # asked once to repeat
+        self.assertEqual(self._said(self._call(started, "…", history=["..."])), "")          # then quiet
+        self.assertEqual(self.asked, [])
+        self.assertNotIn(vs.NOT_HEARD, self.notes)                                           # nothing of it is written in the chat
+        self.assertEqual(self._said(self._call(started, "מה המצב?", history=["...", "…"])), vs.spoken(self.reply["reply"]))
+        self.assertEqual(len(self.asked), 1)
+
+    def test_noise_while_a_turn_is_answered_waits_for_that_answer(self):
+        import threading
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.03)
+        release = []
+
+        def slow():
+            while not release:
+                time.sleep(0.01)
+            return {"reply": "הכול תקין."}
+        self.reply = slow
+        started = self._open()
+        first = []
+        t = threading.Thread(target=lambda: first.extend(self._call(started, "מה המצב?")))
+        t.start()
+        while not self.asked:
+            time.sleep(0.01)
+        threading.Timer(0.15, lambda: release.append(1)).start()
+        second = self._call(started, "...", history=["מה המצב?"])                            # arrives 4 seconds in, in production
+        t.join(5)
+        said = sorted([self._said(first), self._said(second)])
+        self.assertEqual(said, ["", "הכול תקין."])                                           # the real answer, spoken exactly once
+        self.assertEqual(len(self.asked), 1)
+        self.assertNotIn(vs.STILL_WORKING, self.notes)                                       # no holding line at all
+        self.assertFalse(hasattr(vs, "STILL_ON_PREVIOUS"))
+
+    def test_an_answer_whose_call_was_hung_up_on_is_spoken_by_the_next_call(self):
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.02)
+        release = []
+
+        def slow():
+            while not release:
+                time.sleep(0.01)
+            return {"reply": "יש 3 התראות פתוחות."}
+        self.reply = slow
+        started = self._open()
+        body = {"model": "m", "elevenlabs_extra_body": {"token": started["token"]}, "messages": [{"role": "user", "content": "כמה התראות יש?"}]}
+        sid, row, _ = vs.authorize(vs.llm_secret(), body)
+        stream = vs.turn(sid, row, body)
+        self.assertTrue(next(stream).startswith(": "))
+        stream.close()                                                                       # the vendor dropped the call
+        self.assertEqual(self.held, [sid])
+        release.append(1)
+        self._idle(started)
+        self.assertEqual(self._said(self._call(started, "...", history=["כמה התראות יש?"])), "יש 3 התראות פתוחות.")
+        self.assertEqual(len(self.asked), 1)
 
     def test_the_vendors_agent_has_no_model_and_no_tools_of_its_own(self):
         body = voice_agents.config("itzik")

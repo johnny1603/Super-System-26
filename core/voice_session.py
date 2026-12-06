@@ -42,6 +42,9 @@ MAX_SESSION_SECONDS = 15 * 60
 TOKEN_GRACE_SECONDS = 90
 WAIT_SECONDS = 25                 # how long a spoken turn waits for the brain before the fixed "still working" line
 KEEPALIVE_SECONDS = 2.0
+POLL_SECONDS = 0.2
+HOLD_SECONDS = 240                # how long the service keeps a request of its own open for work that outlived its call
+HOLD_PATH = "/api/voice/llm/hold"
 SPOKEN_MAX_CHARS = 700
 HEADER = "X-Uallak-Voice"
 SESSION_KEEP_HOURS = 24           # a session row older than this is removed; its figures are in the voice log
@@ -50,13 +53,12 @@ DAILY_CAP_DEFAULT = 60
 
 # Fixed lines WE speak (Hebrew first; the other languages when stage 2 opens). Each one that is spoken is stored.
 STILL_WORKING = "זה לוקח לי קצת יותר זמן. אני ממשיך לעבוד, והתשובה תופיע בצ'אט."
-STILL_ON_PREVIOUS = "אני עדיין על הבקשה הקודמת. התשובה תופיע בצ'אט."
 CARD_IN_CHAT = "שמתי כרטיס בצ'אט."
 REST_IN_CHAT = "ההמשך כתוב בצ'אט."
 NOT_HEARD = "לא שמעתי. אפשר לחזור על זה?"
 TIME_IS_UP = "הגענו לסוף זמן השיחה. אפשר להמשיך בכתב בצ'אט, או לפתוח שיחה חדשה."
 
-_running = {}                     # session id -> the brain thread still working (this instance)
+_running = {}                     # session id -> the conversation's line of work (`_job`, this instance)
 _lock = threading.Lock()
 
 
@@ -367,58 +369,178 @@ def _chunks(text: str, model: str = "uallak"):
     yield "data: [DONE]\n\n"
 
 
+def heard(text: str) -> bool:
+    """Is this a turn at all? The vendor sends what its recogniser produced, and for a cough, an echo or a breath
+    that is "..." or a stray mark. Such a turn is NOT forwarded to an agent: it is nobody's question."""
+    text = str(text or "")
+    letters = sum(1 for ch in text if ch.isalpha())
+    return letters >= 2 or any(ch.isdigit() for ch in text)
+
+
+def _job(sid: str) -> dict:
+    """The ONE line of work of a conversation (this instance): turns wait in `queue` and are answered one at a time,
+    in order; `answers` = what the agent said and nobody has spoken yet."""
+    with _lock:
+        return _running.setdefault(sid, {"queue": [], "keys": set(), "answers": [], "running": False,
+                                         "late_said": False, "holding": False})
+
+
+def _busy(job: dict) -> bool:
+    with _lock:
+        return bool(job["running"] or job["queue"])
+
+
+def _enqueue(sid: str, key: str, text: str, agent, who, client_id):
+    job = _job(sid)
+    with _lock:
+        if key in job["keys"]:
+            return                                       # this very turn is already in line (the vendor asked again)
+        job["keys"].add(key)
+        job["queue"].append(text)
+        if job["running"]:
+            return
+        job["running"] = True
+    threading.Thread(target=_drain, args=(sid, agent, who, client_id), name="voice-brain", daemon=True).start()
+
+
+def _drain(sid: str, agent, who, client_id):
+    """Answers the conversation's turns one after the other. The agent's own entry point stores each answer in the
+    chat; here it is also kept to be SPOKEN by whichever request of this conversation is, or comes, on the line."""
+    job = _job(sid)
+    while True:
+        with _lock:
+            if not job["queue"]:
+                job["running"] = False
+                return
+            text = job["queue"].pop(0)
+        try:
+            out = _brain(agent, text, who, client_id) or {}
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] the brain failed in a voice turn ({type(e).__name__})")
+            out = {}
+        say = spoken(out.get("reply"), out.get("cards")) or NOT_HEARD
+        with _lock:
+            job["answers"].append(say)
+
+
+def _hold(sid: str):
+    """Work that outlives its request moves only while SOME request is open (request-based CPU). When a turn is
+    still being answered and its request ends - too long, or the vendor hung up on it - the service asks itself to
+    wait for it, so the answer is really written into the chat. Best effort: one instance."""
+    job = _job(sid)
+    with _lock:
+        if job["holding"]:
+            return
+        job["holding"] = True
+
+    def call():
+        try:
+            from core import voice_agents
+            base = voice_agents.public_url()
+            if base:
+                import urllib.request
+                req = urllib.request.Request(base + HOLD_PATH, data=json.dumps({"session": sid}).encode(), method="POST",
+                                             headers={HEADER: llm_secret(), "Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=HOLD_SECONDS + 15).read()
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] the hold call did not go through ({type(e).__name__})")
+        finally:
+            with _lock:
+                job["holding"] = False
+    threading.Thread(target=call, name="voice-hold", daemon=True).start()
+
+
+def hold_wait(sid: str) -> dict:
+    """The hold call's own request: open until the conversation's work is done (bounded). Says nothing."""
+    job, t0 = _job(str(sid or "")), time.time()
+    while _busy(job) and time.time() - t0 < HOLD_SECONDS:
+        time.sleep(0.5)
+    return {"busy": _busy(job), "waited": round(time.time() - t0, 1)}
+
+
+def _silent(model: str = "uallak"):
+    """A stream that says nothing (UNVERIFIED with the vendor: an empty answer is expected to be simply not spoken)."""
+    base = {"id": "chatcmpl-" + uuid.uuid4().hex[:24], "object": "chat.completion.chunk", "created": int(time.time()), "model": model}
+    yield "data: " + json.dumps({**base, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": "stop"}]}) + "\n\n"
+    yield "data: [DONE]\n\n"
+
+
 def turn(sid: str, row: dict, body: dict):
-    """ONE spoken turn → the stream. A generator: it keeps the connection alive while the brain works, and what it
-    finally yields is exactly the text that is spoken. Never raises."""
+    """ONE call of the vendor → the stream. A generator: it keeps the connection alive while the agent works, and what
+    it finally yields is exactly the text that is spoken. Never raises.
+
+    - A turn with nothing in it (noise, "...") is never forwarded to the agent.
+    - A conversation answers ONE turn at a time. A turn that arrives while another is being answered joins the line
+      and this call WAITS for the answers - it is never answered with a holding line of its own.
+    - An answer nobody spoke (the call that asked was hung up on, or it took too long) is spoken by the next call
+      of the conversation, whatever that call carried. It is in the chat either way: the agent stores it itself."""
     count, text = _last_user(body.get("messages"))
     model = str(body.get("model") or "uallak")[:60]
     agent, who, client_id = row.get("agent"), row.get("who") or "", row.get("client_id")
     key = f"{count}:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
     for done in row.get("turns") or []:
-        if done.get("k") == key:                         # the same turn asked again (a retry): the same words, no second run
-            yield from _chunks(done.get("spoken") or "", model)
+        if done.get("k") == key and not done.get("late"):    # the same turn asked again (a retry): the same words, no second run
+            yield from (_chunks(done["spoken"], model) if done.get("spoken") else _silent(model))
             return
     if row.get("ended_at") or time.time() - float(row.get("started") or 0) > MAX_SESSION_SECONDS:
         yield from _fixed(sid, row, key, TIME_IS_UP, model, store=not row.get("time_up_said"), flag="time_up_said")
         return
-    if not text:
-        yield from _chunks(NOT_HEARD, model)
-        return
+    job, real = _job(sid), heard(text)
     with _lock:
-        busy = _running.get(sid)
-        busy = busy if busy and busy.is_alive() else None
-    if busy:
-        yield from _fixed(sid, row, key, STILL_ON_PREVIOUS, model)
+        pending = bool(job["running"] or job["queue"] or job["answers"])
+    if not real and not pending:
+        # Nothing was said and nothing is owed: asked once to repeat, then quiet until a real turn comes
+        turns = row.get("turns") or []
+        again = bool(turns and turns[-1].get("noise"))
+        _record_turn(sid, row, {"k": key, "spoken": "" if again else NOT_HEARD, "ms": 0, "chars": 0 if again else len(NOT_HEARD),
+                                "fixed": True, "noise": True})
+        yield from (_silent(model) if again else _chunks(NOT_HEARD, model))
         return
+    if real:
+        _enqueue(sid, key, text, agent, who, client_id)
 
-    box, t0 = {}, time.time()
-
-    def work():
-        try:
-            box["out"] = _brain(agent, text, who, client_id) or {}
-        except Exception as e:
-            print(f"[{SERVICE_NAME}] the brain failed in a voice turn ({type(e).__name__})")
-            box["out"] = {}
-
-    thread = threading.Thread(target=work, name="voice-brain", daemon=True)
+    t0 = beat = time.time()
+    try:
+        while _busy(job) and time.time() - t0 < WAIT_SECONDS:
+            time.sleep(POLL_SECONDS)
+            if time.time() - beat >= KEEPALIVE_SECONDS:
+                beat = time.time()
+                yield ": working\n\n"                    # a stream comment: nothing is spoken
+    except GeneratorExit:
+        if _busy(job):
+            _hold(sid)                                   # the vendor hung up on this call; the work goes on
+        raise
     with _lock:
-        _running[sid] = thread
-    thread.start()
-    while thread.is_alive() and time.time() - t0 < WAIT_SECONDS:
-        thread.join(KEEPALIVE_SECONDS)
-        if thread.is_alive():
-            yield ": working\n\n"                        # a stream comment: nothing is spoken
-    if thread.is_alive():
-        # Too long for a conversation: the brain keeps working and stores its own answer in the chat
-        yield from _fixed(sid, row, key, STILL_WORKING, model, ms=int((time.time() - t0) * 1000), late=True)
+        answers, job["answers"] = job["answers"], []
+    still = _busy(job)
+    if still:
+        _hold(sid)
+    ms = int((time.time() - t0) * 1000)
+    if not answers and not still:
+        yield from _silent(model)                        # another call of this conversation already spoke the answer
         return
-    with _lock:
-        _running.pop(sid, None)
-    out = box.get("out") or {}
-    say = spoken(out.get("reply"), out.get("cards")) or NOT_HEARD
-    _record_turn(sid, row, {"k": key, "spoken": say, "ms": int((time.time() - t0) * 1000), "chars": len(say),
-                            "heard_chars": len(text), "kind": ((out.get("metrics") or {}).get("kind") or "")})
-    yield from _chunks(say, model)
+    if not answers:
+        # Too long for a conversation. Said ONCE per wait; the answer is written in the chat by the agent itself and
+        # is spoken by the next call of this conversation.
+        first = not job["late_said"]
+        job["late_said"] = True
+        if first:
+            yield from _fixed(sid, row, key, STILL_WORKING, model, ms=ms, late=True)
+        else:
+            yield from _silent(model)
+        return
+    job["late_said"] = False
+    say, handed = " ".join(answers), False
+    try:
+        for chunk in _chunks(say, model):
+            yield chunk
+            handed = True
+    except GeneratorExit:
+        if not handed:
+            with _lock:
+                job["answers"] = answers + job["answers"]    # nobody heard it: the next call says it
+        raise
+    _record_turn(sid, row, {"k": key, "spoken": say, "ms": ms, "chars": len(say), "heard_chars": len(text) if real else 0})
 
 
 def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False):
@@ -435,7 +557,9 @@ def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False):
 
 def _record_turn(sid: str, row: dict, entry: dict):
     try:
-        row["turns"] = (row.get("turns") or [])[-199:] + [entry]
+        # calls of one conversation overlap now: append to what is STORED, not to this call's copy
+        stored = (_session(sid) or {}).get("turns")
+        row["turns"] = (stored if isinstance(stored, list) else row.get("turns") or [])[-199:] + [entry]
         _save(sid, row)
     except Exception as e:
         print(f"[{SERVICE_NAME}] the turn's measurement was not stored ({type(e).__name__})")

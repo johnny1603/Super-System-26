@@ -71,6 +71,24 @@ class AStepThatDidNotFinish(unittest.TestCase):
         self.assertEqual((code, self.calls), ("stopped", 1))
         self.assertIn("empty report", self.value["last_failure"]["reason"])
 
+    def test_a_refused_web_search_is_named_and_never_ends_as_no_candidates(self):
+        # production, client 27, 2026-12-05: "keyword search failed (BadRequestError)" then "stopped (no_candidates)"
+        class BadRequestError(Exception):
+            status_code = 400
+            message = "tools.0: something the provider said, key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        words = organic_plan._failure_words(BadRequestError("x"))
+        self.assertTrue(words.startswith("BadRequestError 400: tools.0: something the provider said"))
+        self.assertNotIn("sk-ant-api03-AAAA", words)                                          # never a key in a log or an alert
+        code = self.run_it(organic_plan.PlanError("search_failed", words))
+        self.assertEqual(code, "stopped")
+        self.assertIn("search_failed: BadRequestError 400", self.value["last_failure"]["reason"])
+        self.assertIn("search_failed: BadRequestError 400", self.alerts[-1])
+        src = open(os.path.join(ROOT, "core", "organic_plan.py"), encoding="utf-8").read()
+        body = src.split("def research_keywords(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn('raise PlanError("search_failed", search_failure)', body)
+        self.assertLess(body.index('raise PlanError("search_failed"'), body.index('raise PlanError("no_candidates")'))
+        self.assertIn('value["research"]["search"] = {"state": "failed"', body)               # a research without its search says so
+
     def test_keeping_the_reason_never_breaks_the_run(self):
         organic_plan._store = lambda cid, value: (_ for _ in ()).throw(RuntimeError("store down"))
         self.assertEqual(self.run_it(organic_plan.PlanError("state_first")), "stopped")
