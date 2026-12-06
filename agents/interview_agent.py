@@ -258,6 +258,25 @@ ASK_REVIEWS_READ = ("DO NOT ASK how their reviews are - you read them: `google_r
 ASK_REVIEWS_NOT_FOUND = ("you looked for the business on Google Maps under its name and did not find a profile that names their "
                          "site. Say that in one sentence and ask ONE thing: what the business is called there, or whether it has "
                          "no profile. Do not ask how the reviews are")
+# WHAT THE HISTORY KEEPS OF A TURN THAT SPOKE OF THE REVIEWS. The client reads the manager's full sentence on the
+# screen, in the moment. The conversation's stored record keeps none of the reviews' content - the line below stands
+# in its place. The terms, read 2026-12-07 (cloud.google.com/maps-platform/terms §3.2.3(b), and the Service Specific
+# Terms §3 and §15.3): "Customer will not cache Google Maps Content except as expressly permitted"; what is permitted
+# for Places is the place id, and latitude/longitude for 30 days. "Google Maps Content" is "any content provided
+# through the Services", so the rating and the number of raters are inside it and nothing permits keeping them.
+# The owner asked (2026-12-07) to keep those two and drop only the themes: that is REVIEWS_RATING_IN_HISTORY = True.
+# It ships False because of the sentence above; it is his decision to turn on.
+REVIEWS_RATING_IN_HISTORY = False
+REVIEWS_KEPT = _five("עברתי על הביקורות שלכם בגוגל מפות ואמרתי לכם מה ראיתי שם.",
+                     "I went over your reviews on Google Maps and told you what I saw there.",
+                     "J'ai parcouru vos avis sur Google Maps et je vous ai dit ce que j'y ai vu.",
+                     "راجعت تقييماتكم على خرائط جوجل وأخبرتكم بما رأيته هناك.",
+                     "Я просмотрел ваши отзывы в Google Картах и сказал, что там увидел.")
+REVIEWS_KEPT_RATING = _five("בגוגל מפות ראיתי דירוג {rating} מתוך {count} מדרגים, ואמרתי לכם מה עולה מהביקורות.",
+                            "On Google Maps I saw a rating of {rating} from {count} raters, and told you what the reviews show.",
+                            "Sur Google Maps j'ai vu une note de {rating} sur {count} avis, et je vous ai dit ce qui en ressort.",
+                            "على خرائط جوجل رأيت تقييم {rating} من {count} مقيّمين، وأخبرتكم بما يظهر من التقييمات.",
+                            "В Google Картах я увидел рейтинг {rating} по {count} оценкам и сказал, что видно из отзывов.")
 OPENING_LEAD = _five("עברתי על האתר והנתונים שלכם לפני שפניתי אליכם, כדי לא לשאול מה שכבר אפשר לראות.",
                      "I went over your site and your data before coming to you, so I wouldn't ask what can already be seen.",
                      "J'ai parcouru votre site et vos données avant de vous écrire, pour ne pas demander ce qui se voit déjà.",
@@ -539,6 +558,34 @@ def _reviews_for_prompt(got: dict) -> dict:
     return google_reviews.for_prompt(got)
 
 
+def for_history(reply: str, said, reviews: dict, lang: str, telling: bool) -> str:
+    """The turn as the conversation's record keeps it. A turn that was given the reviews keeps none of their content:
+    the sentences the manager marked (`reviews_said`) are taken out and ONE fixed line stands in their place. A turn
+    that spoke of them without marking anything (it was the telling turn, or the rating stands in it) is kept as the
+    fixed line alone. A turn that was not given the reviews is kept as it is."""
+    if (reviews or {}).get("rating") is None or not reply:
+        return reply
+    text, cut = reply, 0
+    for sentence in (said if isinstance(said, list) else []):
+        sentence = str(sentence or "").strip()
+        if len(sentence) >= 6 and sentence in text:
+            text, cut = text.replace(sentence, " "), cut + 1
+    if REVIEWS_RATING_IN_HISTORY:
+        line = (REVIEWS_KEPT_RATING.get(lang) or REVIEWS_KEPT_RATING["he"]).format(rating=reviews.get("rating"),
+                                                                                   count=reviews.get("ratings_count"))
+    else:
+        line = REVIEWS_KEPT.get(lang) or REVIEWS_KEPT["he"]
+    numbers = [str(reviews.get(k)) for k in ("rating", "ratings_count") if reviews.get(k) is not None]
+    if cut:
+        rest = " ".join(text.split())
+        if not any(n in rest for n in numbers):
+            return " ".join(t for t in (line, rest) if t)
+        return line
+    if telling or any(n in reply for n in numbers):
+        return line
+    return reply
+
+
 def _ask_for(key: str, reviews: dict) -> str:
     if key == "reviews":
         return ASK_REVIEWS_READ if (reviews or {}).get("rating") is not None else ASK_REVIEWS_NOT_FOUND
@@ -658,7 +705,9 @@ right after this conversation. Never ask him to approve, choose or decide anythi
 
 GOOGLE REVIEWS - YOU CHECK, YOU NEVER ASK. Never ask an owner how his reviews are. When `google_reviews` holds a
 rating, the item's `ask` tells you to say what you saw. A rating, a count or a review that is not in `google_reviews`
-does not exist: never mention one.
+does not exist: never mention one. Whenever your reply speaks of the rating, the number of raters or what the reviews
+say, copy each such sentence into "reviews_said": he reads them now, and they are not kept in the conversation's
+history. Keep them in sentences of their own, apart from your question.
 
 ORGANIC - BE REALISTIC. Say NOTHING about organic results, quantities or expectations before the budget is on file.
 `say_organic` true: say ONCE, like a person and not like a report, that organic work concentrates on a small number of
@@ -702,7 +751,7 @@ LANGUAGE: {language_rule}
 Return JSON only:
 {{"reply": "your message to the client",
   "captured": {{"business": {{}}, "confirmed": {{}}, "inputs": {{}}, "contact_channels": [], "never_say": "", "google_profile": "", "notes": {{}}}},
-  "answered": [], "skipped": [], "wants_to_stop": false}}"""
+  "answered": [], "skipped": [], "reviews_said": [], "wants_to_stop": false}}"""
 
 # The per-client part of the interview prompt. Sent AFTER the cached static
 # prompt (rules + the manager line), never inside it — so every client shares
@@ -1201,8 +1250,11 @@ def _turn(client_id: int, message: str = "", language: str = None, resume: bool 
     _save_state(client_id, st)
 
     if reply:
+        # what the record keeps: never the content of a reviews read (for_history)
+        kept = for_history(reply, result.get("reviews_said"), reviews, language,
+                           telling=own_words and bool(remaining) and remaining[0] == "reviews")
         with characterization_hold.passing():            # the conversation's own turn
-            log_communication(client_id, "outbound", "dashboard_chat", vendor_names.scrub_auto(reply))
+            log_communication(client_id, "outbound", "dashboard_chat", vendor_names.scrub_auto(kept))
     released = {}
     if characterised or wants_to_stop:
         # It ended (or he paused it): what was held while it lasted surfaces now, under the closing turn

@@ -14,9 +14,15 @@ THE TERMS, as code (Places API policies, read 2026-12-07):
   - "don't pre-fetch, index, store, or redistribute Google Maps Content", "or copy and save business names,
     addresses, or user reviews"                                                  -> nothing else is stored here.
   - "Don't create content based on Google Maps Content."                         -> OUR CONCLUSION from a read
-    ("strong", "complaints about deliveries") is NOT stored either. The Service Specific Terms page could not be
-    read on 2026-12-07; until someone reads it and finds an explicit permission, a conclusion is formed again from
-    a fresh read each time it is needed.
+    ("strong", "complaints about deliveries") is NOT stored either; it is formed again from a fresh read.
+  - The terms themselves, read in full on 2026-12-07: Terms of Service 3.2.3(b) "Customer will not cache Google Maps
+    Content except as expressly permitted under the Maps Service Specific Terms"; Service Specific Terms 3 (the place
+    id may be cached) and 15.3 (Places: latitude and longitude, 30 days) are the whole permission. "Google Maps
+    Content" is "any content provided through the Services ... including ... places data", so THE RATING AND THE
+    NUMBER OF RATERS ARE INSIDE IT: nothing permits keeping them, and nothing treats them apart from review text.
+    3.2.3(c)(vii) forbids using the content "to improve machine learning and artificial intelligence models,
+    including to train": a read handed to the model for one reply trains nothing, and is never kept for training.
+  - The conversation's own record follows the same line: agents/interview_agent.for_history.
   - Reviews shown to anyone carry their author and the words "Google Maps" (ATTRIBUTION).
 
 GOOGLE'S OWN AI SUMMARY (`reviewSummary`): the documentation's table of supported languages and regions does not

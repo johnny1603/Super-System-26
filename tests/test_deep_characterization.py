@@ -397,14 +397,36 @@ class TheConsultant(Conversation):
         text = json.dumps(sent, ensure_ascii=False)
         self.assertNotIn("Dana", text)
         self.assertNotIn("Herzl", text)
-        kept = json.dumps([self.logged, {k: v for k, v in self.settings.items()}], ensure_ascii=False, default=str)
-        for word in ("132", "משלוח מהיר ושירות", "החבילה איחרה"):
-            self.assertNotIn(word, kept)                                   # nothing of the read is stored by us
+        kept = json.dumps([self.logged, {k: v for k, v in self.settings.items()}, self.talk], ensure_ascii=False, default=str)
+        for word in ("132", "4.7", "משלוח מהיר", "החבילה איחרה"):
+            self.assertNotIn(word, kept)                                   # nothing of the read is stored by us: not in the history either
+        self.assertEqual(self.talk[-1]["content"], ia.REVIEWS_KEPT["he"])  # he READ the full sentence; the record keeps this line
         self.turn("כן, ועל האיחורים אנחנו עובדים", says="יפה. יש לעסק לוגו?", answered=["reviews"])
         self.assertEqual(ia.captured_facts(27)["fields"]["reviews"]["words"], "כן, ועל האיחורים אנחנו עובדים")   # HIS words
         self.assertNotIn("reviews", ia.open_questions(27))
         for lang in LANGS:                                                 # code's own words never ask how the reviews are
             self.assertNotRegex(ia.QUESTIONS["reviews"][lang], r"מרגישים|חושבים|feel|think|pensez|شعور|относитесь")
+
+    def test_what_the_history_keeps_of_a_reviews_turn(self):
+        seen = {"rating": 4.7, "ratings_count": 132}
+        reply = "בגוגל מפות יש לכם 4.7 מ-132 מדרגים. בביקורות האחרונות מדברים על משלוח מהיר. זה תואם את מה שאתם רואים?"
+        marked = ["בגוגל מפות יש לכם 4.7 מ-132 מדרגים.", "בביקורות האחרונות מדברים על משלוח מהיר."]
+        self.assertEqual(ia.for_history(reply, marked, seen, "he", True), ia.REVIEWS_KEPT["he"] + " זה תואם את מה שאתם רואים?")
+        self.assertEqual(ia.for_history(reply, [], seen, "he", True), ia.REVIEWS_KEPT["he"])          # nothing marked: the line alone
+        self.assertEqual(ia.for_history(reply, marked[1:], seen, "he", True), ia.REVIEWS_KEPT["he"])   # the rating was left in: the line alone
+        self.assertEqual(ia.for_history("ומה לגבי הלוגו?", [], seen, "he", False), "ומה לגבי הלוגו?")    # a turn that said nothing of them
+        self.assertEqual(ia.for_history(reply, marked, {}, "he", False), reply)                        # no read = an ordinary turn
+        self.assertFalse(ia.REVIEWS_RATING_IN_HISTORY)                     # the terms keep the rating out; the owner may turn it on
+        saved, ia.REVIEWS_RATING_IN_HISTORY = ia.REVIEWS_RATING_IN_HISTORY, True
+        try:
+            out = ia.for_history(reply, marked, seen, "he", True)
+            self.assertIn("4.7", out)
+            self.assertIn("132", out)
+            self.assertNotIn("משלוח מהיר", out)                             # the themes are never kept, either way
+        finally:
+            ia.REVIEWS_RATING_IN_HISTORY = saved
+        for table in (ia.REVIEWS_KEPT, ia.REVIEWS_KEPT_RATING):
+            self.assertEqual(set(table), set(LANGS))
 
     def test_a_place_we_did_not_find_is_asked_for_by_name_then_read(self):
         self._on_file("site_role", "what_is_sold", "to_whom", "area_served", "strong_weak", "different", "past_advertising")
