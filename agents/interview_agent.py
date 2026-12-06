@@ -264,8 +264,8 @@ ASK_REVIEWS_NOT_FOUND = ("you looked for the business on Google Maps under its n
 # Terms §3 and §15.3): "Customer will not cache Google Maps Content except as expressly permitted"; what is permitted
 # for Places is the place id, and latitude/longitude for 30 days. "Google Maps Content" is "any content provided
 # through the Services", so the rating and the number of raters are inside it and nothing permits keeping them.
-# The owner asked (2026-12-07) to keep those two and drop only the themes: that is REVIEWS_RATING_IN_HISTORY = True.
-# It ships False because of the sentence above; it is his decision to turn on.
+# DECIDED BY THE OWNER, 2026-12-07, after the terms were read: the rating and the number of raters are NOT kept either.
+# REVIEWS_RATING_IN_HISTORY stays False. Do not turn it on without a new decision of his.
 REVIEWS_RATING_IN_HISTORY = False
 REVIEWS_KEPT = _five("עברתי על הביקורות שלכם בגוגל מפות ואמרתי לכם מה ראיתי שם.",
                      "I went over your reviews on Google Maps and told you what I saw there.",
