@@ -834,5 +834,55 @@ class TheWaitBeforeTheFirstSound(Base):
         self.assertIn("delete m._raw;", notice)                                             # nothing to read aloud on it
 
 
+
+class HisOwnWords(unittest.TestCase):
+    """The "I am looking into it" line is the agent's own, per character and per moment - never a number of minutes."""
+
+    def test_a_line_with_a_length_of_time_a_question_or_a_repeat_is_not_spoken(self):
+        ok = "רגע, אני נכנס לנתונים של הקמפיין וחוזר אליך עם תשובה."
+        self.assertTrue(vs.holding_ok(ok, []))
+        for bad in ("אני בודק וחוזר אליך בעוד שתי דקות.", "Give me 2 and I am back.", "I'll be back in a minute with it.",
+                    "רוצה שאבדוק את זה?", "x", "ok " * 80, "שורה\nשנייה ארוכה מספיק"):
+            self.assertFalse(vs.holding_ok(bad, []), bad)
+        self.assertFalse(vs.holding_ok(ok, [ok]))
+        self.assertFalse(vs.holding_ok("רגע, אני נכנס לנתונים של האתר וחוזר.", [ok]))          # the same opening again
+
+    def test_the_line_is_written_from_his_character_and_what_was_just_asked(self):
+        seen = {}
+
+        def write(agent, heard_text, said_before, client_id):
+            seen.update(agent=agent, heard=heard_text, before=said_before)
+            return "אני פותח את החשבון ובודק את זה לעומק, וחוזר אליך עם מה שמצאתי."
+        old = vs._holding_line
+        vs._holding_line = write
+        try:
+            hold = vs._start_holding("yoav", "כמה לידים נכנסו השבוע", {"turns": [{"late": True, "spoken": "קודם"}]}, 27)
+            self.assertEqual(vs._own_words(hold), "אני פותח את החשבון ובודק את זה לעומק, וחוזר אליך עם מה שמצאתי.")
+            self.assertEqual((seen["agent"], seen["heard"], seen["before"]), ("yoav", "כמה לידים נכנסו השבוע", ["קודם"]))
+        finally:
+            vs._holding_line = old
+
+    def test_a_line_that_fails_or_never_arrives_falls_to_the_net_and_is_never_silence(self):
+        old = vs._holding_line
+        try:
+            vs._holding_line = lambda *a: "חוזר אליך בעוד 5 דקות."
+            self.assertEqual(vs._own_words(vs._start_holding("maya", "x", {}, 27)), "")
+
+            def boom(*a):
+                raise RuntimeError("model down")
+            vs._holding_line = boom
+            self.assertEqual(vs._own_words(vs._start_holding("maya", "x", {}, 27)), "")
+            self.assertEqual(vs._own_words(None), "")
+        finally:
+            vs._holding_line = old
+        src = open(os.path.join(ROOT, "core", "voice_session.py"), encoding="utf-8").read()
+        self.assertIn("line = own or LOOKING[", src)
+        self.assertIn("support_agent.PERSONAS", src)                    # the character is the agent's own definition
+        self.assertIn('cost_category="voice"', src)
+        self.assertIn("Never name or hint at a length of time", vs.HOLD_SYSTEM)
+        for fixed in vs.LOOKING:
+            self.assertTrue(vs.holding_ok(fixed, []), fixed)            # the net itself never names a time
+
+
 if __name__ == "__main__":
     unittest.main()

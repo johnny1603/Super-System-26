@@ -129,6 +129,7 @@ def note_conversation(sid: str, row: dict):
              "conversation_id": row.get("conversation_id") or "", "turns": len(turns),
              "turn_ms": [int(t.get("ms") or 0) for t in turns][:60],
              "late_turns": sum(1 for t in (row.get("turns") or []) if t.get("late")),
+            "late_own_words": sum(1 for t in (row.get("turns") or []) if t.get("late") and t.get("own_words")),
              "came_back": sum(1 for t in (row.get("turns") or []) if t.get("came_back")),
              # the PAGE's stopwatch: the client's words ended -> the agent's answer started (core/voice_session.note_gaps)
              "gap_ms": [int(g) for g in (row.get("gaps") or [])][:120],
@@ -482,6 +483,7 @@ def report() -> dict:
         "turns": len(ms), "turn_seconds_median": round(_median(ms) / 1000.0, 2) if ms else None,
         "turn_seconds_max": round(max(ms) / 1000.0, 2) if ms else None,
         "turns_past_the_wait": sum(int(c.get("late_turns") or 0) for c in convs),
+            "looking_in_his_own_words": sum(int(c.get("late_own_words") or 0) for c in convs),
         "came_back_and_spoke": sum(int(c.get("came_back") or 0) for c in convs),
         "gap": _gap(convs),
         "reconnects": sum(len(c.get("reconnects") or []) for c in convs),

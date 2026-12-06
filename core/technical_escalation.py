@@ -116,9 +116,12 @@ def report(agent: str, client_id, what: str) -> dict:
 
 # ─── A fault ANYWHERE reaches him, not only one inside a chat (2026-12-07) ───────────────────────
 # Every agent's failure already ends in ONE place: `agent_base.agent_alert`. That call now also hands the fault here.
-# A fault = the alert's own words say something broke (FAULT); a business notice (a buying signal, a tier crossed, a
-# request for the team) is not his. His own alerts and this module's never come back in (no loop). The same fault is
-# passed once a day (memory first, then the stored fingerprint), and a storm is capped per hour.
+# NOTHING IS DROPPED ON ITS WORDING (2026-12-07): the word pattern (FAULT) only LABELS. An alert it recognises goes as
+# a fault; an alert it does not recognise goes to him all the same, as UNCLASSIFIED - he decides whether anything is
+# broken (a real failure worded differently used to slip past silently). Faults are worked first. The only alerts
+# that do not come in are his own and the audit trails (NOT_HIS, by SOURCE, never by wording): that is the loop guard.
+# The same alert is passed once a day (memory first, then the stored fingerprint); a storm is capped per hour, each
+# label with its own cap, and what a cap held back is counted and printed - and is in the alerts table either way.
 FAULT = re.compile(r"\b(fail(ed|s|ure|ing)?|error|exception|timed? ?out|timeout|unreachable|could not|couldn't|cannot|"
                    r"can't|broke|broken|died|dead|crash(ed)?|lost|stuck|invalid_grant|not written|not saved|"
                    r"did not (run|finish|answer|load|return)|no answer|unreadable|HTTP 5\d\d|5\d\d)\b", re.I)
@@ -129,6 +132,14 @@ OWNERS = (("website", "uri"), ("seo", "uri"), ("landing", "uri"), ("store", "uri
           ("google_ads", "yoav"), ("meta_ads", "yoav"), ("campaign", "yoav"), ("search", "yoav"),
           ("meta_content", "maya"), ("tiktok", "maya"), ("youtube", "maya"), ("social", "maya"), ("content", "maya"))
 FAULTS_PER_HOUR = 12
+UNCLASSIFIED_PER_HOUR = 6
+UNCLASSIFIED = "[UNCLASSIFIED ALERT] "
+UNCLASSIFIED_NOTE = """
+THIS ALERT WAS NOT RECOGNISED AS A FAILURE BY ITS WORDING. First decide whether anything is actually broken. If it is
+a business notice and nothing is broken, answer with one line saying so and stop - do not investigate and do not
+prepare a change. If something IS broken, treat it like any reported problem."""
+_kinds = {}                                 # fingerprint -> "fault" | "unclassified" (this instance, for the caps)
+_held_back = {"fault": 0, "unclassified": 0}
 _passed = {}                                # fingerprint -> when (this instance)
 _busy = threading.local()
 
@@ -138,11 +149,16 @@ def owner_of(source: str) -> str:
     return next((agent for word, agent in OWNERS if word in source), "johnny")
 
 
-def is_fault(source: str, issue: str) -> bool:
+def label(source: str, issue: str) -> str:
+    """"fault" | "unclassified" | "not_his". Only the SOURCE can keep an alert out; the wording only labels it."""
     source = str(source or "").lower()
     if any(source == s or source.startswith(s + "_") or source.startswith(s + ":") for s in NOT_HIS):
-        return False
-    return bool(FAULT.search(str(issue or "")))
+        return "not_his"
+    return "fault" if FAULT.search(str(issue or "")) else "unclassified"
+
+
+def is_fault(source: str, issue: str) -> bool:
+    return label(source, issue) == "fault"
 
 
 def fault(source: str, issue: str) -> dict:
@@ -151,25 +167,32 @@ def fault(source: str, issue: str) -> dict:
     try:
         if getattr(_busy, "on", False):
             return {"passed": False, "why": "inside his own work"}
-        if not is_fault(source, issue):
-            return {"passed": False, "why": "not a fault"}
+        kind = label(source, issue)
+        if kind == "not_his":
+            return {"passed": False, "why": "his own or an audit trail"}
         found = re.search(r"\bclient (\d+)\b", str(issue))
         client_id = int(found.group(1)) if found else None
         agent = owner_of(source)
         mark, now = fingerprint(agent, client_id, f"{source}: {issue}"), time.time()
         for key in [k for k, at in _passed.items() if now - at > DEDUP_HOURS * 3600]:
             _passed.pop(key, None)
+            _kinds.pop(key, None)
         if mark in _passed:
-            return {"passed": False, "why": "already passed today"}
-        if sum(1 for at in _passed.values() if now - at < 3600) >= FAULTS_PER_HOUR:
-            return {"passed": False, "why": "hourly cap"}
-        _passed[mark] = now
+            return {"passed": False, "why": "already passed today", "as": kind}
+        cap = FAULTS_PER_HOUR if kind == "fault" else UNCLASSIFIED_PER_HOUR
+        if sum(1 for k, at in _passed.items() if now - at < 3600 and _kinds.get(k) == kind) >= cap:
+            _held_back[kind] += 1
+            print(f"[{SERVICE_NAME}] hourly cap: {kind} alert from {source} NOT passed to the operator "
+                  f"({_held_back[kind]} held back on this instance); it is in the alerts table")
+            return {"passed": False, "why": "hourly cap", "as": kind}
+        _passed[mark], _kinds[mark] = now, kind
         _busy.on = True
         try:
-            record = report(agent, client_id, f"[{source}] {issue}")
+            record = report(agent, client_id, ("" if kind == "fault" else UNCLASSIFIED) + f"[{source}] {issue}")
         finally:
             _busy.on = False
-        return {"passed": record.get("status") not in ("failed", "refused"), "why": str(record.get("status") or "")}
+        return {"passed": record.get("status") not in ("failed", "refused"), "why": str(record.get("status") or ""),
+                "as": kind}
     except Exception as e:
         print(f"[{SERVICE_NAME}] a fault was not passed on ({type(e).__name__})")
         return {"passed": False, "why": type(e).__name__}
@@ -190,7 +213,8 @@ def _queue(client_id, params: dict) -> dict:
         return {"success": True, "state": "already_reported", "note": "the same problem is already with him"}
     state["seen"][mark] = _now().isoformat()
     state["queue"].append({"request_id": current.get("id"), "agent": requester, "client_id": client_id or None,
-                           "what": what[:WHAT_MAX], "at": _now().isoformat()})
+                           "what": what[:WHAT_MAX], "at": _now().isoformat(),
+                           **({"unclassified": True} if what.startswith(UNCLASSIFIED) else {})})
     _write(state)
     return {"waiting": True}
 
@@ -229,6 +253,8 @@ def _work(item: dict) -> dict:
     from core import operator_agent, operator_changes
     brief = BRIEF.format(agent=item.get("agent"), client=item.get("client_id") or "none (the system)",
                          request_id=item.get("request_id"), what=item.get("what"))
+    if item.get("unclassified"):
+        brief = brief.replace("\nTHE PROBLEM AS THE AGENT REPORTED IT", UNCLASSIFIED_NOTE + "\n\nTHE PROBLEM AS THE AGENT REPORTED IT", 1)
     out = operator_agent.ask(brief, WHO) or {}
     change = _change_of(out.get("cards"))
     produced = {"answer": str(out.get("reply") or "")[:1500]}
@@ -315,7 +341,9 @@ def sweep() -> dict:
     day = _now().date().isoformat()
     if sum(1 for r in state["runs"] if r[:10] == day) >= daily_cap():
         return {**out, "skipped": "today's runs are used up"}
-    item = state["queue"].pop(0)
+    # a recognised fault is worked before an unclassified alert, each in the order it came
+    at = next((i for i, q in enumerate(state["queue"]) if not q.get("unclassified")), 0)
+    item = state["queue"].pop(at)
     state["runs"].append(_now().isoformat())
     _write(state)
     try:

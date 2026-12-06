@@ -91,3 +91,10 @@ A failure never fails the article.
   an unhandled error (scheduler jobs included). Business notices are not his (`FAULT`, `NOT_HIS`); his own alerts never
   come back in; the same fault once a day; at most `FAULTS_PER_HOUR` an hour per instance. What he does with it is
   unchanged: queued, worked by `work-requests-sweep` within the daily cap, reported to the owner after.
+
+**An alert that is not recognised is not dropped (2026-12-07, later the same day).** The word pattern only LABELS:
+`fault` or `unclassified`. Both reach the operator; an unclassified one carries a note telling him to decide first
+whether anything is broken, and is worked after the recognised faults. Only his own alerts and the audit trails stay
+out, by SOURCE (`NOT_HIS`) - never by wording. Caps: `FAULTS_PER_HOUR` and `UNCLASSIFIED_PER_HOUR` per instance; what a
+cap held back is printed with a count (and is in the alerts table like every alert). The daily cap on his runs is
+unchanged, so on a noisy day unclassified alerts wait in the queue (last `QUEUE_MAX` kept).

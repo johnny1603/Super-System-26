@@ -55,7 +55,32 @@ DAILY_CAP_DEFAULT = 60
 
 # Fixed lines WE speak (Hebrew first; the other languages when stage 2 opens). Each one that is spoken is stored.
 # Said out loud the moment a turn turns out to take time - then he comes back and SPEAKS the result (`owed`).
-# Fixed words, rotated; no number of minutes is promised here because none is measured for a turn.
+# IN HIS OWN WORDS (2026-12-07): a fixed sentence heard four times in one call is a machine. While the turn is still
+# running the agent's own line is written (`_holding_line`: his character, what the client just asked, what he
+# already said in this call) and checked in code (`holding_ok`). No length of time is ever named - none is measured.
+# The fixed lines below are ONLY the net for a line that did not arrive in time or did not pass the check: never
+# silence. How often the net was used is on the record (`own_words` on the turn; scripts/voice_report.sh).
+HOLD_AT_SECONDS = 2.5             # a turn still running at this point: his holding line starts being written
+HOLD_GRACE_SECONDS = 1.0          # how long past WAIT_SECONDS a line that is almost there is waited for
+HOLD_MAX_CHARS = 160
+HOLD_SYSTEM = """You write ONE short spoken line for {name}, in the middle of a live voice call with a client.
+The client just asked something that takes time to check. {name} tells them, out loud, that they are looking into it
+and will come back with the answer - nothing else.
+
+{name}'s character (how they sound - follow it, do not describe it):
+{character}
+
+Rules:
+- ONE sentence or two very short ones, at most {max} characters, natural spoken language, the SAME language the client
+  spoke. It may touch what they asked about in a word or two, so it fits this moment.
+- Never name or hint at a length of time: no minutes, seconds, hours, "shortly in N", no number at all.
+- No answer, no fact, no guess about the result, no promise about what will be found, no name of a tool or a company.
+- Not a greeting, not an introduction, no question to the client.
+- `already_said` are lines said earlier in THIS call: do not repeat them or their opening words; say it differently.
+Return JSON only: {{"line": "..."}}"""
+_DURATION = re.compile(r"\d|דקה|דקות|שניה|שנייה|שניות|שעה|שעות|minute|second|hour|\bmin\b|\bsec\b|seconde|heure|"
+                       r"دقيقة|دقائق|دقيقتين|ثانية|ثوان|ساعة|минут|секунд|час", re.I)
+ITZIK_CHARACTER = "Dry, direct, a technician talking to the owner he works for. Few words. No ceremony."
 LOOKING = ("אני בודק את זה עכשיו. זה ייקח לי רגע, ואני חוזר אליך עם התשובה.",
            "זה דורש בדיקה. אני על זה, ואחזור אליך מיד כשיהיה לי מה להגיד.",
            "תן לי לבדוק את זה כמו שצריך. אני חוזר אליך עם התשובה.")
@@ -601,9 +626,12 @@ def turn(sid: str, row: dict, body: dict):
         _enqueue(sid, key, text, agent, who, client_id)
 
     t0 = beat = time.time()
+    hold = None
     try:
         while _busy(job) and time.time() - t0 < WAIT_SECONDS:
             time.sleep(POLL_SECONDS)
+            if hold is None and real and not job["late_said"] and time.time() - t0 >= min(HOLD_AT_SECONDS, WAIT_SECONDS * 0.4):
+                hold = _start_holding(agent, text, row, client_id)     # his own words, written while the turn runs
             if time.time() - beat >= KEEPALIVE_SECONDS:
                 beat = time.time()
                 yield ": working\n\n"                    # a stream comment: nothing is spoken
@@ -628,8 +656,9 @@ def turn(sid: str, row: dict, body: dict):
         # It takes time. He SAYS so at once, in a call's own words, ONCE per wait - and comes back and speaks the
         # result: the page is told an answer is waiting and nudges this conversation (`pending`, `READY`).
         if first:
-            line = LOOKING[len(row.get("turns") or []) % len(LOOKING)]
-            yield from _fixed(sid, row, key, line, model, flag="late", ms=ms, late=True)
+            own = _own_words(hold)
+            line = own or LOOKING[len(row.get("turns") or []) % len(LOOKING)]
+            yield from _fixed(sid, row, key, line, model, flag="late", ms=ms, late=True, own=bool(own))
         else:
             yield from _silent(model)
         return
@@ -650,7 +679,75 @@ def turn(sid: str, row: dict, body: dict):
                             **({"came_back": True} if owed else {})})
 
 
-def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False):
+def _norm(line: str) -> str:
+    return re.sub(r"[^\w ]", "", " ".join(str(line or "").lower().split()))
+
+
+def holding_ok(line: str, said_before: list) -> bool:
+    """The agent's own holding line may be spoken: short, one breath, no length of time, not a line of this call again."""
+    line = str(line or "").strip()
+    if not 8 <= len(line) <= HOLD_MAX_CHARS or "\n" in line or "?" in line or "؟" in line:
+        return False
+    if _DURATION.search(line):
+        return False
+    mine = _norm(line)
+    return bool(mine) and all(mine != _norm(old) and mine[:18] != _norm(old)[:18] for old in said_before or [])
+
+
+def _character(agent: str) -> tuple:
+    """(the name he is called, how he sounds) - from the agents' own definitions, never a second copy."""
+    from core import voice_agents
+    persona = voice_agents.persona_of(agent)
+    if not persona:
+        from core import operator_agent
+        return operator_agent.DISPLAY_NAME, ITZIK_CHARACTER
+    from agents import support_agent
+    spec = support_agent.PERSONAS.get(persona) or {}
+    voice = spec.get("voice")
+    if not voice:
+        from core import manager_identity
+        voice = manager_identity.MANAGER_VOICE
+    return str(spec.get("name") or agent), str(voice)[:1800]
+
+
+def _holding_line(agent: str, heard_text: str, said_before: list, client_id) -> str:
+    """ONE small model call, metered as voice. The client HEARS this line, so it is never the cheap classification
+    model (tests/test_chat_voices.py): the standard tier. The tests replace this seam."""
+    from core.claude_json import safe_claude_json_call
+    from core.model_routing import TIER_MODELS
+    name, character = _character(agent)
+    system = HOLD_SYSTEM.format(name=name, character=character, max=HOLD_MAX_CHARS)
+    user = json.dumps({"the_client_just_said": str(heard_text or "")[:400], "already_said": list(said_before or [])[-6:]},
+                      ensure_ascii=False)
+    out = safe_claude_json_call(system, user, max_tokens=200, model=TIER_MODELS["standard"], client_id=client_id,
+                                cost_category="voice", retry_empty=False, json_retry=False, timeout=4) or {}
+    return " ".join(str(out.get("line") or "").split())
+
+
+def _start_holding(agent, heard_text, row, client_id) -> dict:
+    """Writes his line BEHIND the turn; the turn never waits on it past the grace."""
+    hold = {"line": "", "done": threading.Event(),
+            "before": [t.get("spoken") for t in (row.get("turns") or []) if t.get("late") and t.get("spoken")]}
+
+    def write():
+        try:
+            hold["line"] = _holding_line(agent, heard_text, hold["before"], client_id)
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] his holding line was not written ({type(e).__name__})")
+        finally:
+            hold["done"].set()
+    threading.Thread(target=write, daemon=True).start()
+    return hold
+
+
+def _own_words(hold) -> str:
+    """His line when it arrived and passed the check; "" = the net (a fixed line) speaks instead."""
+    if not hold or not hold["done"].wait(HOLD_GRACE_SECONDS):
+        return ""
+    return hold["line"] if holding_ok(hold["line"], hold["before"]) else ""
+
+
+def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False, own=False):
     if store:
         try:
             _brain_note(row.get("agent"), line, row.get("who") or "", row.get("client_id"))
@@ -658,7 +755,8 @@ def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False):
             print(f"[{SERVICE_NAME}] a fixed line was not stored ({type(e).__name__})")
     if flag:
         row[flag] = True
-    _record_turn(sid, row, {"k": key, "spoken": line, "ms": ms, "chars": len(line), "fixed": True, **({"late": True} if late else {})})
+    _record_turn(sid, row, {"k": key, "spoken": line, "ms": ms, "chars": len(line), "fixed": True,
+                            **({"late": True, "own_words": bool(own)} if late else {})})
     yield from _chunks(line, model)
 
 

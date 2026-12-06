@@ -196,3 +196,14 @@ the reconnect reasons below are recorded to find out.
   reconnects and their reasons. `bash scripts/voice_report.sh` prints BEFORE (our server's part only - the full gap
   was never timed before this version) and AFTER (the page's stopwatch). No figure exists until a live call.
 - The admin's voice page (the operator) is not changed by this.
+
+### "I am looking into it" in his own words (2026-12-07, later the same day) — NEVER RUN LIVE
+
+The three fixed lines above are now only the NET. While a turn is still running (`HOLD_AT_SECONDS`) the agent's own
+line is written behind it: one small model call (standard tier - the client hears it; metered as voice) given the
+agent's own character (`support_agent.PERSONAS[...]["voice"]`, the manager's voice, the operator's), what the client
+just asked, and the holding lines already said in this call. Code checks it (`holding_ok`): short, no question, NO
+length of time in any of the five languages and no digit at all, not a repeat of this call's lines or their opening.
+A line that fails the check or has not arrived `HOLD_GRACE_SECONDS` past the wait is replaced by a fixed line - never
+silence. `scripts/voice_report.sh` shows how many were his own words. Cost: a turn that takes 2.5-6 s pays for a line
+that is never spoken. Whether the line arrives in time on a real call is not measured yet.

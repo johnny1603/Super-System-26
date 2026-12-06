@@ -338,16 +338,43 @@ class MediaInsideTheText(Patching):
 class AFaultAnywhere(Patching):
     def setUp(self):
         te._passed.clear()
+        te._kinds.clear()
         self.sent = []
         self._patch(te, "report", lambda agent, client_id, what: self.sent.append((agent, client_id, what)) or {"status": "done"})
 
-    def test_a_failure_is_his_and_a_business_notice_is_not(self):
+    def test_a_failure_is_his_and_his_own_alerts_never_come_back(self):
         self.assertTrue(te.fault("website_agent", "client 27: update post 5 failed: 503")["passed"])
         self.assertEqual(self.sent[-1][:2], ("uri", 27))
-        self.assertFalse(te.fault("brand_package", "client 27: asked about the branding package (buying signal)")["passed"])
         self.assertFalse(te.fault("operator", "deploy failed")["passed"])
         self.assertFalse(te.fault("technical_escalation", "it failed")["passed"])
         self.assertEqual(len(self.sent), 1)
+
+    def test_an_alert_that_is_not_recognised_still_reaches_him_as_unclassified(self):
+        odd = te.fault("meta_content_agent", "client 27: the page token came back empty")       # no failure word in it
+        self.assertEqual((odd["passed"], odd["as"]), (True, "unclassified"))
+        self.assertTrue(self.sent[-1][2].startswith(te.UNCLASSIFIED))
+        self.assertEqual(self.sent[-1][:2], ("maya", 27))
+        self.assertEqual(te.fault("seo_agent", "client 27: crawl failed")["as"], "fault")
+        self.assertFalse(self.sent[-1][2].startswith(te.UNCLASSIFIED))
+        self.assertNotIn("not a fault", _src("core", "technical_escalation.py"))                 # nothing is dropped on its wording
+        for n in range(30):
+            te.fault("cron", f"notice number {'y' * n}")
+        self.assertEqual(sum(1 for s in self.sent if s[2].startswith(te.UNCLASSIFIED)), te.UNCLASSIFIED_PER_HOUR)
+        self.assertTrue(te.fault("store_agent", "client 5: orders read failed")["passed"])       # its own cap: faults still pass
+
+    def test_faults_are_worked_before_unclassified_and_he_is_told_to_decide_first(self):
+        state = {"queue": [{"request_id": "u1", "what": te.UNCLASSIFIED + "x", "unclassified": True, "agent": "maya"},
+                           {"request_id": "f1", "what": "db failed", "agent": "uri"}], "shipping": [], "runs": [], "seen": {}}
+        worked = []
+        self._patch(te, "_read", lambda: state)
+        self._patch(te, "_write", lambda value: None)
+        self._patch(te, "_work", lambda item: worked.append(item["request_id"]))
+        te.sweep()
+        te.sweep()
+        self.assertEqual(worked, ["f1", "u1"])
+        src = _src("core", "technical_escalation.py")
+        self.assertIn("UNCLASSIFIED_NOTE + ", src)
+        self.assertIn("First decide whether anything is actually broken", te.UNCLASSIFIED_NOTE)
 
     def test_the_same_fault_is_passed_once_and_a_storm_is_capped(self):
         te.fault("google_ads_agent", "client 27: token refresh failed (try 1)")
@@ -356,7 +383,7 @@ class AFaultAnywhere(Patching):
         self.assertEqual(self.sent[0][0], "yoav")
         for n in range(40):
             te.fault("cron", f"job {'x' * n} died")
-        self.assertEqual(len(self.sent), te.FAULTS_PER_HOUR)
+        self.assertEqual(len(self.sent), te.FAULTS_PER_HOUR)  # the yoav fault is one of them
 
     def test_his_own_work_never_comes_back_in_and_nothing_raises(self):
         def loops(agent, client_id, what):

@@ -42,7 +42,7 @@ print(f"  BEFORE - never timed on the page. Our server's part alone, older calls
       f"median {show(g.get('before_server_only_median_seconds'), ' s')} (the line's own listening and speech are not in it)")
 print(f"  AFTER  - the page's stopwatch ({g.get('timed_turns')} turns): median {show(g.get('median_seconds'), ' s')}, "
       f"slowest tenth {show(g.get('slowest_tenth_seconds'), ' s')}")
-print(f"  said he is looking into it: {c.get('turns_past_the_wait')}; came back and spoke the answer: {c.get('came_back_and_spoke')}")
+print(f"  said he is looking into it: {c.get('turns_past_the_wait')} (in his own words: {c.get('looking_in_his_own_words')}; the rest = a fixed line, his own did not arrive or pass the check); came back and spoke the answer: {c.get('came_back_and_spoke')}")
 print(f"  lines that dropped and were reconnected inside the call: {c.get('reconnects')}  reasons: {', '.join(c.get('reconnect_reasons') or []) or '-'}")
 print(f"\nREAD ALOUD  ({a.get('requests')} requests, {a.get('from_cache')} from the cache; {a.get('characters_read')} characters read, "
       f"{a.get('characters_sent')} sent; model {a.get('model')})")
