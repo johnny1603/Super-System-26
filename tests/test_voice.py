@@ -47,6 +47,7 @@ class Base(unittest.TestCase):
         self.store[voice_agents.STORE] = {"itzik": {"agent_id": "agent_1"}}
         vs._running.clear()
         voice_meter._cache.clear()
+        voice_meter._flights.clear()
 
     def _brain(self, agent, text, who, client_id):
         self.asked.append((agent, text, who, client_id))
@@ -211,7 +212,8 @@ class Identity(Base):
         finally:
             vs._client_messages = saved
         page = _src("dashboard", "assets", "agent-voice.js")
-        self.assertIn("body: JSON.stringify({ persona: persona, digest: await digest(text) })", page)
+        self.assertIn("body: JSON.stringify({ persona: persona, digest: d, ahead: !!ahead })", page)
+        self.assertNotIn("text:", page.split("function ask(")[1].split("function canStream")[0])   # never the words
         self.assertIn("post('/start', { persona: opts.persona })", page)
         for word in ("client_id", "agentId", "agent:"):
             self.assertNotIn(word, page)
@@ -541,6 +543,154 @@ class Metered(Base):
             self.assertNotIn(b"\r\n", raw, name)
         for name in ("voice_setup.sh", "voice_report.sh"):
             self.assertIn("load_admin_key", _src("scripts", name))
+
+
+class TheWaitBeforeTheFirstSound(Base):
+    """2026-12-07: streamed, kept on the client's device, and made ahead ONLY for a client who listens."""
+
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.rows = []                                   # newest first, as the record gives them
+        self._patch(vs, "_client_messages", lambda cid, persona: list(self.rows) if (cid, persona) == (27, "meta") else [])
+        self._patch(voice_agents, "open_for", lambda agent, cid=None: True)
+
+        def stream(key, voice_id, text, model, info=None):
+            self.sent.append(text)
+            info["charged"] = float(len(text))
+            yield b"first"
+            yield b"-rest"
+        self._patch(elevenlabs_service, "speech_stream", stream)
+
+    def _say(self, n):
+        self.rows.insert(0, {"direction": "outbound", "content": f"message {n}"})
+        return vs.digest(f"message {n}")
+
+    def _wait(self):
+        for _ in range(200):
+            if not voice_meter._flights:
+                return
+            time.sleep(0.01)
+
+    def test_the_answer_starts_at_the_first_piece_and_both_times_are_recorded(self):
+        pieces, source = voice_meter.speak_stream("maya", "שלום לך", client_id=27)
+        self.assertEqual(source, "vendor")
+        self.assertEqual(b"".join(pieces), b"first-rest")
+        self._wait()
+        read = self.store[voice_meter.LOG]["reads"][-1]
+        self.assertEqual((read["how"], read["cached"], read["credits"]), ("stream", False, 7.0))
+        self.assertIsNotNone(read["first_ms"])
+        self.assertGreaterEqual(read["full_ms"], read["first_ms"])
+        again, source = voice_meter.speak_stream("maya", "שלום לך", client_id=27)          # the same words: not sent again
+        self.assertEqual((b"".join(again), source, len(self.sent)), (b"first-rest", "cache", 1))
+        self.assertEqual(len(self.costs), 1)
+        wait = voice_meter.report()["read_aloud"]["wait"]
+        self.assertEqual(wait["streamed_makings_timed"], 1)
+        self.assertIsNone(wait["press_to_first_sound_by_source"])                           # nobody pressed: not measured, not zero
+
+    def test_two_who_ask_at_once_are_one_making_and_one_charge(self):
+        import threading
+        gate = threading.Event()
+
+        def slow(key, voice_id, text, model, info=None):
+            self.sent.append(text)
+            yield b"a"
+            gate.wait(5)
+            yield b"b"
+        self._patch(elevenlabs_service, "speech_stream", slow)
+        one, _ = voice_meter.speak_stream("maya", "פעם אחת", client_id=27)
+        two, _ = voice_meter.speak_stream("maya", "פעם אחת", client_id=27)
+        gate.set()
+        self.assertEqual((b"".join(one), b"".join(two)), (b"ab", b"ab"))
+        self._wait()
+        self.assertEqual((len(self.sent), len(self.costs)), (1, 1))
+
+    def test_a_refused_stream_is_asked_whole_once_and_a_refusal_of_both_is_an_error_by_name(self):
+        def refused(key, voice_id, text, model, info=None):
+            raise elevenlabs_service.ElevenLabsError(400, "model_cannot_stream", "speech_stream")
+            yield b""                                                                        # noqa: a generator
+        self._patch(elevenlabs_service, "speech_stream", refused)
+        self._patch(elevenlabs_service, "speech", lambda key, voice_id, text, model: (b"whole", 3.0))
+        pieces, _ = voice_meter.speak_stream("maya", "אבג", client_id=27)
+        self.assertEqual(b"".join(pieces), b"whole")
+        self._wait()
+        self.assertEqual(self.store[voice_meter.LOG]["reads"][-1]["how"], "whole_after_refusal")
+        self.assertEqual(voice_meter.report()["read_aloud"]["wait"]["streamed_makings_timed"], 0)   # not a streamed time
+
+        def no(key, voice_id, text, model):
+            raise elevenlabs_service.ElevenLabsError(401, "bad_key", "speech")
+        self._patch(elevenlabs_service, "speech", no)
+        before = len(self.costs)
+        with self.assertRaises(vs.VoiceError) as e:
+            voice_meter.speak_stream("maya", "דהו", client_id=27)
+        self.assertEqual(e.exception.code, "ERR_VOICE_VENDOR")
+        self.assertEqual(len(self.costs), before)                                           # nothing made, nothing charged
+
+    def test_ahead_only_after_the_two_before_it_were_played(self):
+        d1, d2, d3 = self._say(1), self._say(2), self._say(3)
+        self.assertFalse(voice_meter.may_prepare(27, "meta", d3))                           # nobody listened
+        self.assertTrue(voice_meter.note_played(27, "meta", d2, 900, "stream"))
+        self.assertFalse(voice_meter.may_prepare(27, "meta", d3))                           # one of the two
+        self.assertTrue(voice_meter.note_played(27, "meta", d1, 40, "device"))
+        self.assertTrue(voice_meter.may_prepare(27, "meta", d3))                            # both: the next is made ahead
+        d4 = self._say(4)
+        self.assertFalse(voice_meter.may_prepare(27, "meta", d4))                           # he did not play the third
+        self.assertFalse(voice_meter.may_prepare(27, "website", d3))                        # another window
+        self.assertFalse(voice_meter.may_prepare(28, "meta", d3))                           # another client
+        self.assertFalse(voice_meter.may_prepare(27, "meta", "0" * 64))                     # not a message of ours
+        self.assertFalse(voice_meter.note_played(27, "meta", vs.digest("not ours")))        # the page cannot invent a play
+        heard = voice_meter.report()["read_aloud"]["wait"]["press_to_first_sound_by_source"]
+        self.assertEqual(heard["stream"], {"presses": 1, "median_seconds": 0.9, "slowest_seconds": 0.9})
+        self.assertEqual(heard["device"]["median_seconds"], 0.04)
+
+    def test_a_25_turn_characterization_nobody_plays_makes_nothing(self):
+        for n in range(25):
+            self.assertFalse(voice_meter.may_prepare(27, "meta", self._say(n)))
+        self.assertEqual((self.sent, self.costs), ([], []))
+        self.assertNotIn(voice_meter.LOG, self.store)                                       # not one read was logged
+
+    def test_the_route_refuses_ahead_before_anything_is_made_and_streams_the_rest(self):
+        server = _src("core", "api_server.py")
+        route = server.split('@app.post("/api/client/voice/speak")')[1].split("\n@app.")[0]
+        self.assertLess(route.index("if req.ahead and not voice_meter.may_prepare(client_id, persona, req.digest):"),
+                        route.index("voice_meter.speak_stream("))
+        self.assertIn("return Response(status_code=204)", route)
+        self.assertIn("StreamingResponse(pieces, media_type=\"audio/mpeg\"", route)
+        played = server.split('@app.post("/api/client/voice/played")')[1].split("\n@app.")[0].split("\ndef _voice_client_brain")[0]
+        self.assertIn("_client_voice(request, req.persona)", played)                        # the session's client, the open gate
+        self.assertNotIn("client_id:", server.split("class ClientPlayedRequest(BaseModel):")[1].split("\n\n")[0])
+
+    def test_no_audio_is_stored_by_us_and_what_we_do_store_goes_with_the_client(self):
+        from core import deletion_guard
+        self.assertIn("voice_played:", deletion_guard.CLIENT_SETTING_PREFIXES)
+        self.assertIn('f"voice_played:{int(i)}"', _src("core", "client_deletion.py"))
+        d1 = self._say(1)
+        voice_meter.note_played(27, "meta", d1, 100, "stream")
+        self.assertEqual(self.store["voice_played:27"], {"meta": [d1]})                     # fingerprints only: no words, no audio
+        meter = _src("core", "voice_meter.py")
+        self.assertNotIn("base64", meter)
+
+    def test_the_page_plays_from_the_first_piece_keeps_30_days_and_forgets_on_sign_out(self):
+        page, client = _src("dashboard", "assets", "agent-voice.js"), _src("dashboard", "client", "index.html")
+        self.assertIn("source.addSourceBuffer('audio/mpeg')", page)
+        self.assertIn("KEEP_MS = 30 * 24 * 3600 * 1000", page)
+        self.assertIn("var blob = await kept(persona, d);", page)                           # the device first: no request at all
+        self.assertIn("audio.addEventListener('playing'", page)                             # the stopwatch stops at the first sound
+        self.assertIn("ms: Math.round(performance.now() - pressed), source: from", page)
+        self.assertIn("if (r.status !== 200) return null;", page)
+        self.assertIn("caches.delete('uallak-voice-v1')", client.split("async function logout()")[1][:400])
+        ahead = client.split("function voiceAhead(")[1].split("\n}")[0]
+        self.assertIn("if (before.length < 2 || !before.every(m => m.dataset.played === '1')) return;", ahead)
+        self.assertIn("if (!at && ", client.split("function appendMsg(")[1].split("\n}")[0])   # never for history that is loaded
+
+    def test_a_notice_of_the_page_is_shown_once_and_is_not_a_message(self):
+        client = _src("dashboard", "client", "index.html")
+        call = client.split("async function toggleVoiceCall(")[1].split("\n}")[0]
+        self.assertIn("if (err) voiceNotice(w.msgsEl, errors[err] || 'vc_failed');", call)
+        self.assertNotIn("appendMsg(w.msgsEl, uallakI18n.t(errors", call)
+        notice = client.split("function voiceNotice(")[1].split("\n}")[0]
+        self.assertLess(notice.index(".forEach(m => m.remove())"), notice.index("appendMsg("))   # the old copy goes first
+        self.assertIn("delete m._raw;", notice)                                             # nothing to read aloud on it
 
 
 if __name__ == "__main__":

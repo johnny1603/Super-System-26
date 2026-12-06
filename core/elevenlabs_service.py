@@ -179,6 +179,30 @@ def conversation_details(api_key: str, conversation_id: str) -> dict:
     return response.json() or {}
 
 
+def speech_stream(api_key: str, voice_id: str, text: str, model_id: str, info: dict = None):
+    """The same speech, AS IT IS MADE: yields the audio in the pieces the vendor sends (their documented
+    POST /v1/text-to-speech/{voice_id}/stream, read 2026-12-07: same `text` and `model_id`, mp3 by default), so the
+    first sound can start before the whole file exists. Same characters, same price as `speech`.
+    `info["charged"]` = the answer's `character-cost` header when it is there and a number (their reference names no
+    header for this answer, so it may well be absent: then the price of that read is not measured).
+    A refusal is raised BEFORE the first piece, as ElevenLabsError."""
+    info = info if info is not None else {}
+    with httpx.stream("POST", f"{API_BASE}/v1/text-to-speech/{voice_id}/stream",
+                      headers={**_headers(api_key), "Content-Type": "application/json"},
+                      json={"text": text, "model_id": model_id}, timeout=TIMEOUT) as response:
+        if response.status_code != 200:
+            response.read()
+            raise _error(response, "speech_stream")
+        try:
+            raw = response.headers.get("character-cost")
+            info["charged"] = float(raw) if raw not in (None, "") else None
+        except Exception:
+            info["charged"] = None
+        for piece in response.iter_bytes():
+            if piece:
+                yield piece
+
+
 def speech(api_key: str, voice_id: str, text: str, model_id: str) -> tuple:
     """(MP3 bytes, what the vendor's answer says it charged or None). The charge is read from the answer's
     `character-cost` header WHEN it is there and is a number - it is never worked out by us."""

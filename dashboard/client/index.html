@@ -4999,6 +4999,8 @@ function platformsInPackage(pkg) {
 
 // ─── logout + admin "enter as client" ────────────────────────────────────────
 async function logout() {
+  // audio of the agents' messages kept on this device goes with the session
+  try { if (window.caches) await caches.delete('uallak-voice-v1'); } catch (e) { /* nothing kept */ }
   try { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }); }
   catch (e) { /* cookie may already be gone - proceed either way */ }
   window.location.href = '/login/';
@@ -7896,10 +7898,31 @@ async function toggleVoiceCall(id, b, label) {
     onMessage: (who, text) => { appendMsg(w.msgsEl, text, who === 'user' ? 'user' : 'bot'); w.msgsEl.appendChild(note); },
     onEnd: err => {
       note.remove(); label(); b.disabled = false; w.root.classList.remove('cw-speaking');
-      if (err) appendMsg(w.msgsEl, uallakI18n.t(errors[err] || 'vc_failed'), 'bot');
+      if (err) voiceNotice(w.msgsEl, errors[err] || 'vc_failed');
       else if (CHAT_WINDOWS[id]) CHAT_WINDOWS[id].historyLoaded = loadWindowHistory(id);   // the record, as the server stored it
     },
   });
+}
+// A NOTICE OF THE PAGE about the voice button ("first we finish in writing", "the microphone is closed"). It is not a
+// message of the agent and is not in the conversation's record: every press used to append another copy (the same
+// line twice at 02:35). ONE copy per window - a new press moves it to the bottom - and no read-aloud button on it.
+function voiceNotice(msgsEl, key) {
+  msgsEl.querySelectorAll(':scope > .support-msg[data-notice="' + key + '"]').forEach(m => m.remove());
+  const m = appendMsg(msgsEl, uallakI18n.t(key), 'bot');
+  m.dataset.notice = key;
+  const say = m.querySelector(':scope > .cw-say'); if (say) say.remove();
+  delete m._raw;
+  return m;
+}
+// AHEAD OF THE PRESS, narrow on purpose: a NEW message of the agent is asked for in advance only when the client
+// played the two messages of the agent just before it in this window. The server decides the same from its own record.
+function voiceAhead(msgsEl, msg) {
+  if (!AGENT_VOICE || !msg || !msg._raw || !window.uallakAgentVoice || !uallakAgentVoice.prepare) return;
+  const before = Array.from(msgsEl.querySelectorAll(':scope > .support-msg.bot'))
+    .filter(m => m !== msg && m._raw && m.dataset.role !== 'intro' && !m.dataset.notice).slice(-2);
+  if (before.length < 2 || !before.every(m => m.dataset.played === '1')) return;
+  const win = msg.closest('.chat-window');
+  if (win) uallakAgentVoice.prepare(win.dataset.persona, msg._raw);
 }
 // 🔊 under a message of the agent: the page sends a fingerprint of the message, the server reads its own stored text
 function addReadAloud(msg) {
@@ -8127,6 +8150,7 @@ function appendMsg(msgsEl, text, cls, at) {
   if (!/\btyping\b/.test(cls || '')) {
     stampMsg(msg, at || new Date());
     if (/\bbot\b/.test(cls || '')) { msg._raw = text; if (typeof addReadAloud === 'function') addReadAloud(msg); }   // read-aloud: only where voice is open
+    if (!at && /\bbot\b/.test(cls || '') && typeof voiceAhead === 'function') voiceAhead(msgsEl, msg);                // a live message only, and only for a listener
     paintChatDays(msgsEl);
     keepCardsLast(msgsEl);   // a card still waiting for the client stays under the newest message
   }

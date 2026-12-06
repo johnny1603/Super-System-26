@@ -15,6 +15,20 @@ unset = credits only, never a guess.
 aloud - with and without the content cache.
 
 The content cache is in this instance's memory (the same text in the same voice is sent once per instance).
+
+THE WAIT BEFORE THE FIRST SOUND (2026-12-07), three steps, cheapest first:
+1. STREAMED. A client's read-aloud is sent on as the vendor makes it (`speak_stream`): one making of a text is ONE
+   flight in this instance, whoever asks meanwhile reads the same flight (never a second charge), and it is finished
+   and kept even when the page stops listening. Every flight records two times of ours: until the FIRST piece arrived
+   (what the client waits now) and until the WHOLE file was there (what he waited before, when we answered only then).
+2. KEPT PER MESSAGE - on the client's own device (the page's cache, 30 days, emptied when he signs out). We store NO
+   audio: nothing new to keep, to delete with the client or to write into the privacy policy. It therefore does NOT
+   follow the conversation's history (that stays on our side until the client is deleted): after 30 days, on another
+   device, or after signing out, a press makes the audio again and is charged again.
+3. AHEAD, NARROW. The next message's audio is made before the press ONLY when the client played the two messages of
+   ours just before it in that window (`may_prepare`, decided HERE from what `note_played` recorded - never on the
+   page's word). Anyone else: nothing is made in advance, ever.
+What the client really waited is the page's own stopwatch, press to first sound, sent with `note_played` (`heard`).
 """
 import hashlib
 import threading
@@ -29,8 +43,14 @@ TTS_MODEL_SETTING = "voice_tts_model"
 RATE_SETTING = "voice_usd_per_credit"
 CACHE_MAX = 64
 SETTLE_TRIES = 6
+PLAYED_PREFIX = "voice_played:"   # app_settings, per client: {persona: [fingerprints of our messages he played]}
+PLAYED_KEEP = 30
+AHEAD_AFTER = 2                   # played this many of our messages in a row -> the next one is made ahead
+HEARD_SOURCES = ("stream", "whole", "server", "device", "ahead")
+FIRST_PIECE_SECONDS = 150
 
 _cache = {}                       # content key -> (audio bytes, last used)
+_flights = {}                     # content key -> the making in progress
 _lock = threading.Lock()
 
 
@@ -48,6 +68,7 @@ def _read() -> dict:
     value = value if isinstance(value, dict) else {}
     value.setdefault("conversations", [])
     value.setdefault("reads", [])
+    value.setdefault("heard", [])
     return value
 
 
@@ -55,6 +76,7 @@ def _write(value: dict):
     from core import voice_session
     value["conversations"] = value["conversations"][-KEEP:]
     value["reads"] = value["reads"][-KEEP:]
+    value["heard"] = (value.get("heard") or [])[-KEEP:]
     voice_session._write(LOG, value)
 
 
@@ -213,14 +235,199 @@ def speak(agent: str, text: str, client_id=None) -> bytes:
     return audio
 
 
-def _log_read(agent, client_id, chars, cached, charged, model):
+def _log_read(agent, client_id, chars, cached, charged, model, **more):
     try:
         log = _read()
         log["reads"].append({"at": _now().isoformat(), "agent": agent, "owner": owner_key(client_id), "chars": int(chars),
-                             "cached": bool(cached), "credits": charged, "model": model})
+                             "cached": bool(cached), "credits": charged, "model": model,
+                             **{k: v for k, v in more.items() if v is not None}})
         _write(log)
     except Exception as e:
         print(f"[{SERVICE_NAME}] the read-aloud was not logged ({type(e).__name__})")
+
+
+# ─── Read aloud, streamed (the client chat) ──────────────────────────────────
+
+class _Flight:
+    """ONE making of one text in one voice. The maker adds the pieces; any number of readers follow them."""
+
+    def __init__(self):
+        self.pieces, self.done, self.error = [], False, None
+        self.cond = threading.Condition()
+        self.started = time.time()
+        self.first_ms = self.full_ms = None
+
+    def add(self, piece: bytes):
+        with self.cond:
+            if self.first_ms is None:
+                self.first_ms = int((time.time() - self.started) * 1000)
+            self.pieces.append(piece)
+            self.cond.notify_all()
+
+    def close(self, error=None):
+        with self.cond:
+            self.error, self.done = error, True
+            self.full_ms = int((time.time() - self.started) * 1000)
+            self.cond.notify_all()
+
+    def wait_first(self):
+        """Until the first piece is here - or the refusal, raised by name before anything was answered."""
+        deadline = time.time() + FIRST_PIECE_SECONDS
+        with self.cond:
+            while not self.pieces and not self.done and time.time() < deadline:
+                self.cond.wait(timeout=1.0)
+            if not self.pieces:
+                raise self.error or _voice_error("ERR_VOICE_VENDOR", "no audio")
+
+    def read(self):
+        at = 0
+        while True:
+            with self.cond:
+                while at >= len(self.pieces) and not self.done:
+                    self.cond.wait(timeout=1.0)
+                if at >= len(self.pieces):
+                    return                                  # finished - or broke midway: what was sent was sent
+                piece = self.pieces[at]
+                at += 1
+            yield piece
+
+
+def _voice_error(code: str, detail: str = ""):
+    from core import voice_session
+    return voice_session.VoiceError(code, detail)
+
+
+def _make(flight: _Flight, key: str, agent: str, voice_id: str, text: str, model: str, client_id, ahead: bool):
+    """The maker's thread: the vendor's stream into the flight; a stream the vendor refuses is asked ONCE the old way
+    (the whole file) so a model that cannot be streamed still plays. Kept, logged and charged when it is whole."""
+    from core import elevenlabs_service, voice_agents
+    info, how, error = {}, "stream", None
+    try:
+        api_key = voice_agents.api_key()
+        if not api_key:
+            raise _voice_error("ERR_VOICE_NOT_CONFIGURED", voice_agents.KEY_ENV)
+        try:
+            for piece in elevenlabs_service.speech_stream(api_key, voice_id, text, model, info):
+                flight.add(piece)
+        except elevenlabs_service.ElevenLabsError as refused:
+            if flight.pieces:
+                raise
+            print(f"[{SERVICE_NAME}] the streamed read was refused ({refused.status} {refused.code}); asked for the whole file")
+            how = "whole_after_refusal"
+            audio, charged = elevenlabs_service.speech(api_key, voice_id, text, model)
+            info["charged"] = charged
+            flight.add(audio)
+    except Exception as e:
+        from core import voice_session
+        error = e if isinstance(e, voice_session.VoiceError) else _voice_error(
+            "ERR_VOICE_VENDOR", f"{getattr(e, 'status', '')} {getattr(e, 'code', '') or type(e).__name__}".strip())
+    whole = not error
+    flight.close(error)
+    with _lock:
+        _flights.pop(key, None)
+        if whole:
+            _cache[key] = (b"".join(flight.pieces), time.time())
+            while len(_cache) > CACHE_MAX:
+                _cache.pop(min(_cache, key=lambda k: _cache[k][1]))
+    if not flight.pieces:
+        return                                              # refused before anything: nothing made, nothing charged
+    charged = info.get("charged")
+    _log_read(agent, client_id, len(text), False, charged, model, how=how, ahead=bool(ahead) or None,
+              first_ms=flight.first_ms, full_ms=flight.full_ms, broke=None if whole else True)
+    usd = round(charged * usd_per_credit(), 6) if charged is not None and usd_per_credit() else None
+    _record_cost("voice_read_aloud", client_id, usd, {"chars": len(text), "credits": charged, "agent": agent, "model": model,
+                                                      "ahead": bool(ahead)})
+
+
+def speak_stream(agent: str, text: str, client_id=None, ahead: bool = False) -> tuple:
+    """(the audio as an iterator of pieces, "cache" | "vendor"). Returns once the FIRST piece exists, so the answer
+    can start then. The same gate, the same words and the same content cache as `speak`. Raises VoiceError by name."""
+    from core import voice_agents, voice_session
+    spec = voice_agents.AGENTS.get(agent)
+    if not spec:
+        raise voice_session.VoiceError("ERR_VOICE_AGENT")
+    if not voice_agents.open_for(agent, client_id):
+        raise voice_session.VoiceError("ERR_VOICE_NOT_OPEN")
+    text = voice_session.spoken(text)[:SPEAK_MAX_CHARS]
+    if not text:
+        raise voice_session.VoiceError("ERR_VOICE_NOTHING_TO_READ")
+    model = tts_model()
+    key = hashlib.sha256(f"{spec['voice_id']}|{model}|{text}".encode()).hexdigest()
+    with _lock:
+        hit = _cache.get(key)
+        if hit:
+            _cache[key] = (hit[0], time.time())
+        flight = None if hit else _flights.get(key)
+        if not hit and flight is None:
+            flight = _flights[key] = _Flight()
+            threading.Thread(target=_make, args=(flight, key, agent, spec["voice_id"], text, model, client_id, ahead),
+                             name="voice-read-aloud", daemon=True).start()
+    if hit:
+        _log_read(agent, client_id, len(text), True, None, model)
+        return iter([hit[0]]), "cache"
+    flight.wait_first()
+    return flight.read(), "vendor"
+
+
+# ─── Who played what (the ahead rule, and the client's own stopwatch) ────────
+
+def _fingerprint(value) -> str:
+    value = "".join(c for c in str(value or "").lower() if c in "0123456789abcdef")
+    return value if len(value) == 64 else ""
+
+
+def played(client_id, persona: str) -> list:
+    from core import voice_session
+    try:
+        value = voice_session._read(f"{PLAYED_PREFIX}{int(client_id)}")
+        return list((value or {}).get(str(persona)) or []) if isinstance(value, dict) else []
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] what was played was not read ({type(e).__name__}) - nothing is made ahead")
+        return []
+
+
+def note_played(client_id, persona: str, wanted: str, ms=None, source: str = "") -> bool:
+    """The client heard one of OUR stored messages in this window. Only a message that is really ours there counts.
+    `ms` = the page's stopwatch from the press to the first sound, kept with where the audio came from."""
+    from core import voice_session
+    wanted = _fingerprint(wanted)
+    if not wanted or not voice_session.client_message_text(client_id, persona, wanted):
+        return False
+    try:
+        key = f"{PLAYED_PREFIX}{int(client_id)}"
+        value = voice_session._read(key)
+        value = value if isinstance(value, dict) else {}
+        row = [d for d in (value.get(str(persona)) or []) if d != wanted] + [wanted]
+        value[str(persona)] = row[-PLAYED_KEEP:]
+        voice_session._write(key, value)
+        if isinstance(ms, (int, float)) and 0 < ms < 600000 and source in HEARD_SOURCES:
+            log = _read()
+            log["heard"].append({"at": _now().isoformat(), "owner": owner_key(client_id), "ms": int(ms), "source": source})
+            _write(log)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] the play was not recorded ({type(e).__name__})")
+        return False
+    return True
+
+
+def may_prepare(client_id, persona: str, wanted: str) -> bool:
+    """AHEAD ONLY FOR A LISTENER: true when `wanted` is one of our messages in this window AND the client played the
+    AHEAD_AFTER messages of ours just before it. Anything else - unknown message, a shorter history, one of the two
+    not played, a failed read - is no, and nothing is made."""
+    from core import voice_session
+    wanted = _fingerprint(wanted)
+    if not wanted:
+        return False
+    try:
+        ours = [voice_session.digest(r.get("content") or "") for r in voice_session._client_messages(client_id, persona)
+                if r.get("direction") == "outbound"]                       # newest first
+    except Exception:
+        return False
+    if wanted not in ours:
+        return False
+    before = ours[ours.index(wanted) + 1:][:AHEAD_AFTER]
+    heard = set(played(client_id, persona))
+    return len(before) == AHEAD_AFTER and all(d in heard for d in before)
 
 
 # ─── The owner's numbers ─────────────────────────────────────────────────────
@@ -273,6 +480,24 @@ def report() -> dict:
         "usd_per_1000_chars_without_cache": round(without * rate, 4) if rate and without is not None else None,
         "usd_per_1000_chars_with_cache": round(with_cache * rate, 4) if rate and with_cache is not None else None,
         "model": tts_model(),
+    }
+    # THE WAIT BEFORE THE FIRST SOUND. Ours, per making: until the first piece (now) and until the whole file (before
+    # streaming, when we answered only then). The client's own, per press: his page's stopwatch, by where it came from.
+    timed = [r for r in sent if r.get("first_ms") is not None and r.get("full_ms") is not None and r.get("how") == "stream"]
+    heard = log.get("heard") or []
+    by_source = {}
+    for source in HEARD_SOURCES:
+        values = [h["ms"] for h in heard if h.get("source") == source]
+        if values:
+            by_source[source] = {"presses": len(values), "median_seconds": round(_median(values) / 1000.0, 2),
+                                 "slowest_seconds": round(max(values) / 1000.0, 2)}
+    read_aloud["wait"] = {
+        "streamed_makings_timed": len(timed),
+        "before_whole_file_seconds_median": round(_median([r["full_ms"] for r in timed]) / 1000.0, 2) if timed else None,
+        "after_first_piece_seconds_median": round(_median([r["first_ms"] for r in timed]) / 1000.0, 2) if timed else None,
+        "made_ahead": sum(1 for r in sent if r.get("ahead")),
+        "asked_whole_after_a_refused_stream": sum(1 for r in sent if r.get("how") == "whole_after_refusal"),
+        "press_to_first_sound_by_source": by_source or None,
     }
     notes = []
     if not rate:

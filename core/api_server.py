@@ -9100,6 +9100,13 @@ class ClientVoiceStartRequest(BaseModel):
 class ClientSpeakRequest(BaseModel):
     persona: str = "general"
     digest: str = ""          # names one of OUR stored messages to this client; the words are read from the record
+    ahead: bool = False       # asked BEFORE a press: made only for a client who played the two messages before it
+
+class ClientPlayedRequest(BaseModel):
+    persona: str = "general"
+    digest: str = ""
+    ms: int = 0               # the page's stopwatch: the press to the first sound
+    source: str = ""          # stream | whole | server | device | ahead
 
 def _client_voice(request: Request, persona: str):
     client_id = _require_session(request)
@@ -9148,11 +9155,23 @@ def client_voice_speak(req: ClientSpeakRequest, request: Request):
     text = voice_session.client_message_text(client_id, persona, req.digest)
     if not text:
         raise HTTPException(status_code=404, detail={"code": "ERR_VOICE_NOTHING_TO_READ"})
+    if req.ahead and not voice_meter.may_prepare(client_id, persona, req.digest):
+        return Response(status_code=204)                     # not a listener: nothing is made in advance
+    from fastapi.responses import StreamingResponse
     try:
-        audio = voice_meter.speak(agent, text, client_id)
+        # answered from the FIRST piece of audio, not from the whole file (core/voice_meter.speak_stream)
+        pieces, source = voice_meter.speak_stream(agent, text, client_id, ahead=bool(req.ahead))
     except voice_session.VoiceError as e:
         raise _voice_error(e)
-    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
+    return StreamingResponse(pieces, media_type="audio/mpeg",
+                             headers={"Cache-Control": "private, no-store", "X-Voice-Source": source, "X-Accel-Buffering": "no"})
+
+@app.post("/api/client/voice/played")
+def client_voice_played(req: ClientPlayedRequest, request: Request):
+    # The client heard one of our messages: what the ahead rule stands on, and his page's own measure of the wait
+    client_id, persona, agent, voice_session = _client_voice(request, req.persona)
+    from core import voice_meter
+    return {"success": True, "data": {"noted": voice_meter.note_played(client_id, persona, req.digest, req.ms, str(req.source or "")[:12])}}
 
 def _voice_client_brain(client_id: int, persona: str, text: str) -> dict:
     """ONE BRAIN: a spoken turn of a client agent is the chat endpoint's own turn - the same guards, the same

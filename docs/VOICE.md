@@ -40,6 +40,32 @@ second run.
 text), strips what cannot be said, and returns MP3 in Itzik's voice. The same text in the same voice is sent to the
 vendor once per server instance (content cache in memory).
 
+### The wait before the first sound (2026-12-07, NEVER RUN LIVE)
+
+The client pressed play and waited for the whole file. Three steps, cheapest first:
+
+1. **Streamed.** `POST /api/client/voice/speak` answers from the first piece of audio
+   (`voice_meter.speak_stream` -> the vendor's `/v1/text-to-speech/{voice_id}/stream`, read in their reference
+   2026-12-07; same text, same model, same characters). The page plays it as it arrives (MediaSource; a browser that
+   cannot - iPhone Safari before 17.1 - gets the whole file as before). One making per text per instance: a second
+   request meanwhile reads the same making. A stream the vendor refuses is asked once as a whole file.
+   NOT VERIFIED: that the model in use (`eleven_v3` unless `voice_tts_model` is set) can be streamed, and that the
+   streamed answer carries the `character-cost` header - their reference says neither. The report shows both
+   (`asked whole after a refused stream`, `sent with a vendor charge figure`).
+2. **Kept per message - on the client's device.** The browser's cache (`uallak-voice-v1`), 30 days, emptied on
+   sign-out. A second press, a replay, a reopened conversation: no request, no charge. WE STORE NO AUDIO. So it does
+   NOT follow the conversation's history (kept on our side until the client is deleted): another device, a cleared
+   browser, or day 31 = made again, charged again. Storing audio on our side is a new kind of personal data and
+   belongs to the privacy-policy round for voice.
+3. **Ahead, narrow.** The page asks for a new message's audio before the press only when the two messages of the
+   agent before it were played; the server decides the same from its own record (`voice_meter.may_prepare`, plays
+   noted by `POST /api/client/voice/played` into `voice_played:<client>` - fingerprints only, cleared with the
+   client) and answers 204 otherwise. A conversation nobody plays makes nothing.
+
+Measured, by `bash scripts/voice_report.sh`: per making, our server's time to the first piece (the wait now) and to
+the whole file (the wait before); per press, the page's own stopwatch from the press to the first sound, by where
+the audio came from.
+
 ## Cost: what is measured and how
 
 - Conversation: our clock (start to end) + the vendor's own record of the conversation (duration, charge in its

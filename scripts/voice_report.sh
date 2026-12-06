@@ -42,6 +42,20 @@ print(f"  per 1,000 characters WITHOUT the cache: {show(a.get('credits_per_1000_
       f"{show(a.get('usd_per_1000_chars_without_cache'), ' USD')}")
 print(f"  per 1,000 characters WITH the cache:    {show(a.get('credits_per_1000_chars_with_cache'), ' credits')}   "
       f"{show(a.get('usd_per_1000_chars_with_cache'), ' USD')}")
+w = a.get("wait") or {}
+print(f"\nTHE WAIT BEFORE THE FIRST SOUND  ({w.get('streamed_makings_timed')} streamed makings timed on our server)")
+print(f"  BEFORE - until the whole file was ready (what a press waited when we answered only then): median {show(w.get('before_whole_file_seconds_median'), ' s')}")
+print(f"  AFTER  - until the first piece arrived (what a press waits now):                          median {show(w.get('after_first_piece_seconds_median'), ' s')}")
+print(f"  made ahead of the press: {w.get('made_ahead')}   asked whole after a refused stream: {w.get('asked_whole_after_a_refused_stream')}")
+heard = w.get("press_to_first_sound_by_source") or {}
+if heard:
+    names = {"stream": "streamed now", "whole": "whole file (browser cannot stream)", "server": "our server's memory",
+             "device": "kept on the device", "ahead": "made ahead"}
+    print("  THE CLIENT'S OWN STOPWATCH, press to first sound:")
+    for key, row in heard.items():
+        print(f"    {names.get(key, key)}: median {row.get('median_seconds')} s, slowest {row.get('slowest_seconds')} s ({row.get('presses')} presses)")
+else:
+    print("  the client's own stopwatch (press to first sound): not measured - no press since this version")
 print(f"\nOne vendor credit, as you typed it: {show(r.get('usd_per_credit_typed'), ' USD')}")
 for n in r.get("notes") or []:
     print(" -", n)
