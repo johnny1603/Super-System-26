@@ -301,7 +301,7 @@ class Enforce(unittest.TestCase):
     def test_wired_on_every_way_out(self):
         agent = _src("agents", "client_agent.py")
         log = agent[agent.index("def log_communication("):agent.index("def get_communications(")]
-        self.assertLess(log.index("client_speech.outbound("), log.index('.insert({'))
+        self.assertLess(log.index("client_speech.outbound("), log.index('.insert(row)'))
         self.assertIn('if direction == "outbound":', log)
         self.assertIn("return {}", log)                                          # blocked = nothing stored
         actions = _src("core", "agent_actions.py")

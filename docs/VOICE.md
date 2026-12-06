@@ -155,3 +155,17 @@ the first was still being answered got a holding line. The real answer was never
   of the conversation. It is in the chat either way: the agent's own entry point stores it.
 - Work that outlives its call: the service calls itself (`POST /api/voice/llm/hold`, the header secret) so a request
   stays open until the answer is written. Best effort, one instance.
+
+## Spoken turns are on the record, marked (2026-12-07)
+
+A voice conversation is written into the SAME history as the typed chat (`client_communications`, the window's own
+channel), both sides, in order, with their times: it is the chat's own turn (`_client_chat_turn`) run as voice.
+How a turn arrived is a property of the turn: `via = 'voice'` (migrations/2026-12-07-spoken-turns.sql; set in
+`log_communication` for everything stored while a voice turn runs; typed = null). Until the migration is applied the
+turn is still stored, unmarked. THE AUDIO IS NOT STORED - only the text. Decided by the owner, not provisional.
+
+- The client's window: a small microphone beside the time of a spoken turn. Same bubble, no label.
+- The agents: `"spoken": true` on the history entry, and `voice_mode.SPOKEN_RULE` in both system prompts - a spoken
+  line is a transcription; nonsense or a contradiction with what is known is asked about naturally, never acted on,
+  never corrected back at the client. This part is a prompt and is only as good as a prompt.
+- The 08:00 rollover: same windows, same archive; the summary is given the mark and told to keep what was said aloud.

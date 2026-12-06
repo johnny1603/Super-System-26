@@ -172,7 +172,7 @@ class NoMessageOfOursInHisThread(Base):
         chat = _src("core", "api_server.py").split("def client_chat(", 1)[1].split("\ndef ", 1)[0]
         self.assertIn("with characterization_hold.passing():", chat)        # an answer to his own message
         store = _src("agents", "client_agent.py").split("def log_communication(", 1)[1].split("\ndef ", 1)[0]
-        self.assertLess(store.index("characterization_hold.holds_message("), store.index('.insert({'))
+        self.assertLess(store.index("characterization_hold.holds_message("), store.index('.insert(row)'))
 
 
 class Afterwards(Base):

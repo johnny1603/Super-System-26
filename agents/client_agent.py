@@ -261,12 +261,26 @@ def log_communication(client_id: int, direction: str, channel: str, content: str
             content = destinations.outbound(content, client_id, f"message to client {client_id} ({channel})")
             if not content.strip():
                 return {}
-    result = _db().table("client_communications").insert({
+    row = {
         "client_id": client_id,
         "direction": direction,
         "channel": channel,
         "content": redact(content),
-    }).execute()
+    }
+    # HOW IT ARRIVED is part of the turn: everything stored while a voice turn runs is marked spoken (core/voice_mode).
+    # A typed turn carries nothing, so it is written exactly as before.
+    from core import voice_mode
+    if voice_mode.active():
+        row["via"] = voice_mode.VIA
+    try:
+        result = _db().table("client_communications").insert(row).execute()
+    except Exception as e:
+        if "via" not in row:
+            raise
+        # the column is not there yet (migrations/2026-12-07-spoken-turns.sql): the turn is kept, unmarked
+        print(f"[client_agent] a spoken turn was stored WITHOUT its mark ({type(e).__name__}) - apply the spoken-turns migration")
+        row.pop("via")
+        result = _db().table("client_communications").insert(row).execute()
     return result.data[0] if result.data else {}
 
 

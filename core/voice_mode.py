@@ -21,7 +21,30 @@ NOTE = ("THIS TURN IS SPOKEN: the client is talking to you in a live voice conve
         "no web addresses, numbers said simply. Nothing is approved, cancelled, stopped or started by voice: if the "
         "client says yes, approve, cancel or stop, tell them in one sentence that this is done in writing, with the "
         "button on the card in the chat, and never say that something was approved or started because of what they "
-        "said. Return no card_decision.")
+        "said. Return no card_decision. What the client said reached you as a TRANSCRIPTION of speech: see SPOKEN TURNS.")
+
+# HOW A TURN ARRIVED is a property of the turn itself: client_communications.via = "voice" (agents/client_agent.
+# log_communication sets it for everything stored while a voice turn runs; a typed turn has none). The audio is NOT
+# stored - only the text. This is decided (owner, 2026-12-07), not provisional.
+VIA = "voice"
+
+# What the marking means, for every agent that reads history (brace-free: it is concatenated into prompt templates).
+SPOKEN_RULE = """
+
+SPOKEN TURNS. An entry of conversation_history with "spoken": true was SAID in a voice conversation, not typed (and
+when voice_conversation is present, so is the message you are answering now). It is the same conversation: remember
+it and build on it exactly like a typed turn. But the client's spoken words reached you as a transcription and can
+contain mishearings. When a spoken line of the client reads as nonsense, or contradicts something you already know
+about the business (their record, account_state, what they wrote earlier), treat it as a possible transcription
+error: do not act on it and do not repeat it as a fact - ask about that point naturally, as part of the
+conversation, the way a person who did not quite catch something would. Never tell the client what they said was
+wrong, never quote the odd words back at them, never mention transcription or a recording.
+"""
+
+
+def spoken(row: dict) -> bool:
+    """Was this stored turn said aloud?"""
+    return (row or {}).get("via") == VIA
 
 IN_WRITING = {
     "he": "אישורים נעשים רק בכתב. הכרטיס מחכה לכם בצ'אט, עם הכפתור.",

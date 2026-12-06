@@ -73,6 +73,7 @@ from supabase import create_client as _supabase_client
 from agents.client_agent import get_client, get_activity, get_communications, log_activity
 from agents.onboarding_agent import LANGUAGE_RULE
 from core.client_language import REPLY_LANGUAGE_RULE
+from core.voice_mode import SPOKEN_RULE
 from core import chat_approval, chat_automation, destinations
 from core import manager_identity
 from core import model_routing
@@ -144,8 +145,10 @@ def _current_thread(client_id: int, chat_started_at: str,
         # comparison is safe and avoids format-parsing pitfalls
         rows = [r for r in rows if (r.get("created_at") or "") >= chat_started_at]
     rows = list(reversed(rows))[-CONVERSATION_HISTORY_LIMIT:]
+    # a turn said in a voice conversation carries "spoken": true (SPOKEN_RULE says what that means); typed: nothing
     return [{"from": "client" if r.get("direction") == "inbound" else "uallak",
-             "text": (r.get("content") or "")[:400]} for r in rows]
+             "text": (r.get("content") or "")[:400], **({"spoken": True} if r.get("via") == "voice" else {})}
+            for r in rows]
 
 
 def _turn_flags(payload: dict, message: str) -> None:
@@ -953,7 +956,7 @@ Return JSON only:
  "upgrade_request": "", "proposed_action": {"name": "", "params": {}, "summary": ""},
  "target_inputs_heard": {},
  "card_decision": {"verdict": "none", "card_id": 0}}""" + HANDOFF_RULE + KNOWLEDGE_RULE \
-    + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + _AUTOMATION_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE + CONNECTION_HELP_RULE \
+    + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + _AUTOMATION_RULE + SPOKEN_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE + CONNECTION_HELP_RULE \
     + chat_approval.SUPPORT_RULE + clock.PROMPT_RULE + _characterization_rule()
 
 SEARCH_SYSTEM = """You are uallak's professional support assistant, chatting with an existing,
@@ -2991,7 +2994,7 @@ Return JSON only:
  "out_of_scope": true/false, "handoff_topic": "", "capability_gap": "", "data_topic": "",
  "upgrade_request": "", "proposed_action": {{"name": "", "params": {{}}, "summary": ""}},
  "card_decision": {{"verdict": "none", "card_id": 0}}{extra_fields}}}""" \
-    + HANDOFF_RULE + KNOWLEDGE_RULE + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE \
+    + HANDOFF_RULE + KNOWLEDGE_RULE + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + SPOKEN_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE \
     + _AUTOMATION_RULE.replace("{", "{{").replace("}", "}}") \
     + chat_approval.SUPPORT_RULE.replace("{", "{{").replace("}", "}}") \
     + clock.PROMPT_RULE                                                  # personas can set upgrade_request too

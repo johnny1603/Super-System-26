@@ -66,6 +66,11 @@ Write short items in the conversation's language (Hebrew by default), each a pla
 - client_preferences: what the client said they like, dislike, want or never want.
 - actions_completed: what was actually done (by the client, the team or the system).
 - open_questions: questions not answered yet, by either side.
+A message with "spoken": true was SAID in a voice conversation with the agent; every other message was typed. It is
+the same conversation: keep what was said aloud exactly as you keep what was typed - a decision, a preference or a
+question that was spoken belongs in this note. A spoken message of the client is a transcription and may contain a
+mishearing: when one reads as nonsense or contradicts the rest, do not record it as a fact - put it in
+open_questions as something to check with the client.
 Carry forward from the earlier note anything still true and still relevant; drop what is done.
 Never invent anything. Never include passwords, keys, tokens or card numbers. Empty list when
 there is nothing.
@@ -211,7 +216,8 @@ def _existing(client_id, channel, day) -> bool:
 
 
 def _window_messages(client_id, channel, start, boundary) -> list:
-    query = (_db().table("client_communications").select("direction,content,created_at")
+    # every column: `via` (how the turn arrived) rides along where the column exists, and nothing breaks where it does not
+    query = (_db().table("client_communications").select("*")
              .eq("client_id", client_id).eq("channel", channel).lt("created_at", boundary))
     if start:
         query = query.gte("created_at", start)
@@ -310,7 +316,8 @@ def summarize(client_id: int, previous: dict, messages: list, pending: list) -> 
         "earlier_note": {k: previous.get(k, []) for k in SUMMARY_KEYS} if previous else {},
         "messages": [{"from": "client" if m.get("direction") == "inbound" else "agent",
                       "at": (m.get("created_at") or "")[:16],
-                      "text": redact(m.get("content") or "")[:MESSAGE_CHARS]} for m in messages],
+                      "text": redact(m.get("content") or "")[:MESSAGE_CHARS],
+                      **({"spoken": True} if m.get("via") == "voice" else {})} for m in messages],
         "cards_waiting_for_client": pending,
     }
     model = TIER_MODELS["simple"]

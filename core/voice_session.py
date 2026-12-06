@@ -274,8 +274,8 @@ def _brain_note(agent: str, line: str, who: str, client_id):
         return
     from agents.client_agent import log_communication
     from agents.support_agent import persona_channel
-    from core import characterization_hold, voice_agents
-    with characterization_hold.passing():
+    from core import characterization_hold, voice_agents, voice_mode
+    with characterization_hold.passing(), voice_mode.on():        # we SPOKE it: stored as a spoken turn
         log_communication(int(client_id), "outbound", persona_channel(voice_agents.persona_of(agent)), line)
 
 

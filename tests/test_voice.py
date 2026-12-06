@@ -545,6 +545,78 @@ class Metered(Base):
             self.assertIn("load_admin_key", _src("scripts", name))
 
 
+class SpokenTurnsAreOnTheRecord(unittest.TestCase):
+    """2026-12-07: a voice conversation is the SAME history as the typed chat, each turn marked with how it arrived."""
+
+    def setUp(self):
+        from agents import client_agent
+        from core import voice_mode
+        self.ca, self.vm, self.rows, self.no_column = client_agent, voice_mode, [], False
+        outer = self
+
+        class Table:
+            def insert(self, row):
+                self.row = dict(row)
+                return self
+
+            def execute(self):
+                if outer.no_column and "via" in self.row:
+                    raise RuntimeError("column via does not exist")
+                outer.rows.append(self.row)
+                return types.SimpleNamespace(data=[self.row])
+
+        self.saved = client_agent._db
+        client_agent._db = lambda: types.SimpleNamespace(table=lambda name: Table())
+        self.addCleanup(lambda: setattr(client_agent, "_db", self.saved))
+
+    def test_both_sides_of_a_spoken_turn_are_marked_and_a_typed_turn_is_written_as_before(self):
+        self.ca.log_communication(27, "inbound", "sms", "typed")
+        with self.vm.on():
+            self.ca.log_communication(27, "inbound", "sms", "said aloud")
+        self.assertEqual(self.rows[0], {"client_id": 27, "direction": "inbound", "channel": "sms", "content": "typed"})
+        self.assertEqual(self.rows[1]["via"], "voice")
+        self.assertEqual(sorted(self.rows[1]), ["channel", "client_id", "content", "direction", "via"])   # text only: no audio
+        turn = _src("core", "api_server.py").split("def _client_chat_turn(")[1].split("\ndef ")[0]
+        self.assertIn('own_row = log_communication(client_id, "inbound", channel, req.message)', turn)   # what the client said
+        self.assertIn('log_communication(client_id, "outbound", channel, result["reply"])', _src("core", "api_server.py"))   # what the agent answered
+        brain = _src("core", "voice_session.py")
+        self.assertIn("with voice_mode.on():\n        return _client_brain(", brain)                    # the chat's own turn, as voice
+        self.assertIn("with characterization_hold.passing(), voice_mode.on():", brain)                  # a fixed line we spoke
+
+    def test_before_the_migration_a_spoken_turn_is_still_kept(self):
+        self.no_column = True
+        with self.vm.on():
+            self.ca.log_communication(27, "inbound", "sms", "said aloud")
+        self.assertEqual(self.rows, [{"client_id": 27, "direction": "inbound", "channel": "sms", "content": "said aloud"}])
+        self.assertIn("add column if not exists via text", _src("migrations", "2026-12-07-spoken-turns.sql"))
+
+    def test_the_agents_see_the_mark_and_are_told_what_it_means(self):
+        agent = _src("agents", "support_agent.py")
+        self.assertIn('**({"spoken": True} if r.get("via") == "voice" else {})', agent)
+        self.assertIn("+ _AUTOMATION_RULE + SPOKEN_RULE +", agent)                           # the manager
+        self.assertIn("+ REPLY_LANGUAGE_RULE + SPOKEN_RULE + STUDIO_RULE +", agent)          # every specialist
+        rule = self.vm.SPOKEN_RULE
+        for words in ("transcription", "mishearings", "do not act on it", "ask about that point naturally",
+                      "never quote the odd words back"):
+            self.assertIn(words, rule)
+        self.assertNotIn("{", rule)                                                         # it joins .format() templates
+
+    def test_the_morning_summary_takes_spoken_turns_like_typed_ones(self):
+        rollover = _src("core", "chat_rollover.py")
+        self.assertIn('**({"spoken": True} if m.get("via") == "voice" else {})', rollover)
+        self.assertIn("keep what was said aloud exactly as you keep what was typed", rollover)
+        candidates = rollover.split("def _candidates(")[1].split("\ndef ")[0]
+        self.assertNotIn("via", candidates)                                                 # a window is a window, however it was filled
+
+    def test_the_window_shows_an_icon_not_a_label_or_another_bubble(self):
+        page = _src("dashboard", "client", "index.html")
+        self.assertIn("entry.created_at || 'none', entry.via === 'voice');", page)
+        mark = page.split("function markSpoken(")[1].split("\n}")[0]
+        self.assertIn("icon.setAttribute('role', 'img')", mark)
+        self.assertNotIn("className = `support-msg", mark)
+        self.assertNotIn(".support-msg[data-spoken]", page)                                 # no styling of the bubble itself
+
+
 class TheWaitBeforeTheFirstSound(Base):
     """2026-12-07: streamed, kept on the client's device, and made ahead ONLY for a client who listens."""
 
