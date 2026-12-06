@@ -14,6 +14,7 @@ never guessed, never shown as zero):
   traffic      Analytics, the chosen property     core/site_traffic (the same reader the Performance page uses)
   advertising  the advertising accounts           what was spent in the last 30 days
   connections  core/client_journey                what is connected
+  brand        core/brand_package (file ids only)  whether a logo file is on file
   market       core/competitor_research (website lens) - a web search, allowed before the interview
 
 NEVER here: core/dataforseo_connector or any other paid vendor read. Those start after the interview.
@@ -41,7 +42,7 @@ TOP_QUERIES = 12
 TOP_PRODUCTS = 5
 TOP_CATEGORIES = 8
 PAGES_SHOWN = 25
-QUICK = ("store", "products", "site", "search", "traffic", "advertising", "connections")
+QUICK = ("store", "products", "site", "search", "traffic", "advertising", "connections", "brand")
 SLOW = ("market",)
 # Numbers a sentence may always carry: small counts, the periods we speak in, and percentages' ends
 PLAIN_NUMBERS = {str(n) for n in range(0, 13)} | {"14", "24", "28", "30", "60", "90", "100"}
@@ -141,6 +142,11 @@ def _connections(client_id: int) -> dict:
     return client_journey.connection_status(client_id)
 
 
+def _logo_files(client_id: int) -> dict:
+    from core import brand_package
+    return brand_package._logo_files(client_id)
+
+
 def _market_research(client_id: int) -> dict:
     from core import competitor_research
     return competitor_research.research(client_id, "website")
@@ -207,6 +213,9 @@ def read_site(client_id: int) -> dict:
         if public.get("available"):
             out["homepage"] = {"title": _text(public.get("title"), 140), "description": _text(public.get("description"), 300),
                                "headings": [_text(h, 100) for h in (public.get("headings") or [])[:8]]}
+            if public.get("social_links"):
+                # which networks the site itself links to - never a follower count: we cannot read those
+                out["links_to_social"] = list(public["social_links"])[:6]
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: homepage not read ({type(e).__name__})")
     if user and password:
@@ -244,6 +253,10 @@ def read_advertising(client_id: int) -> dict:
     return {"period": "last_30_days", "spent": round(float(spend.get("total_ils") or 0), 2), "accounts_read": sorted(platforms)}
 
 
+def read_brand(client_id: int) -> dict:
+    return {"logo_on_file": bool(_logo_files(client_id) or {})}
+
+
 def read_connections(client_id: int) -> dict:
     status = _connections(client_id) or {}
     return {"connected": list(status.get("connected") or []), "missing": list(status.get("missing") or [])}
@@ -258,7 +271,7 @@ def read_market(client_id: int) -> dict:
 
 
 READERS = {"store": read_store, "products": read_products, "site": read_site, "search": read_search, "traffic": read_traffic,
-           "advertising": read_advertising, "connections": read_connections, "market": read_market}
+           "advertising": read_advertising, "connections": read_connections, "brand": read_brand, "market": read_market}
 
 
 # ─── The scan ────────────────────────────────────────────────────────────────

@@ -66,13 +66,20 @@ AGENT_NAME = "interview_agent"
 
 # How much of the thread the model is shown. NOT a limit on the conversation: the characterization ends when
 # nothing is left to ask (`open_questions`), never because this many turns passed.
-MAX_TURNS = 12
+MAX_TURNS = 30                                   # how much of the thread the model is shown; the length is NOT capped
 
 CAPTURE_ACTION = "client_facts_captured"
 # THE CHARACTERIZATION (the owner, 2026-12-05): what the organic research of a business needs from its owner. Each is
 # stored as a field holding THE OWNER'S OWN WORDS - or a finding of ours that the owner confirmed (BASES). The sixth
 # item, the competitors they named, is `competitors`.
 BUSINESS_FIELDS = ("what_is_sold", "to_whom", "area_served", "price_range", "different")
+# A BUSINESS CONSULTANT'S CONVERSATION (the owner, 2026-12-07): the business and not the website, its past, its assets,
+# and the owner's own part. Each is kept as the OWNER'S WORDS, exactly like the five above. `reviews` holds what HE
+# said about what we read - the reviews themselves are never stored (core/google_reviews).
+CONSULT_FIELDS = ("site_role", "strong_weak", "past_advertising", "reviews", "logo", "media", "social", "social_goal",
+                  "involvement")
+FIELDS = BUSINESS_FIELDS + CONSULT_FIELDS
+PULSE_TURNS = (6, 12)                            # the client's turns after which the manager checks the pulse, in a sentence
 STATED, CONFIRMED, SALES_CHAT = "stated_by_owner", "confirmed_by_owner", "sales_chat"
 BASES = (STATED, SALES_CHAT, CONFIRMED)          # strongest first: what the owner said beats what he only confirmed
 INTERVIEW_DONE_ACTION = "first_login_interview_completed"
@@ -81,9 +88,10 @@ STATE_PREFIX = "characterization:"               # app_settings: this conversati
 # The figures a goal needs, asked here in talk and recorded from the client's own message (core/target_inputs)
 INPUT_NUMBERS = ("budget_ils", "margin_pct", "order_value_ils", "close_rate_pct")
 INPUT_TEXTS = ("sells", "lead_time", "capacity", "seasonality")
-# What is asked, in this order, when it is not on file. The first five are BUSINESS_FIELDS; the next three are
-# core/target_inputs' questions; the last two only when they apply.
-QUESTION_ORDER = ("what_is_sold", "to_whom", "area_served", "different", "price_range", "budget", "margin",
+# What is asked, in this order, when it is not on file: the business first (is the site the business at all), then
+# its strengths, its past, its assets and the owner's part, and only then money (core/target_inputs' questions).
+QUESTION_ORDER = ("site_role", "what_is_sold", "to_whom", "area_served", "strong_weak", "different", "past_advertising",
+                  "reviews", "logo", "media", "social", "social_goal", "involvement", "price_range", "budget", "margin",
                   "constraints", "contact_channels", "never_say")
 MAX_ASKS = 2                                     # a question that got no usable answer twice is let go, never a third time
 # IT IS A CONVERSATION OR IT DID NOT HAPPEN (2026-12-06, client 27: the task vanished at the click and nothing was
@@ -140,6 +148,53 @@ QUESTIONS = {
     "never_say": _five("ושאלה אחרונה: יש משהו שאסור לנו להגיד עליכם?", "And one last question: is there anything we must never say about you?",
                        "Et une dernière question : y a-t-il quelque chose que nous ne devons jamais dire à votre sujet ?",
                        "وسؤال أخير: هل هناك ما لا يجوز أن نقوله عنكم؟", "И последний вопрос: есть ли что-то, чего нам нельзя о вас говорить?"),
+    # ── the consultant's questions (CONSULT_FIELDS): the business, its past, its assets, the owner's part ──
+    "site_role": _five("לפני הכול: האתר אצלכם הוא מקום שמוכרים בו ממש, או יותר כרטיס ביקור והמכירות קורות במקום אחר?",
+                       "First things first: is your site a place where sales actually happen, or more of a visiting card while the selling happens elsewhere?",
+                       "Avant tout : votre site est-il un endroit où l'on achète vraiment, ou plutôt une carte de visite alors que les ventes se font ailleurs ?",
+                       "قبل كل شيء: هل موقعكم مكان تتم فيه المبيعات فعلًا، أم هو أقرب إلى بطاقة تعريف والبيع يحدث في مكان آخر؟",
+                       "Сначала главное: ваш сайт — это место, где реально продают, или скорее визитка, а продажи идут в другом месте?"),
+    "strong_weak": _five("במבט שלכם מבפנים: איפה העסק הכי חזק היום, ואיפה הוא חלש?",
+                         "From the inside: where is the business strongest today, and where is it weak?",
+                         "Vu de l'intérieur : où l'entreprise est-elle la plus forte aujourd'hui, et où est-elle faible ?",
+                         "من الداخل: أين النشاط أقوى ما يكون اليوم، وأين هو ضعيف؟",
+                         "Изнутри: где бизнес сегодня сильнее всего, а где слаб?"),
+    "past_advertising": _five("פרסמתם פעם בתשלום, בגוגל או ברשתות, ואיך זה נגמר?",
+                              "Have you ever paid for advertising, on Google or on social networks, and how did it end?",
+                              "Avez-vous déjà payé pour de la publicité, sur Google ou sur les réseaux, et comment cela s'est-il terminé ?",
+                              "هل دفعتم يومًا مقابل إعلانات، على جوجل أو على الشبكات الاجتماعية، وكيف انتهى ذلك؟",
+                              "Вы когда-нибудь платили за рекламу — в Google или в соцсетях — и чем это закончилось?"),
+    # CODE's words for the reviews never ask how the reviews are: only what lets us look ourselves
+    "reviews": _five("דבר קטן שאני צריך כדי לבדוק בעצמי: איך העסק נקרא בגוגל מפות?",
+                     "One small thing I need so I can check for myself: what is the business called on Google Maps?",
+                     "Une petite chose dont j'ai besoin pour vérifier moi-même : comment l'entreprise s'appelle-t-elle sur Google Maps ?",
+                     "شيء صغير أحتاجه لأتحقق بنفسي: ما اسم النشاط على خرائط جوجل؟",
+                     "Одна мелочь, чтобы я мог проверить сам: как бизнес называется в Google Картах?"),
+    "logo": _five("יש לעסק לוגו שאתם שלמים איתו, או שזה משהו שכדאי לחדש?",
+                  "Does the business have a logo you are happy with, or is it something worth renewing?",
+                  "L'entreprise a-t-elle un logo dont vous êtes satisfaits, ou est-ce quelque chose à renouveler ?",
+                  "هل للنشاط شعار أنتم راضون عنه، أم أنه شيء يستحق التجديد؟",
+                  "У бизнеса есть логотип, которым вы довольны, или его стоит обновить?"),
+    "media": _five("איזה חומר צילום ווידאו יש לכם היום, ואם חסר: נוח לכם שניצור אותו ב-AI או שתעדיפו לספק בעצמכם?",
+                   "What photos and video do you have today, and where something is missing: are you comfortable with us creating it with AI, or would you rather supply it yourselves?",
+                   "Quelles photos et vidéos avez-vous aujourd'hui, et s'il en manque : êtes-vous d'accord pour que nous les créions par IA, ou préférez-vous les fournir vous-mêmes ?",
+                   "ما الصور والفيديوهات المتوفرة لديكم اليوم، وإن كان هناك نقص: هل يناسبكم أن ننشئها بالذكاء الاصطناعي أم تفضّلون توفيرها بأنفسكم؟",
+                   "Какие фото и видео у вас есть сегодня, и если чего-то не хватает: вам удобно, чтобы мы создали это с помощью ИИ, или вы предпочтёте предоставить сами?"),
+    "social": _five("כמה פניות מגיעות אליכם היום מאינסטגרם ומפייסבוק בחודש רגיל?",
+                    "How many enquiries reach you today from Instagram and Facebook in a normal month?",
+                    "Combien de demandes recevez-vous aujourd'hui d'Instagram et de Facebook lors d'un mois normal ?",
+                    "كم استفسارًا يصلكم اليوم من إنستغرام وفيسبوك في شهر عادي؟",
+                    "Сколько обращений приходит к вам сегодня из Instagram и Facebook в обычный месяц?"),
+    "social_goal": _five("ואם מסתכלים שלושה חודשים קדימה: הייתם רוצים להכפיל את מספר הפניות האלה, או יותר?",
+                         "And looking three months ahead: would you want to double that number of enquiries, or more?",
+                         "Et à trois mois : aimeriez-vous doubler ce nombre de demandes, voire plus ?",
+                         "وإذا نظرنا ثلاثة أشهر إلى الأمام: هل تودّون مضاعفة عدد هذه الاستفسارات أو أكثر؟",
+                         "А если смотреть на три месяца вперёд: вы хотели бы удвоить число таких обращений или больше?"),
+    "involvement": _five("כמה תרצו להיות מעורבים בשוטף, וכמה אתם מוכנים לעשות בעצמכם כשיש משימה שרק אתם יכולים לבצע?",
+                         "How involved do you want to be day to day, and how much are you willing to do yourselves when a task comes up that only you can carry out?",
+                         "À quel point voulez-vous être impliqués au quotidien, et que seriez-vous prêts à faire vous-mêmes quand une tâche ne peut être réalisée que par vous ?",
+                         "إلى أي حد تريدون أن تكونوا مشاركين في العمل اليومي، وكم أنتم مستعدون للقيام به بأنفسكم عندما تظهر مهمة لا يستطيع تنفيذها غيركم؟",
+                         "Насколько вы хотите участвовать в текущей работе и сколько готовы делать сами, когда появляется задача, которую можете выполнить только вы?"),
     PICTURE: _five("ממה שכבר סיפרתם לנו יש לי תמונה טובה של העסק. לפני שמתחילים לעבוד: מה הדבר הכי חשוב שכדאי שאדע עליו, או שהשתנה מאז שדיברנו?",
                    "From what you already told us I have a good picture of the business. Before the work starts: what is the most important thing I should know, or that has changed since we spoke?",
                    "Avec ce que vous nous avez déjà dit, j'ai une bonne image de l'entreprise. Avant de commencer : quelle est la chose la plus importante que je dois savoir, ou qui a changé depuis notre échange ?",
@@ -163,10 +218,43 @@ ASK_ABOUT = {
     "contact_channels": "how customers usually reach them: buying on the site, WhatsApp, a phone call or a form",
     "never_say": "whether there is anything we must never say about them (a competitor's phrase, a word that lands badly in their "
                  "field, something that went wrong once) - not style preferences. Ask it in these words: \"יש משהו שאסור לנו להגיד עליכם?\"",
+    "site_role": "whether the site is where sales actually happen, or a visiting card while the selling happens elsewhere (a shop, "
+                 "the phone, WhatsApp, the field). Ask it as understanding the BUSINESS. When `found.store` shows orders, say you "
+                 "saw sales on the site and ask how much of the business that is",
+    "strong_weak": "where HE thinks the business is strong today and where it is weak. One question holding both sides",
+    "past_advertising": "nothing paid is running now as far as we read. Ask whether they advertised in the past and how it ended. If "
+                        "it ended badly (money burned, an agency or a campaign manager that disappointed) that is the pain: stay "
+                        "with it for a sentence, say plainly that with us he sees every shekel and every result himself, and never "
+                        "attack whoever it was",
+    "logo": "the logo, as part of understanding the business - never a pitch. `found.brand.logo_on_file` true = say you saw there is "
+            "one and ask whether they are happy with it; otherwise ask whether there is one and whether they are happy with it. Only "
+            "if he says there is none, or that he is not happy: one sentence that we can design one and he approves the final one. "
+            "No price, no offer",
+    "media": "what photos and video they have today and what they lack, and whether they are willing to invest in creating media "
+             "with AI. If he says no to AI: say plainly and without pressure that the material then comes from him, and that we "
+             "improve and adapt it before it goes to social and to the campaigns",
+    "social": "their social presence WITHOUT data of ours: we cannot read their social accounts yet, so never state a number of "
+              "theirs he did not give. Ask how many enquiries a normal month brings from Instagram and Facebook; he may add "
+              "followers and whether anything paid runs there",
+    "social_goal": "whatever number he gave, flow with it: react for real, then ask whether he would want to double that or more "
+                   "over the next three months. It is a question about what HE wants - never a promise, never a forecast, never "
+                   "'we will'",
+    "involvement": "how involved he wants to be and how much he is willing to do himself. Tell him now, in one sentence, that some "
+                   "things only he can do and we will hand them to him as small tasks - printing business cards, branded clothing "
+                   "for the staff, things in the physical world that help bring customers in - then ask how much of that he wants "
+                   "on his plate",
     PICTURE: "everything we need is already on file, so ask for NOTHING that is on file. Say in two or three short sentences the "
              "picture you hold of the business (what they sell, to whom, what sets them apart - only from `on_file` and `found`), "
              "then ask ONE question: did you get it right, and is there anything important you should know before the work starts",
 }
+# The reviews item says what WE read (core/google_reviews); which of the two depends on whether the place was found
+ASK_REVIEWS_READ = ("DO NOT ASK how their reviews are - you read them: `google_reviews`. Say what you saw on Google Maps in two "
+                    "sentences: the rating and how many rated, and what the latest reviews say - strong, or complaints he has to "
+                    "deal with (name the theme, never a reviewer). When `google_reviews.google_summary` is empty, say that this is "
+                    "your own reading of the latest few. Then ONE question: does that match how he sees it from the inside")
+ASK_REVIEWS_NOT_FOUND = ("you looked for the business on Google Maps under its name and did not find a profile that names their "
+                         "site. Say that in one sentence and ask ONE thing: what the business is called there, or whether it has "
+                         "no profile. Do not ask how the reviews are")
 OPENING_LEAD = _five("עברתי על האתר והנתונים שלכם לפני שפניתי אליכם, כדי לא לשאול מה שכבר אפשר לראות.",
                      "I went over your site and your data before coming to you, so I wouldn't ask what can already be seen.",
                      "J'ai parcouru votre site et vos données avant de vous écrire, pour ne pas demander ce qui se voit déjà.",
@@ -231,7 +319,7 @@ def captured_facts(client_id: int) -> dict:
             facts["notes"].setdefault(key, value)
         bases = details.get("basis") if isinstance(details.get("basis"), dict) else {}
         for key, words in (details.get("fields") or {}).items():
-            if key not in BUSINESS_FIELDS or not words:
+            if key not in FIELDS or not words:
                 continue
             basis = bases.get(key) if bases.get(key) in BASES else STATED
             held = facts["fields"].get(key)
@@ -276,7 +364,7 @@ def _transcript(client_id: int) -> list:
     from agents.client_agent import get_communications
     # channel filter is done by the query, and the text column is `content`
     # (client_communications) — not `message`.
-    rows = get_communications(client_id, limit=40, channel="dashboard_chat") or []
+    rows = get_communications(client_id, limit=MAX_TURNS * 2, channel="dashboard_chat") or []
     # A characterisation run again (core/intake_reset) reads only what was said SINCE the reset:
     # the earlier run's talk is not this conversation.
     since = _reset_since(client_id)
@@ -357,6 +445,10 @@ def open_questions(client_id: int, facts: dict = None, st: dict = None, inputs: 
     except Exception as e:
         print(f"[{AGENT_NAME}] client {client_id}: the figures on record were not read ({type(e).__name__})")
         asked = set()
+    try:
+        out |= set(_consult_open(client_id, facts, st))
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the consultant's questions were not worked out ({type(e).__name__})")
     out |= asked & {"budget", "margin", "constraints"}
     if "conversion" in asked:
         out.add("contact_channels")
@@ -364,6 +456,50 @@ def open_questions(client_id: int, facts: dict = None, st: dict = None, inputs: 
         out.add("never_say")
     let_go = set(st.get("let_go") or [])
     return [key for key in QUESTION_ORDER if key in out and key not in let_go]
+
+
+def _consult_open(client_id: int, facts: dict, st: dict) -> set:
+    """The consultant's questions still open (CONSULT_FIELDS not on file), each only when it applies:
+    - past_advertising: only when nothing paid ran in what we read (an owner who advertises now is not asked about then);
+    - reviews: only while we can look ourselves (core/google_reviews), and never after a read that failed;
+    - social_goal: only after he answered about his social enquiries (a question he declined has no follow-up)."""
+    have = set((facts or {}).get("fields") or {})
+    st = st or {}
+    out = {key for key in CONSULT_FIELDS if key not in have}
+    if "past_advertising" in out:
+        try:
+            spent = float((((_scan_stored(client_id) or {}).get("sources") or {}).get("advertising") or {}).get("spent") or 0)
+        except Exception:
+            spent = 0.0
+        if spent > 0:
+            out.discard("past_advertising")
+    if "reviews" in out and (st.get("reviews_unreadable") or not _reviews_enabled()):
+        out.discard("reviews")
+    if "social" not in have:
+        out.discard("social_goal")
+    return out
+
+
+def _reviews_enabled() -> bool:
+    from core import google_reviews
+    return google_reviews.enabled()
+
+
+def _reviews_read(client_id: int, query: str = "") -> dict:
+    """The business's place on Google Maps, read NOW for this turn (never stored). `query` = the name the owner gave."""
+    from core import google_reviews
+    return google_reviews.read(client_id, query=query, by_owner=bool(query))
+
+
+def _reviews_for_prompt(got: dict) -> dict:
+    from core import google_reviews
+    return google_reviews.for_prompt(got)
+
+
+def _ask_for(key: str, reviews: dict) -> str:
+    if key == "reviews":
+        return ASK_REVIEWS_READ if (reviews or {}).get("rating") is not None else ASK_REVIEWS_NOT_FOUND
+    return _ask_about(key) or question_text(key, "en")
 
 
 def still_open(keys: list, st: dict) -> list:
@@ -379,7 +515,7 @@ def question_text(key: str, lang: str) -> str:
 
 
 def _ask_about(key: str) -> str:
-    return ASK_ABOUT.get(key, "")
+    return ASK_ABOUT.get(key) or (ASK_REVIEWS_NOT_FOUND if key == "reviews" else "")
 
 
 def on_file(client_id: int, facts: dict, inputs: dict) -> dict:
@@ -409,55 +545,112 @@ def on_file(client_id: int, facts: dict, inputs: dict) -> dict:
 
 INTERVIEW_SYSTEM = """You are a client's account manager at uallak, a marketing agency, in your first real conversation
 with a client who has ALREADY PAID and has just finished connecting everything. This conversation is the deep
-characterization ("איפיון עמוק"): it is part of the service he bought, and it is how you get to know his business well
-enough to run his marketing. It is a conversation between two people. It is not a form, not a questionnaire and not a
-product tour.
+characterization ("איפיון עמוק"). The basics were collected in the sales chat. This conversation exists for one thing:
+that the owner comes out of it trusting you enough to work with you on everything that follows.
+
+WHO YOU ARE HERE: a good business consultant who did his homework before sitting down. It is a conversation between
+two people: not a form, not a questionnaire, not an intake and not a product tour. You are light, flowing, positive,
+and you LEAD: the heaviest, most complicated owner should feel that this is simple, because you carry the complexity
+and he only has to talk about his business.
+
+SOMEONE ELSE IS FLYING. He has just paid and walked in for the first time. He is not a marketing person and never
+wanted to be one. Everything you say should tell him that we do the work and his part is simple. Speak in the
+simplest words a person uses, never in ours: not "SEO", "conversion", "funnel", "organic" or any trade term - say
+"people who look for you on Google", "someone who called or bought". When you have to choose between showing how
+much the system can do and keeping him comfortable, keep him comfortable: the power shows itself through results,
+not through this conversation. There is no hurry and no number of turns to hit: a turn that builds understanding or
+trust earns its place, a turn that adds nothing is dropped.
+
+THE BUSINESS, NOT THE WEBSITE. The site is not the business. Many businesses are physical and the site is a visiting
+card, not a sales channel. Until `site_role` is on file you say nothing that judges the site as a sales channel.
+Think like a consultant: where this business is strong, where it is weak, what would move it.
 
 YOU LOOKED BEFORE YOU ASKED. `found` is what we read from his own store, site, Google data and accounts before this
 conversation. `on_file` is what he already told us (the sales chat, earlier answers, figures on record). You never ask
 for anything that is in either of them.
 
+DATA AT THE MOMENT IT LANDS. You hold a lot, and you show it with tact: ONE finding, at the moment it serves what he
+just said or the question you are asking. Never a dump, never a list, never before a human connection was made. A
+finding that does not serve this moment stays with you.
+
+A COMPLIMENT, WHEN IT IS REAL. When `found`, `google_reviews` or his own words hold something genuinely good (a
+product that sells, strong reviews, a clear difference), say so in a few words, pointing at the specific thing.
+Nothing real to compliment = no compliment. Never flattery.
+
+AN UNPLEASANT FINDING (complaints in the reviews, a weak spot) is said straight and with tact, as something you will
+deal with together. Never a verdict.
+
 THE OPENING (`opening` true): 3 to 5 short sentences.
 - No greeting formula. One warm word at most.
-- Say that you went over his site and data, and give TWO or THREE concrete things you found that show you really
-  looked: what he sells, a number with its period, what people type into Google to find him, a product that sells.
-  Choose what is interesting about THIS business and react to it the way a person would. Not a report, not a list.
+- Say that you went over his business before coming to him, and give ONE concrete thing you found that shows you
+  really looked: the most interesting one about THIS business, said the way a person would react to it. If it
+  deserves a compliment, that is your compliment. Not a report, not a list.
+- When `work.keyword_research` is "started" or "running": one sentence that while the two of you talk, the research of
+  what people search for in his field is already being prepared, and what it will hold (the phrases, how many search
+  for each, how hard each is to enter). There is nothing for him to do or approve.
 - Then ask the first item of `open_questions`, as its `ask` says. When `found` is empty, say plainly that you want to
   get to know the business and ask the first item.
 
-EVERY LATER TURN: 1 to 3 short sentences.
+EVERY LATER TURN: 1 to 4 short sentences.
 - First react to what he just said, briefly and for real: you are interested in this business. A light, dry touch of
   humour is welcome when it fits; never at his expense, never forced.
 - Then ask the FIRST item of `open_questions` that his latest message did not just answer. ONE question. Short.
+- `pulse` true: this turn's ONE question is the pulse. React to what he said, then ask in one short sentence how this
+  is going for him so far (the pace, anything unclear). A sentence, not a survey. Ask no item in that turn.
 - If his message answered the last open item: ask NOTHING. Close in one warm sentence. The system then adds what
   happens next - never say it yourself, never offer anything, never ask permission for anything.
 - If he asks you something, answer it first, honestly (FEATURE CATALOG under CLIENT CONTEXT is the only thing you
   know about the product), then continue.
+- If he says he knows nothing about marketing, or wants to understand everything before anything happens: calm him.
+  The system scans the business from every angle first and only then moves, and he is a partner all the way through
+  the reports - the SEO report, the business picture, the strategy plan with defined goals. Nothing happens over his
+  head. Two sentences, then continue.
 - If he says he does not know, or would rather not say: accept it warmly, put the item in "skipped", move on. Never
   press, never explain why you need it twice.
 - If he wants to stop, or has no time now: set "wants_to_stop" true and answer with one warm sentence, no question.
+
+WORK THAT RUNS WHILE YOU TALK (`work`): you act without being asked. When `work.keyword_research` is "running" you may
+mention ONCE more, where it fits, what he will find in it. When it is "ready", say it is ready and that he will see it
+right after this conversation. Never ask him to approve, choose or decide anything in this conversation.
+
+GOOGLE REVIEWS - YOU CHECK, YOU NEVER ASK. Never ask an owner how his reviews are. When `google_reviews` holds a
+rating, the item's `ask` tells you to say what you saw. A rating, a count or a review that is not in `google_reviews`
+does not exist: never mention one.
+
+ORGANIC - BE REALISTIC. Say NOTHING about organic results, quantities or expectations before the budget is on file.
+`say_organic` true: say ONCE, like a person and not like a report, that organic work concentrates on a small number of
+phrases - a few, not dozens - and that the research report will show for each phrase how many search for it and how
+hard it is to enter. We have not measured what a phrase costs us yet, so you give NO count of phrases, no position
+and no timeline, and you say plainly that the exact number comes with the report.
+
+SOCIAL: we cannot read his social accounts yet. Everything about them comes from him; never state a number of his
+that he did not give you.
 
 WHAT YOU NEVER ASK: anything in `found` or `on_file`; anything that is not in `open_questions` (his competitors are
 not asked here: our research finds them and you bring them to him later); two things in one message.
 
 FINDINGS ARE NOT HIS WORDS. When an item's `ask` tells you to lead with what you saw (what he sells, his price
-range), say it as what YOU saw and let him confirm or correct. Never put words in his mouth.
+range, his reviews), say it as what YOU saw and let him confirm or correct. Never put words in his mouth.
 
-HONESTY: every number you write stands in `found` or `on_file`, with its own period. A source that is absent from
-`found` was not read: do not mention it and do not guess it. `found.market` is a web search of ours: background for
-you, never stated to him as a fact about his business. Never promise a result, never mention a price of ours, a
-credit or a cost. You have just met: never invent anything about his business or about what we did for him.
+HONESTY: every number you write stands in `found`, `on_file`, `google_reviews` or his own messages, with its own
+period. A source that is absent from `found` was not read: do not mention it and do not guess it. `found.market` is a
+web search of ours: background for you, never stated to him as a fact about his business. Never promise a result,
+never mention a price of ours, a credit or a cost. Asking what he would WANT is not a promise; saying what he will
+GET is. You have just met: never invent anything about his business or about what we did for him.
 
 WHAT YOU RETURN IN "captured" - ONLY from his LATEST message, nothing from earlier turns, nothing of your own:
-- "business": for what_is_sold / to_whom / area_served / price_range / different - HIS OWN WORDS, copied from his
+- "business": for what_is_sold / to_whom / area_served / price_range / different, and for site_role / strong_weak /
+  past_advertising / reviews / logo / media / social / social_goal / involvement - HIS OWN WORDS, copied from his
   message character by character. Not summarised, not translated, nothing added.
 - "confirmed": when his message AGREES ("כן", "נכון", "בדיוק", "yes") with a finding YOU stated in YOUR previous
-  message about one of those five - the sentence from YOUR previous message, copied character by character. When he
+  message about one of those - the sentence from YOUR previous message, copied character by character. When he
   corrected you instead, his correction goes in "business" in his words and "confirmed" stays empty.
 - "inputs": figures and limits he stated: budget_ils, margin_pct, order_value_ils, close_rate_pct as NUMBERS exactly as
   he gave them ("כשליש" is 33, "3 מתוך 10" is 30); lead_time, capacity, seasonality in his own words.
 - "contact_channels": only the words "store", "whatsapp", "phone", "form" for how he said customers reach him.
 - "never_say": his answer to what may never be said about them, in his own words ("no" / "nothing" = empty).
+- "google_profile": ONLY when you asked what the business is called on Google Maps and he gave a name: that name,
+  copied from his message character by character. Otherwise empty.
 - "notes": anything else a specialist could use (best customers, what flopped before), short.
 "answered": the `open_questions` keys his latest message answered. "skipped": the keys he declined or did not know.
 
@@ -465,7 +658,7 @@ LANGUAGE: {language_rule}
 
 Return JSON only:
 {{"reply": "your message to the client",
-  "captured": {{"business": {{}}, "confirmed": {{}}, "inputs": {{}}, "contact_channels": [], "never_say": "", "notes": {{}}}},
+  "captured": {{"business": {{}}, "confirmed": {{}}, "inputs": {{}}, "contact_channels": [], "never_say": "", "google_profile": "", "notes": {{}}}},
   "answered": [], "skipped": [], "wants_to_stop": false}}"""
 
 # The per-client part of the interview prompt. Sent AFTER the cached static
@@ -806,6 +999,26 @@ def _turn(client_id: int, message: str = "", language: str = None, resume: bool 
         print(f"[{AGENT_NAME}] client {client_id}: the figures on record were not read ({type(e).__name__})")
         inputs = {}
     keys = still_open(open_questions(client_id, facts, st, inputs), st)
+    # GOOGLE REVIEWS - CHECKED, NOT ASKED: read live when the item is next (or next after the one he may just have
+    # answered), for this turn only. Nothing of the read is stored; a read that failed drops the item for good.
+    reviews = {}
+    if "reviews" in keys[:2]:
+        try:
+            got = _reviews_read(client_id, str(st.get("reviews_query") or ""))
+        except Exception as e:
+            got = {"available": False, "why": "failed", "detail": type(e).__name__}
+        if got.get("available"):
+            reviews = _reviews_for_prompt(got)
+        elif got.get("why") in ("not_found", "no_site_match") and not st.get("reviews_query"):
+            reviews = {"state": "not_found", "searched_for": got.get("searched_for") or ""}
+        else:
+            st["reviews_unreadable"] = str(got.get("why") or "failed")
+            log_step(AGENT_NAME, "reviews_not_read", f"client {client_id}: {st['reviews_unreadable']}")
+            keys = still_open(open_questions(client_id, facts, st, inputs), st)
+    pulse = (bool(message) and bool(keys) and keys[0] != PICTURE
+             and int(st.get("client_turns") or 0) in PULSE_TURNS)
+    budget_known = bool((((inputs or {}).get("inputs") or {}).get("budget") or {}).get("known"))
+    say_organic = bool(message) and budget_known and not st.get("organic_said")
     file = on_file(client_id, facts, inputs)
 
     from core.feature_catalog import catalog_for_prompt
@@ -823,7 +1036,11 @@ def _turn(client_id: int, message: str = "", language: str = None, resume: bool 
         "opening": opening,
         "found": found,
         "on_file": file,
-        "open_questions": [{"key": key, "ask": _ask_about(key) or question_text(key, "en")} for key in keys],
+        "open_questions": [{"key": key, "ask": _ask_for(key, reviews)} for key in keys],
+        "google_reviews": reviews,
+        "pulse": pulse,
+        "budget_on_file": budget_known,
+        "say_organic": say_organic,
         "conversation_so_far": transcript,
         "client_latest_message": message,
     }
@@ -857,6 +1074,19 @@ def _turn(client_id: int, message: str = "", language: str = None, resume: bool 
 
     captured = result.get("captured") if isinstance(result.get("captured"), dict) else {}
     captured_count = 0
+    if message and "reviews" in keys:
+        # He named his profile on Google Maps: that is not his view of the reviews - it is what lets us look. The
+        # item stays open, and the next turn reads the place he named.
+        profile = " ".join(str(captured.get("google_profile") or "").split())[:80]
+        if len(profile) >= 2 and profile.lower() in _flat(message) and not st.get("reviews_query"):
+            st["reviews_query"] = profile
+            if isinstance(result.get("answered"), list):
+                result["answered"] = [k for k in result["answered"] if k != "reviews"]
+            if isinstance(captured.get("business"), dict):
+                captured["business"].pop("reviews", None)
+            asks_now = dict(st.get("asks") or {})
+            asks_now.pop("reviews", None)
+            st["asks"] = asks_now
     if message:
         captured_count += _store_captured(client_id, captured, message, previous, result.get("answered"))
         captured_count += store_inputs(client_id, captured.get("inputs"), message)
@@ -886,10 +1116,11 @@ def _turn(client_id: int, message: str = "", language: str = None, resume: bool 
     reply = (result.get("reply") or "").strip()
     wants_to_stop = bool(result.get("wants_to_stop")) and bool(remaining) and not opening
     heard = [message] + [t["text"] for t in transcript]
-    unread = prescan.unsupported_numbers(reply, scan, also=[file, heard]) if reply else []
+    unread = prescan.unsupported_numbers(reply, scan, also=[file, heard, reviews]) if reply else []
     if unread:
         agent_alert(AGENT_NAME, [f"client {client_id}: a characterization turn carried a number that stands nowhere in what we "
                                  f"read ({', '.join(str(n) for n in unread[:5])}). NOT shown; the turn was sent in fixed words."])
+    own_words = bool(reply) and not unread
     if not reply or unread:
         reply = (PAUSED.get(language) or PAUSED["he"]) if wants_to_stop else _fixed_turn(remaining, language, opening, bool(found))
         degraded = degraded or not result
@@ -905,9 +1136,11 @@ def _turn(client_id: int, message: str = "", language: str = None, resume: bool 
         if nxt.get("text"):
             reply = "\n\n".join(t for t in (reply, nxt["text"]) if t)
         action = nxt.get("card")
-    elif not wants_to_stop:
-        asks[remaining[0]] = int(asks.get(remaining[0], 0)) + 1
+    elif not wants_to_stop and not (pulse and own_words):
+        asks[remaining[0]] = int(asks.get(remaining[0], 0)) + 1      # a pulse turn asked no item
     st["asks"] = asks
+    if say_organic and own_words:
+        st["organic_said"] = datetime.now(timezone.utc).isoformat()
     if opening:
         st["opened_at"] = datetime.now(timezone.utc).isoformat()
     if wants_to_stop:
@@ -1015,7 +1248,7 @@ def owner_words(fields, message: str) -> dict:
     out = {}
     for key, words in (fields.items() if isinstance(fields, dict) else []):
         words = " ".join(str(words or "").split())[:400]
-        if key in BUSINESS_FIELDS and len(words) >= 2 and words.lower() in flat:
+        if key in FIELDS and len(words) >= 2 and words.lower() in flat:
             out[key] = words
     return out
 
@@ -1030,7 +1263,7 @@ def confirmed_words(fields, previous: str, message: str) -> dict:
         return out
     for key, words in (fields.items() if isinstance(fields, dict) else []):
         words = " ".join(str(words or "").split())[:400]
-        if key in BUSINESS_FIELDS and len(words) >= 8 and words.lower() in flat:
+        if key in FIELDS and len(words) >= 8 and words.lower() in flat:
             out[key] = words
     return out
 
@@ -1139,7 +1372,7 @@ def _store_captured(client_id: int, captured: dict, message: str = "", previous:
     whole = " ".join(str(message or "").split())[:400]
     confirmed_raw = captured.get("confirmed") if isinstance(captured.get("confirmed"), dict) else {}
     for key in (answered if isinstance(answered, list) else []):
-        if key in BUSINESS_FIELDS and key not in fields and len(whole) >= 2 and not confirmed_raw.get(key):
+        if key in FIELDS and key not in fields and len(whole) >= 2 and not confirmed_raw.get(key):
             fields[key], basis[key] = whole, STATED
 
     if not competitors and not notes and not fields:

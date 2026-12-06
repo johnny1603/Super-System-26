@@ -341,7 +341,7 @@ class TheInterview(unittest.TestCase):
         client_agent.get_communications = lambda cid, limit=40, channel=None: rows
         try:
             self.ia._reset_since = lambda cid: ""
-            self.assertEqual(len(self.ia._transcript(27)), self.ia.MAX_TURNS * 2)     # an old client: the limit is already full
+            self.assertEqual(len(self.ia._transcript(27)), min(len(rows), self.ia.MAX_TURNS * 2))     # an old client: everything read is his
             self.ia._reset_since = lambda cid: "2026-11-29T00:00:00+00:00"
             self.assertEqual([t["text"] for t in self.ia._transcript(27)], ["m29", "m30"])
         finally:

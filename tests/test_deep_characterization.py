@@ -9,6 +9,7 @@
 
     python tests/test_deep_characterization.py
 """
+import json
 import os
 import sys
 import types
@@ -32,6 +33,7 @@ from agents import interview_agent as ia                 # noqa: E402
 from core import prescan, target_inputs as ti            # noqa: E402
 
 LANGS = ("he", "en", "fr", "ar", "ru")
+REAL_CONSULT = ia._consult_open              # Conversation replaces it: the older tests are about the older questions
 SCAN = {"at": datetime.now(timezone.utc).isoformat(), "full": True, "failed": [],
         "sources": {"store": {"orders_30d": 14, "revenue_30d": 5270},
                     "products": {"count": 86, "price_from": 289, "price_to": 640, "categories": ["נעליים בעיצוב אישי"]},
@@ -59,7 +61,7 @@ class Conversation(unittest.TestCase):
     TI = ("_read", "_write", "_forecast_budget", "_brief_text", "_conversion", "_leads_30", "_sales_30", "_ad_spend_30",
           "_ignore_brief", "_sales_answers")
     IA = ("_db", "_log_activity", "is_completed", "_setting_read", "_setting_write", "_scan_now", "_scan_stored", "_knowledge",
-          "_sales_answers", "_never_say_set", "_store_never_say", "_what_happens_next", "agent_alert")
+          "_sales_answers", "_never_say_set", "_store_never_say", "_what_happens_next", "agent_alert", "_consult_open")
 
     def setUp(self):
         import agents.client_agent as ca
@@ -103,6 +105,7 @@ class Conversation(unittest.TestCase):
         ia._never_say_set = lambda cid: self.never_say
         ia._store_never_say = lambda cid, captured: 0
         ia._what_happens_next = lambda cid, lang: {"text": "NEXT STEP", "card": {"id": 5, "action": "agree_quarter_goals"}}
+        ia._consult_open = lambda cid, facts, st: set()                    # the consultant's questions: class TheConsultant
         ia.agent_alert = lambda agent, lines: self.alerts.extend(lines)
 
         ca.get_client = lambda cid: {"id": cid, "name": "דן", "business_name": "Shin Sekai"}
@@ -286,7 +289,7 @@ class TheConversation(Conversation):
 
     def test_it_ends_when_nothing_is_left_to_ask_not_at_a_number_of_turns(self):
         self.turn(says="פתיחה. מה אתם מוכרים?")
-        for n in range(ia.MAX_TURNS + 3):                                  # many turns that answer nothing
+        for n in range(15):                                                # many turns that answer nothing
             out = self.turn("סתם שאלה " + str(n), says="תשובה. ומה אתם מוכרים?")
         self.assertFalse(any(r["action"] == ia.INTERVIEW_DONE_ACTION for r in self.logged))
         self.assertFalse(out["characterised"])
@@ -337,6 +340,145 @@ class TheConversation(Conversation):
         self.assertEqual(self.conversion, {"types": ["whatsapp_click", "store_sales"], "confirmed": True})
         self.assertEqual(ia._store_channels(27, ["phone"]), 0)             # already his choice: never overwritten here
         self.assertEqual(ia._store_channels(27, []), 0)
+
+
+class TheConsultant(Conversation):
+    """2026-12-07: the conversation of a business consultant - the business before the website, the reviews CHECKED and
+    never asked for, the pulse in a sentence, nothing about organic before the budget."""
+
+    def setUp(self):
+        super().setUp()
+        self.saved += [(ia, n, getattr(ia, n)) for n in ("_reviews_enabled", "_reviews_read", "safe_claude_json_call")]
+        ia._consult_open = REAL_CONSULT
+        self.reviews = {"available": True, "rating": 4.7, "ratings_count": 132, "google_summary": "", "address": "1 Herzl St",
+                        "reviews": [{"stars": 5, "when": "a week ago", "text": "משלוח מהיר ושירות מעולה", "author": "Dana L"},
+                                    {"stars": 2, "when": "a month ago", "text": "החבילה איחרה", "author": "Avi K"}]}
+        self.read_with, self.payloads = [], []
+        ia._reviews_enabled = lambda: True
+        ia._reviews_read = lambda cid, query="": self.read_with.append(query) or dict(self.reviews)
+        ia.safe_claude_json_call = lambda system, user, **k: self.payloads.append(json.loads(user)) or self.reply
+
+    def _model(self, role, call, **kw):
+        self.asked.append(kw.get("message"))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return call("model", True)
+
+    def _on_file(self, *keys):
+        for key in keys:
+            ia.store_fields(27, {key: "תשובה על " + key}, "תשובה על " + key)
+
+    def test_the_business_comes_before_the_website_and_the_money(self):
+        self.never_say, self.conversion = False, {"types": ["form_submit"], "confirmed": False}
+        order = ia.open_questions(27)
+        self.assertEqual(order[0], "site_role")                            # is the site the business at all
+        self.assertLess(order.index("strong_weak"), order.index("budget"))
+        self.assertLess(order.index("involvement"), order.index("price_range"))
+        self.assertNotIn("social_goal", order)                             # only after he said what social brings today
+        self._on_file("social")
+        self.assertIn("social_goal", ia.open_questions(27))
+        self.assertEqual(set(ia.FIELDS), set(ia.BUSINESS_FIELDS) | set(ia.CONSULT_FIELDS))
+
+    def test_an_owner_who_advertises_now_is_not_asked_about_then(self):
+        self.assertIn("past_advertising", ia.open_questions(27))
+        self.scan = {**SCAN, "sources": {**SCAN["sources"], "advertising": {"spent": 1840.0, "period": "last_30_days"}}}
+        self.assertNotIn("past_advertising", ia.open_questions(27))
+
+    def test_the_reviews_are_read_and_said_never_asked_and_never_stored(self):
+        self._on_file("site_role", "what_is_sold", "to_whom", "area_served", "strong_weak", "different", "past_advertising")
+        out = self.turn(says="עברתי על העסק. בגוגל מפות ראיתי 4.7 מ-132 מדרגים, ובביקורות האחרונות מדברים על משלוח מהיר. זה תואם את מה שאתם רואים?")
+        self.assertIn("4.7", out["reply"])                                 # a number we READ is shown
+        sent = self.payloads[-1]
+        self.assertEqual((sent["google_reviews"]["rating"], sent["google_reviews"]["ratings_count"]), (4.7, 132))
+        self.assertEqual(sent["open_questions"][0], {"key": "reviews", "ask": ia.ASK_REVIEWS_READ})
+        text = json.dumps(sent, ensure_ascii=False)
+        self.assertNotIn("Dana", text)
+        self.assertNotIn("Herzl", text)
+        kept = json.dumps([self.logged, {k: v for k, v in self.settings.items()}], ensure_ascii=False, default=str)
+        for word in ("132", "משלוח מהיר ושירות", "החבילה איחרה"):
+            self.assertNotIn(word, kept)                                   # nothing of the read is stored by us
+        self.turn("כן, ועל האיחורים אנחנו עובדים", says="יפה. יש לעסק לוגו?", answered=["reviews"])
+        self.assertEqual(ia.captured_facts(27)["fields"]["reviews"]["words"], "כן, ועל האיחורים אנחנו עובדים")   # HIS words
+        self.assertNotIn("reviews", ia.open_questions(27))
+        for lang in LANGS:                                                 # code's own words never ask how the reviews are
+            self.assertNotRegex(ia.QUESTIONS["reviews"][lang], r"מרגישים|חושבים|feel|think|pensez|شعور|относитесь")
+
+    def test_a_place_we_did_not_find_is_asked_for_by_name_then_read(self):
+        self._on_file("site_role", "what_is_sold", "to_whom", "area_served", "strong_weak", "different", "past_advertising")
+        found, self.reviews = self.reviews, {"available": False, "why": "no_site_match", "searched_for": "Shin Sekai"}
+        self.turn(says="חיפשתי אתכם בגוגל מפות ולא מצאתי פרופיל שמצביע על האתר. איך העסק נקרא שם?")
+        self.assertEqual(self.payloads[-1]["open_questions"][0]["ask"], ia.ASK_REVIEWS_NOT_FOUND)
+        self.assertEqual(self.payloads[-1]["google_reviews"], {"state": "not_found", "searched_for": "Shin Sekai"})
+        self.reviews = found
+        self.turn("שין סקאי נעליים תל אביב", says="תודה, בודק.", captured={"google_profile": "שין סקאי נעליים תל אביב"}, answered=["reviews"])
+        self.assertEqual(self.state()["reviews_query"], "שין סקאי נעליים תל אביב")
+        self.assertIn("reviews", ia.open_questions(27, st=self.state()))    # a name is not his view: the item stays open
+        self.turn("אוקיי", says="מצאתי: 4.7 מ-132 מדרגים. תואם?")
+        self.assertEqual(self.read_with[-1], "שין סקאי נעליים תל אביב")
+        self.assertEqual(self.payloads[-1]["google_reviews"]["rating"], 4.7)
+
+    def test_a_read_that_failed_drops_the_item_and_asks_nothing_about_reviews(self):
+        self._on_file("site_role", "what_is_sold", "to_whom", "area_served", "strong_weak", "different", "past_advertising")
+        self.reviews = {"available": False, "why": "failed"}
+        self.turn(says="עברתי על העסק. יש לכם לוגו שאתם שלמים איתו?")
+        self.assertEqual(self.state()["reviews_unreadable"], "failed")
+        self.assertEqual(self.payloads[-1]["open_questions"][0]["key"], "logo")
+        self.assertEqual(self.payloads[-1]["google_reviews"], {})
+        ia._reviews_enabled = lambda: False                                # and with no key at all the item never exists
+        self.settings.clear()
+        self.assertNotIn("reviews", ia.open_questions(27))
+
+    def test_the_pulse_is_one_sentence_and_costs_no_question(self):
+        self.turn(says="פתיחה. האתר מוכר או כרטיס ביקור?")
+        for n in range(1, 7):
+            before = dict(self.state().get("asks") or {})
+            self.turn(f"הודעה {n}", says="תגובה. ושאלה?")
+            self.assertEqual(self.payloads[-1]["pulse"], n == ia.PULSE_TURNS[0], n)
+        self.assertEqual(self.state()["asks"], before)                     # the pulse turn asked no item
+
+    def test_nothing_about_organic_before_the_budget_and_once_after(self):
+        self.turn(says="פתיחה. האתר מוכר?")
+        self.turn("האתר מוכר", says="טוב. מה התקציב?")
+        self.assertEqual((self.payloads[-1]["budget_on_file"], self.payloads[-1]["say_organic"]), (False, False))
+        self.turn("בערך 1500 בחודש", says="ברור.", captured={"inputs": {"budget_ils": 1500}}, answered=["budget"])
+        self.turn("כן", says="עם תקציב כזה עובדים על מעט ביטויים, לא עשרות. המספר המדויק יגיע עם הדוח.")
+        self.assertEqual((self.payloads[-1]["budget_on_file"], self.payloads[-1]["say_organic"]), (True, True))
+        self.turn("הבנתי", says="מעולה.")
+        self.assertFalse(self.payloads[-1]["say_organic"])                 # said once
+
+    def test_what_the_consultant_is_told(self):
+        prompt = " ".join(ia.INTERVIEW_SYSTEM.split())
+        for rule in ("SOMEONE ELSE IS FLYING", "keep him comfortable", "simplest words a person uses, never in ours",
+                     "no number of turns to hit", "THE BUSINESS, NOT THE WEBSITE", "DATA AT THE MOMENT IT LANDS", "A COMPLIMENT, WHEN IT IS REAL",
+                     "Nothing real to compliment = no compliment", "YOU CHECK, YOU NEVER ASK", "Never ask an owner how his reviews are",
+                     "Say NOTHING about organic results, quantities or expectations before the budget is on file",
+                     "you give NO count of phrases, no position and no timeline", "we cannot read his social accounts yet",
+                     "Never ask him to approve, choose or decide anything in this conversation",
+                     "Asking what he would WANT is not a promise", "he is a partner all the way through the reports"):
+            self.assertIn(rule, prompt, rule)
+        for key in ia.CONSULT_FIELDS:
+            self.assertIn(key, prompt, key)
+            if key != "reviews":
+                self.assertTrue(ia.ASK_ABOUT[key], key)
+        self.assertIn("printing business cards, branded clothing", ia.ASK_ABOUT["involvement"])
+        self.assertIn("never a pitch", ia.ASK_ABOUT["logo"])
+        self.assertIn("the material then comes from him", ia.ASK_ABOUT["media"])
+        self.assertIn("never a promise", ia.ASK_ABOUT["social_goal"])
+
+    def test_the_scan_knows_if_there_is_a_logo_and_which_networks_the_site_links_to(self):
+        saved = {n: getattr(prescan, n) for n in ("_logo_files", "_site_connection", "_site_public", "_site_content")}
+        try:
+            prescan._logo_files = lambda cid: {"color": "file-1"}
+            self.assertEqual(prescan.read_brand(27), {"logo_on_file": True})
+            prescan._logo_files = lambda cid: {}
+            self.assertEqual(prescan.read_brand(27), {"logo_on_file": False})
+            prescan._site_connection = lambda cid: ("https://shin-sekai.co.il", "", "")
+            prescan._site_public = lambda site: {"available": True, "title": "Shin Sekai", "social_links": ["instagram", "facebook"]}
+            self.assertEqual(prescan.read_site(27)["links_to_social"], ["instagram", "facebook"])
+            self.assertIn("brand", prescan.QUICK)
+        finally:
+            for name, value in saved.items():
+                setattr(prescan, name, value)
 
 
 class FiguresFromHisOwnMessage(Conversation):

@@ -212,6 +212,13 @@ def public_page_summary(site_url: str) -> dict:
         if text and text not in cleaned:
             cleaned.append(text[:120])
     summary["headings"] = cleaned[:15]
+    # which social networks the homepage links to (names only; what is behind the link is never read here)
+    networks = []
+    for network in re.findall(r'href=["\']https?://(?:www\.|m\.)?(instagram|facebook|tiktok|youtube|linkedin)\.com/', html, re.I):
+        if network.lower() not in networks:
+            networks.append(network.lower())
+    if networks:
+        summary["social_links"] = networks
     return summary
 
 
