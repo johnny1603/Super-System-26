@@ -512,7 +512,7 @@ body {
   display: flex; gap: 12px; align-items: flex-end; pointer-events: none; }
 /* Size: the client's own, per window (--cw-w / --cw-h, set by the resize
    handles and kept per client). The phone layout below ignores them. */
-.chat-window { width: var(--cw-w, 322px); height: var(--cw-h, 468px); background: var(--panel);
+.chat-window { width: var(--cw-w, 470px); height: var(--cw-h, 500px); background: var(--panel);
   border: 1px solid var(--border); border-radius: 18px; display: flex; flex-direction: column;
   overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.5); pointer-events: auto;
   animation: greetIn 0.2s ease; position: relative; }
@@ -521,6 +521,37 @@ body {
    .cw-figure (built with the window) shows. No node is added, moved or
    removed on minimise/restore — the CLAUDE.md re-parenting trap. */
 .cw-figure { display: none; }
+/* THE AGENT, STANDING IN THE WINDOW: a whole person on the LEFT of the panel, the conversation beside him. The strip's
+   width follows the window (wirePersonLayout): full from 440px, slim from 330px, and below that the round portrait
+   in the header comes back - the text is never squeezed for the picture. No node moves; it is all classes. */
+.cw-person { display: none; position: absolute; top: 0; bottom: 0; left: 0; width: var(--cw-person, 0px); overflow: hidden;
+  border-right: 1px solid var(--border); pointer-events: none;
+  background: radial-gradient(ellipse at 50% 76%, rgba(255,255,255,0.17), rgba(255,255,255,0.05) 55%, transparent 76%); }
+.chat-window.person-full { --cw-person: 150px; }
+.chat-window.person-slim { --cw-person: 96px; }
+.chat-window.person-full:not(.minimized), .chat-window.person-slim:not(.minimized) { padding-left: var(--cw-person); }
+.chat-window.person-full .cw-person, .chat-window.person-slim .cw-person { display: block; }
+.chat-window.person-full .cw-ava, .chat-window.person-slim .cw-ava { display: none; }
+.cw-person-body { position: absolute; left: 7px; right: 7px; bottom: 12px; z-index: 1; display: block; transform-origin: 50% 100%;
+  filter: drop-shadow(0 6px 10px rgba(0,0,0,0.45)); }
+.cw-person .agent-figure, .cw-person .agent-figure picture { height: auto; }
+.cw-person .agent-figure img { width: 100%; height: auto; max-height: calc(var(--cw-h, 500px) - 40px); object-fit: contain; object-position: 50% 100%; }
+.cw-person-floor { position: absolute; left: 18%; right: 18%; bottom: 7px; height: 10px; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0,0,0,0.55), transparent); }
+/* SPEAKING OUT LOUD (a voice conversation, or a message being read aloud): the sound bars above his head and a slight
+   movement. It says "he is talking" - it is not lip-sync, and it does not pretend to be. */
+.cw-person-waves { position: absolute; left: 0; right: 0; bottom: calc(18px + (var(--cw-person) - 14px) * 1.82); display: none;
+  justify-content: center; align-items: flex-end; gap: 3px; height: 16px; z-index: 2; }
+.cw-person-waves i { display: block; width: 4px; height: 8px; border-radius: 2px; background: var(--accent); }
+.chat-window.cw-speaking .cw-person-waves { display: flex; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-window.cw-speaking .cw-person-body { animation: personTalk 1.2s ease-in-out infinite; }
+  .chat-window.cw-speaking .cw-person-waves i { animation: personWave 0.7s ease-in-out infinite; }
+  .chat-window.cw-speaking .cw-person-waves i:nth-child(2) { animation-delay: 0.15s; }
+  .chat-window.cw-speaking .cw-person-waves i:nth-child(3) { animation-delay: 0.3s; }
+}
+@keyframes personTalk { 0%, 100% { transform: none; } 50% { transform: translateY(-2px) scale(1.012); } }
+@keyframes personWave { 0%, 100% { height: 5px; } 50% { height: 16px; } }
 /* Dragging a window to reorder the row (header or figure; desktop only) */
 @media (min-width: 641px) { .cw-head { cursor: grab; } .cw-head .cw-btn { cursor: pointer; } }
 .chat-window.reordering { opacity: 0.85; cursor: grabbing; }
@@ -857,6 +888,8 @@ body {
   .chat-window { position: fixed; left: 8px; right: 8px; bottom: 80px; width: auto; height: 70vh; }
   .chat-window.minimized { position: relative; left: auto; right: auto; bottom: auto; flex: 0 0 auto; }
   .cw-figure-stage { height: 68px; }
+  /* phone: the window is the screen's width, so the person stands in a narrow strip and the text keeps the rest */
+  .chat-window.person-full, .chat-window.person-slim { --cw-person: 78px; }
   .cw-figure-name { display: none; }
   .cw-figure-close { width: 20px; height: 20px; font-size: 10px; inset-inline-end: -10px; }
   .cw-resize { display: none; }   /* phone: the fixed near-full-screen window, never resized */
@@ -7292,6 +7325,13 @@ function buildWindow(id) {
   };
   fig.querySelector('[data-act="figclose"]').onclick = (e) => { e.stopPropagation(); closeAgentWindow(id); };
   root.appendChild(fig);
+  // The agent standing IN the open window, on its left (CSS shows him by the window's width: wirePersonLayout)
+  const person = document.createElement('div');
+  person.className = 'cw-person'; person.setAttribute('aria-hidden', 'true');
+  person.innerHTML = `<span class="cw-person-body" data-role="person">${figureHtml(p.face, p.initial)}</span>`
+    + '<span class="cw-person-floor"></span><span class="cw-person-waves"><i></i><i></i><i></i></span>';
+  root.appendChild(person);
+  if (typeof wirePersonLayout === 'function') wirePersonLayout(root);
   root.addEventListener('mousedown', () => focusWindow(id));
   wireWindowClickFocus(id, root);
   wireWindowReorder(id, root);
@@ -7315,6 +7355,20 @@ function chatWindowMax() {
 }
 function isPhoneChatLayout() {
   return Boolean(window.matchMedia && window.matchMedia('(max-width: 640px)').matches);
+}
+// How much of the agent the window can afford: a whole person from PERSON_FULL px, a slim strip from PERSON_SLIM px,
+// below that only the round portrait in the header. Follows the client's own resizing; classes only.
+const PERSON_FULL = 440, PERSON_SLIM = 330;
+function personLayout(width) { return width >= PERSON_FULL ? 'person-full' : width >= PERSON_SLIM ? 'person-slim' : ''; }
+function wirePersonLayout(root) {
+  const fit = () => {
+    if (root.classList.contains('minimized')) return;
+    const fits = personLayout(root.offsetWidth || PERSON_FULL);
+    root.classList.toggle('person-full', fits === 'person-full');
+    root.classList.toggle('person-slim', fits === 'person-slim');
+  };
+  fit();
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(root);
 }
 function windowSizeKey(id) {
   return chatData.clientId ? `uallak_cw_size_${chatData.clientId}_${id}` : '';
@@ -7827,10 +7881,11 @@ async function toggleVoiceCall(id, b, label) {
   const errors = { mic: 'vc_mic', ERR_VOICE_DAILY_CAP: 'vc_cap', ERR_VOICE_NOT_NOW: 'vc_not_now' };
   await V.start({
     persona: id,
-    onState: s => { note.textContent = uallakI18n.t(s === 'speaking' ? 'vc_speaking' : 'vc_listening'); label(); b.disabled = false; },
+    onState: s => { note.textContent = uallakI18n.t(s === 'speaking' ? 'vc_speaking' : 'vc_listening'); label(); b.disabled = false;
+                    w.root.classList.toggle('cw-speaking', s === 'speaking'); },
     onMessage: (who, text) => { appendMsg(w.msgsEl, text, who === 'user' ? 'user' : 'bot'); w.msgsEl.appendChild(note); },
     onEnd: err => {
-      note.remove(); label(); b.disabled = false;
+      note.remove(); label(); b.disabled = false; w.root.classList.remove('cw-speaking');
       if (err) appendMsg(w.msgsEl, uallakI18n.t(errors[err] || 'vc_failed'), 'bot');
       else if (CHAT_WINDOWS[id]) CHAT_WINDOWS[id].historyLoaded = loadWindowHistory(id);   // the record, as the server stored it
     },
@@ -7881,6 +7936,7 @@ function refreshWindowIdentities() {
     set('title', el => { el.textContent = p.name; });
     set('sub', el => { el.textContent = uallakI18n.t(p.roleKey); });
     set('figure', el => { el.innerHTML = figureHtml(p.face, p.initial); });
+    set('person', el => { el.innerHTML = figureHtml(p.face, p.initial); });
     set('figname', el => { el.textContent = p.name; });
     const stage = root.querySelector('.cw-figure-stage');
     if (stage) { stage.title = p.name; stage.setAttribute('aria-label', p.name); }

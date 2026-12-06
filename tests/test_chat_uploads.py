@@ -714,7 +714,7 @@ class Windows(unittest.TestCase):
     def test_size_is_per_window_per_client_with_a_minimum(self):
         self.assertIn("uallak_cw_size_${chatData.clientId}_${id}", self.html)
         self.assertIn("return { w: 280, h: 360 }", self.html)
-        self.assertIn("width: var(--cw-w, 322px); height: var(--cw-h, 468px)", self.html)
+        self.assertIn("width: var(--cw-w, 470px); height: var(--cw-h, 500px)", self.html)
 
     def test_phone_keeps_the_fixed_sheet(self):
         mobile = self.html[self.html.index("@media (max-width: 640px) {\n  .chat-windows"):]

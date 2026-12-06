@@ -99,6 +99,9 @@
     if (words[state]) button.textContent = words[state];
     button.classList.toggle('playing', state === 'playing');
     button.setAttribute('aria-pressed', state === 'playing' ? 'true' : 'false');
+    // the agent standing in that window shows he is the one talking
+    var win = button.closest ? button.closest('.chat-window') : null;
+    if (win) win.classList.toggle('cw-speaking', state === 'playing');
   }
 
   async function speak(persona, text, button, words) {

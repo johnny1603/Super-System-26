@@ -32,7 +32,7 @@
   const WORKSPACE = '/admin/operator/';
   // The build of THIS file. Every admin page asks for /assets/itzik-chat.js?v=<BUILD> (tests keep them equal), so a
   // copy kept anywhere between the server and the screen is never the one that runs; the window shows it on hover.
-  const BUILD = '20261206c';
+  const BUILD = '20261207a';
   const SIZE_KEY = 'itzik_size';             // localStorage: the window's size, as he dragged it
   const TZ = 'Asia/Jerusalem';
   const SEEN_KEY = 'itzik_seen_at';          // localStorage: alerts older than this were seen
@@ -376,9 +376,32 @@
 .itz-root { position:fixed; left:20px; bottom:20px; z-index:900; font-family:'Heebo',system-ui,sans-serif; color:var(--itz-text);
   font-size:14px; direction:rtl; text-align:right; }
 .itz-root *, .itz-root *::before, .itz-root *::after { box-sizing:border-box; }
-.itz-window { width:min(var(--itz-w, 420px), calc(100vw - 40px)); height:min(var(--itz-h, 580px), calc(100vh - 40px)); background:var(--itz-bg); border:1px solid var(--itz-border);
+.itz-window { width:min(var(--itz-w, 540px), calc(100vw - 40px)); height:min(var(--itz-h, 580px), calc(100vh - 40px)); background:var(--itz-bg); border:1px solid var(--itz-border);
   border-radius:18px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,.55); position:relative; }
 .itz-figure { display:none; }
+/* HE STANDS IN THE WINDOW: a whole person on the left of the panel. Full from 460px, slim from 340px, else the portrait. */
+.itz-person { display:none; position:absolute; top:0; bottom:0; left:0; width:var(--itz-person, 0px); overflow:hidden; pointer-events:none;
+  border-right:1px solid var(--itz-border); background:radial-gradient(ellipse at 50% 76%, rgba(255,255,255,.17), rgba(255,255,255,.05) 55%, transparent 76%); }
+.itz-window.person-full { --itz-person:150px; }
+.itz-window.person-slim { --itz-person:96px; }
+.itz-window.person-full:not(.minimized), .itz-window.person-slim:not(.minimized) { padding-left:var(--itz-person); }
+.itz-window.person-full .itz-person, .itz-window.person-slim .itz-person { display:block; }
+.itz-window.person-full .itz-ava, .itz-window.person-slim .itz-ava { display:none; }
+.itz-person-body { position:absolute; left:7px; right:7px; bottom:12px; z-index:1; display:block; transform-origin:50% 100%; filter:drop-shadow(0 6px 10px rgba(0,0,0,.45)); }
+.itz-person-body picture { display:block; }
+.itz-person-body img { display:block; width:100%; height:auto; }
+.itz-person-floor { position:absolute; left:18%; right:18%; bottom:7px; height:10px; border-radius:50%; background:radial-gradient(closest-side, rgba(0,0,0,.55), transparent); }
+.itz-person-waves { position:absolute; left:0; right:0; bottom:calc(18px + (var(--itz-person) - 14px) * 1.82); display:none; justify-content:center; align-items:flex-end; gap:3px; height:16px; z-index:2; }
+.itz-person-waves i { display:block; width:4px; height:8px; border-radius:2px; background:var(--itz-accent, #7c5cff); }
+.itz-window.itz-speaking .itz-person-waves { display:flex; }
+@media (prefers-reduced-motion:no-preference) {
+  .itz-window.itz-speaking .itz-person-body { animation:itzTalk 1.2s ease-in-out infinite; }
+  .itz-window.itz-speaking .itz-person-waves i { animation:itzWave .7s ease-in-out infinite; }
+  .itz-window.itz-speaking .itz-person-waves i:nth-child(2) { animation-delay:.15s; }
+  .itz-window.itz-speaking .itz-person-waves i:nth-child(3) { animation-delay:.3s; }
+}
+@keyframes itzTalk { 0%, 100% { transform:none; } 50% { transform:translateY(-2px) scale(1.012); } }
+@keyframes itzWave { 0%, 100% { height:5px; } 50% { height:16px; } }
 .itz-window.minimized { width:auto; height:auto; background:transparent; border:none; box-shadow:none; overflow:visible; }
 .itz-window.minimized > :not(.itz-figure) { display:none !important; }
 .itz-window.minimized .itz-figure { display:flex; flex-direction:column; align-items:center; position:relative; padding-top:4px; }
@@ -494,6 +517,7 @@
   .itz-root.open { right:8px; }
   .itz-window:not(.minimized) { width:100%; height:min(82vh, calc(100vh - 16px)); }
   .itz-stage { height:68px; }
+  .itz-window.person-full, .itz-window.person-slim { --itz-person:78px; }
   .itz-name { display:none; }
   .itz-resize { display:none; }
   .itz-say { max-width:calc(100vw - 32px); }
@@ -547,6 +571,18 @@
 
     ['y', 'x', 'xy'].forEach(dir => { const h = el('div', 'itz-resize'); h.dataset.dir = dir; win.appendChild(h); wireResize(h, dir); });
     applySize(readSize());
+    // He stands in the open window, on its left; how much of him fits follows the window's width (classes only)
+    const person = el('div', 'itz-person'); person.setAttribute('aria-hidden', 'true');
+    person.appendChild(picture('figure', 'itz-person-body')); person.appendChild(el('span', 'itz-person-floor'));
+    const waves = el('span', 'itz-person-waves'); for (let i = 0; i < 3; i++) waves.appendChild(el('i')); person.appendChild(waves);
+    win.appendChild(person);
+    const fitPerson = () => {
+      if (win.classList.contains('minimized')) return;
+      const w = win.offsetWidth || 540;
+      win.classList.toggle('person-full', w >= 460); win.classList.toggle('person-slim', w >= 340 && w < 460);
+    };
+    if (window.ResizeObserver) new ResizeObserver(fitPerson).observe(win);
+    parts.fitPerson = fitPerson;
     root.appendChild(win); document.body.appendChild(root);
     parts = { stage, badge, say, attention, log, thinking, ta, send, stop, min, threads, th, talk, voiceLine, input, dl };
     dl.addEventListener('click', downloadConversation);
@@ -876,6 +912,7 @@
   function sayState(b, state) {
     b.dataset.state = state; b.textContent = SAY[state]; b.classList.toggle('playing', state === 'playing');
     b.setAttribute('aria-pressed', state === 'playing' ? 'true' : 'false');
+    if (win) win.classList.toggle('itz-speaking', state === 'playing');      // the figure shows he is the one talking
   }
   function speakButton(id) {
     // A PLAYER: the button says what pressing it does now - play, pause while he speaks, resume
@@ -922,6 +959,7 @@
     parts.talk.textContent = on ? TALK_ON : TALK_OFF; parts.talk.classList.toggle('live', !!on);
     parts.talk.title = on ? 'סיום השיחה' : 'שיחה קולית עם ' + NAME;
     parts.voiceLine.hidden = !line; parts.voiceLine.textContent = line || '';
+    if (!on && win) win.classList.remove('itz-speaking');
   }
   async function startVoice() {
     if (voice || busy) return;
@@ -934,7 +972,8 @@
       session.conv = await window.ElevenLabsClient.Conversation.startSession({
         signedUrl: d.signed_url, connectionType: 'websocket', customLlmExtraBody: { token: d.token },
         onMessage: (m) => { if (voice === session && m && m.message) { addMessage(m.source === 'user' ? 'owner' : 'operator', m.message); scrollDown(); } },
-        onModeChange: (m) => { if (voice === session) voiceUi(true, m && m.mode === 'speaking' ? NAME + ' מדבר…' : 'מקשיב… (אישורים נשארים בכתב)'); },
+        onModeChange: (m) => { if (voice === session && win) win.classList.toggle('itz-speaking', !!(m && m.mode === 'speaking'));
+        if (voice === session) voiceUi(true, m && m.mode === 'speaking' ? NAME + ' מדבר…' : 'מקשיב… (אישורים נשארים בכתב)'); },
         onDisconnect: () => endVoice(session),
         onError: () => endVoice(session),
       });
