@@ -61,7 +61,7 @@ class Conversation(unittest.TestCase):
     TI = ("_read", "_write", "_forecast_budget", "_brief_text", "_conversion", "_leads_30", "_sales_30", "_ad_spend_30",
           "_ignore_brief", "_sales_answers")
     IA = ("_db", "_log_activity", "is_completed", "_setting_read", "_setting_write", "_scan_now", "_scan_stored", "_knowledge",
-          "_sales_answers", "_never_say_set", "_store_never_say", "_what_happens_next", "agent_alert", "_consult_open")
+          "_sales_answers", "_never_say_set", "_store_never_say", "_what_happens_next", "agent_alert", "_consult_open", "_start_work", "_work_state")
 
     def setUp(self):
         import agents.client_agent as ca
@@ -106,6 +106,9 @@ class Conversation(unittest.TestCase):
         ia._store_never_say = lambda cid, captured: 0
         ia._what_happens_next = lambda cid, lang: {"text": "NEXT STEP", "card": {"id": 5, "action": "agree_quarter_goals"}}
         ia._consult_open = lambda cid, facts, st: set()                    # the consultant's questions: class TheConsultant
+        self.begun, self.work_now = {}, {}
+        ia._start_work = lambda cid, lang: dict(self.begun)
+        ia._work_state = lambda cid, st: dict(self.work_now) if (st.get("work") or {}) else {}
         ia.agent_alert = lambda agent, lines: self.alerts.extend(lines)
 
         ca.get_client = lambda cid: {"id": cid, "name": "דן", "business_name": "Shin Sekai"}
@@ -445,6 +448,25 @@ class TheConsultant(Conversation):
         self.assertEqual((self.payloads[-1]["budget_on_file"], self.payloads[-1]["say_organic"]), (True, True))
         self.turn("הבנתי", says="מעולה.")
         self.assertFalse(self.payloads[-1]["say_organic"])                 # said once
+
+    def test_the_research_starts_at_the_opening_and_he_talks_about_it(self):
+        self.begun = {"keyword_research": "started"}
+        out = self.turn(says="עברתי על העסק. בזמן שאנחנו מדברים כבר מתכוננת בדיקה של מה שמחפשים בתחום שלכם. האתר מוכר?")
+        self.assertEqual(self.payloads[-1]["work"], {"keyword_research": "started"})
+        self.assertTrue(self.state()["work"]["keyword_research"])
+        self.assertIsNone(out["action"])                                   # no card comes of it
+        self.work_now = {"keyword_research": "running"}
+        self.turn("האתר מוכר", says="מעולה.")
+        self.assertEqual(self.payloads[-1]["work"], {"keyword_research": "running"})
+        self.begun = {"keyword_research": "started"}                       # a second opening never starts it twice
+        self.assertEqual(len([1 for p in self.payloads if p["work"].get("keyword_research") == "started"]), 1)
+
+    def test_nothing_started_means_he_says_nothing_about_work(self):
+        self.turn(says="עברתי על העסק. האתר מוכר?")
+        self.assertEqual(self.payloads[-1]["work"], {})
+        self.assertNotIn("work", self.state())
+        self.assertEqual(ia.OPENING_WORK, {"keyword_research": "advance_organic_plan"})    # the paid audit is never here
+        self.assertIn("advance_organic_plan", __import__("core.agent_actions", fromlist=["x"]).IN_PACKAGE)
 
     def test_what_the_consultant_is_told(self):
         prompt = " ".join(ia.INTERVIEW_SYSTEM.split())

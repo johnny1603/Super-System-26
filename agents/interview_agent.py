@@ -79,6 +79,9 @@ BUSINESS_FIELDS = ("what_is_sold", "to_whom", "area_served", "price_range", "dif
 CONSULT_FIELDS = ("site_role", "strong_weak", "past_advertising", "reviews", "logo", "media", "social", "social_goal",
                   "involvement")
 FIELDS = BUSINESS_FIELDS + CONSULT_FIELDS
+# WORK THAT STARTS AT THE OPENING (the owner, 2026-12-07): inside the package and nothing paid outside. The paid SEO
+# audit is NOT here - it stays on the owner's trigger. Nothing here ever shows the client a card.
+OPENING_WORK = {"keyword_research": "advance_organic_plan"}
 PULSE_TURNS = (6, 12)                            # the client's turns after which the manager checks the pulse, in a sentence
 STATED, CONFIRMED, SALES_CHAT = "stated_by_owner", "confirmed_by_owner", "sales_chat"
 BASES = (STATED, SALES_CHAT, CONFIRMED)          # strongest first: what the owner said beats what he only confirmed
@@ -478,6 +481,46 @@ def _consult_open(client_id: int, facts: dict, st: dict) -> set:
     if "social" not in have:
         out.discard("social_goal")
     return out
+
+
+def _start_work(client_id: int, lang: str) -> dict:
+    """The opening starts what is inside the package: {"keyword_research": "started"} for what really started, {}
+    when nothing did (no organic in the package, the audit comes first, a failure). Never raises, never a card."""
+    out = {}
+    try:
+        from core import agent_actions as aa, characterization_hold
+        for label, action in OPENING_WORK.items():
+            with characterization_hold.working({action}):
+                got = aa.propose(client_id, "client_chat", "general", {"name": action, "params": {}}, by_code=True,
+                                 context={"language": lang}) or {}
+            if got.get("status") == "running":
+                out[label] = "started"
+            else:
+                print(f"[{AGENT_NAME}] client {client_id}: {action} did not start at the opening "
+                      f"({got.get('error') or ('answered with a card or a question' if got else 'no answer')})")
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the opening's work was not started ({type(e).__name__}: {str(e)[:160]})")
+    return out
+
+
+def _work_state(client_id: int, st: dict) -> dict:
+    """Where the work the opening started stands NOW, for the manager to speak from: "running" or "ready". A run
+    that stopped is left out (he does not speak of it; the owner was alerted by the run itself). Never raises."""
+    started = ((st or {}).get("work") or {}).get("keyword_research")
+    if not started:
+        return {}
+    try:
+        from core import organic_plan
+        value = organic_plan.current(client_id) or {}
+        if organic_plan.stage(value) not in ("state", "keywords"):
+            return {"keyword_research": "ready"}
+        failure = value.get("last_failure") or {}
+        if failure.get("final") and str(failure.get("at") or "") >= str(started):
+            return {}
+        return {"keyword_research": "running"}
+    except Exception as e:
+        print(f"[{AGENT_NAME}] client {client_id}: the opening's work was not read ({type(e).__name__})")
+        return {}
 
 
 def _reviews_enabled() -> bool:
@@ -1015,6 +1058,15 @@ def _turn(client_id: int, message: str = "", language: str = None, resume: bool 
             st["reviews_unreadable"] = str(got.get("why") or "failed")
             log_step(AGENT_NAME, "reviews_not_read", f"client {client_id}: {st['reviews_unreadable']}")
             keys = still_open(open_questions(client_id, facts, st, inputs), st)
+    # HE ACTS WITHOUT BEING ASKED: the opening starts the research that is inside the package, and every turn knows
+    # where it stands. No card, no approval and no offer comes of it while the conversation lasts.
+    if opening and not st.get("work"):
+        begun = _start_work(client_id, language)
+        if begun:
+            st["work"] = {label: datetime.now(timezone.utc).isoformat() for label in begun}
+        work = dict(begun)
+    else:
+        work = _work_state(client_id, st)
     pulse = (bool(message) and bool(keys) and keys[0] != PICTURE
              and int(st.get("client_turns") or 0) in PULSE_TURNS)
     budget_known = bool((((inputs or {}).get("inputs") or {}).get("budget") or {}).get("known"))
@@ -1038,6 +1090,7 @@ def _turn(client_id: int, message: str = "", language: str = None, resume: bool 
         "on_file": file,
         "open_questions": [{"key": key, "ask": _ask_for(key, reviews)} for key in keys],
         "google_reviews": reviews,
+        "work": work,
         "pulse": pulse,
         "budget_on_file": budget_known,
         "say_organic": say_organic,

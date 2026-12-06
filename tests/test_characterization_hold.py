@@ -109,6 +109,18 @@ class NoCardFromAnySource(Base):
         self.assertTrue(on_ask)
         self.assertEqual(aa.propose(CLIENT, "client_chat", "media", {"name": on_ask[0], "params": {}}), {"held": True})
 
+    def test_the_conversations_own_work_starts_and_still_shows_no_card(self):
+        with hold.working({"advance_organic_plan"}):
+            out = aa.propose(CLIENT, "client_chat", "general", {"name": "advance_organic_plan", "params": {}}, by_code=True)
+            other = aa.propose(CLIENT, "client_chat", "general", {"name": "build_seo_report", "params": {}}, by_code=True)
+        self.assertEqual(out, {"held": True, "status": "proposed"})        # it went through the door: started, card unseen
+        self.assertNotIn("card", out)
+        self.assertEqual(other, {"held": True})                            # only the named work; the rest still waits
+        self.assertEqual([name for name, _ in self.asked], ["advance_organic_plan"])
+        self.assertEqual(aa.propose(CLIENT, "client_chat", "general", {"name": "advance_organic_plan", "params": {}}, by_code=True),
+                         {"held": True})                                   # outside `working` nothing changed
+        self.assertFalse(hold.own_work("advance_organic_plan"))
+
     def test_outside_the_conversation_nothing_changes(self):
         self.finished = True
         out = aa.propose(CLIENT, "client_chat", "media", {"name": "approve_content_plan", "params": {}})

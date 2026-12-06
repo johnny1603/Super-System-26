@@ -6558,7 +6558,9 @@ def propose(client_id: int, origin: str, persona: str, raw, state: dict = None,
             and _actor_for(origin) == "client" and characterization_hold.active(client_id))
     if held:
         name = str(raw.get("name") or "").strip()
-        if name in IN_PACKAGE or (ACTIONS.get(name) or {}).get("runs_on_ask"):
+        # ...except the conversation's OWN work (characterization_hold.working): it starts now; its card stays unseen
+        if ((name in IN_PACKAGE or (ACTIONS.get(name) or {}).get("runs_on_ask"))
+                and not characterization_hold.own_work(name)):
             characterization_hold.defer_proposal(client_id, origin, persona, raw, by_code)
             return {"held": True}
     out = _propose_now(client_id, origin, persona, raw, state=state, client=client, dry_run=dry_run, context=context,

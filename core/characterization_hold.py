@@ -14,6 +14,11 @@ ENFORCED IN CODE, at the shared choke points - a prompt rule would only cover th
   briefing, an opening the manager owes, a finished run's line - is kept here and written afterwards. The conversation's
   own turns, and an answer to the client's own message, pass (`passing()`).
 
+THE CONVERSATION'S OWN WORK (the owner, 2026-12-07) = `working(names)`: research that is inside the package and costs
+nothing outside STARTS at the opening, so the manager can talk about it while it builds. It is the one exception to
+"work that starts by itself is not started", and it changes nothing else: its card is still not shown, its finished
+line is still kept until afterwards, and nothing asks the client to decide anything while the conversation lasts.
+
 AFTERWARDS = `release()`: called by the conversation when it ends or the client pauses it ("I have no time"), and by the
 first card listing after the hold lapsed. The stored cards are visible again by themselves.
 
@@ -39,6 +44,7 @@ MAX_HELD = 40                       # per list; past it the oldest is written to
 EMPTY_MEMO_SECONDS = 600
 
 _passing = contextvars.ContextVar("characterization_hold_passing", default=False)
+_working = contextvars.ContextVar("characterization_hold_working", default=frozenset())
 _empty = {}                         # client_id -> time we last saw nothing kept (this instance)
 _lock = threading.Lock()
 
@@ -100,6 +106,20 @@ def passing():
         yield
     finally:
         _passing.reset(token)
+
+
+@contextmanager
+def working(names):
+    """Inside it, the named in-package work is the conversation's own: it starts now instead of being deferred."""
+    token = _working.set(frozenset(str(n) for n in names))
+    try:
+        yield
+    finally:
+        _working.reset(token)
+
+
+def own_work(name: str) -> bool:
+    return str(name or "") in _working.get()
 
 
 def holds_message(client_id, channel: str) -> bool:
