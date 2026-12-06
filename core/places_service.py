@@ -48,7 +48,9 @@ FIELD_TIER = {
                 "nationalPhoneNumber": "enterprise", "internationalPhoneNumber": "enterprise",
                 "websiteUri": "enterprise", "rating": "enterprise", "userRatingCount": "enterprise",
                 "regularOpeningHours": "enterprise", "priceLevel": "enterprise",
-                "editorialSummary": "enterprise_atmosphere", "reviews": "enterprise_atmosphere"},
+                "editorialSummary": "enterprise_atmosphere", "reviews": "enterprise_atmosphere",
+                # Google's own AI summary of the reviews (same tier; its supported regions do not list Israel, 2026-12-07)
+                "reviewSummary": "enterprise_atmosphere"},
 }
 # Nearby Search bills even a bare id at Pro (no IDs-only SKU)
 NEARBY_MIN_TIER = "pro"
@@ -60,7 +62,9 @@ SKU = {("text_search", "essentials_ids"): "text_search_ids_only",
        ("nearby_search", "pro"): "nearby_search_pro", ("nearby_search", "enterprise"): "nearby_search_enterprise",
        ("place_details", "essentials_ids"): "place_details_essentials",
        ("place_details", "essentials"): "place_details_essentials",
-       ("place_details", "pro"): "place_details_pro", ("place_details", "enterprise"): "place_details_enterprise"}
+       ("place_details", "pro"): "place_details_pro", ("place_details", "enterprise"): "place_details_enterprise",
+       # reviews: ONLY for a client's own place, through core/google_reviews (sku_for(atmosphere=True))
+       ("place_details", "enterprise_atmosphere"): "place_details_enterprise_atmosphere"}
 
 # Discovery needs only Pro fields; Enterprise (website, phone…) only for one
 # shortlisted business at a time
@@ -77,16 +81,17 @@ def _key() -> str:
     return get_key("GOOGLE_PLACES_API_KEY")
 
 
-def sku_for(endpoint: str, fields) -> str:
+def sku_for(endpoint: str, fields, atmosphere: bool = False) -> str:
     """The SKU a request is billed at: the highest tier among its fields.
-    Atmosphere fields are refused (not used, and not priced in this module)."""
+    Atmosphere fields are refused unless the caller asks for them by name (`atmosphere`: Place Details only,
+    core/google_reviews) - prospecting never reads them."""
     table = FIELD_TIER["details" if endpoint == "place_details" else "search"]
     tiers = []
     for field in fields:
         tier = table.get(field.split(".")[-1])
         if tier is None:
             raise PlacesError(f"field not in the verified tier table: {field}")
-        if tier == "enterprise_atmosphere":
+        if tier == "enterprise_atmosphere" and not (atmosphere and endpoint == "place_details"):
             raise PlacesError(f"Atmosphere fields are not used: {field}")
         tiers.append(tier)
     top = max(tiers, key=TIERS.index) if tiers else "essentials_ids"
@@ -114,15 +119,17 @@ def _get(path: str, field_mask: str):
                      headers={"X-Goog-Api-Key": _key(), "X-Goog-FieldMask": field_mask})
 
 
-def _paid(client_id: int, endpoint: str, fields, send, admin_view: bool = False) -> dict:
+def _paid(client_id: int, endpoint: str, fields, send, admin_view: bool = False, feature: str = None,
+          atmosphere: bool = False) -> dict:
     """Brakes + budget BEFORE, the request, cost AFTER a 200. `send(mask)`
-    performs the HTTP call."""
+    performs the HTTP call. `feature` = a read that is NOT the Gmail-agent package's (core/google_reviews): the
+    global daily brake still applies, that package's budget does not, and the cost is recorded under `feature`."""
     from core import gmail_agent_plan as plan
     from core.cost_tracker import record_cost
-    sku = sku_for(endpoint, fields)
+    sku = sku_for(endpoint, fields, atmosphere=atmosphere)
     nis, usd = request_cost(sku)
-    plan.take_places_request(client_id, admin_view=admin_view)
-    if not admin_view:
+    plan.take_places_request(client_id, admin_view=admin_view or bool(feature))
+    if not admin_view and not feature:
         plan.require_budget(client_id, nis)
     mask = ",".join(fields)
     response = send(mask)
@@ -130,18 +137,18 @@ def _paid(client_id: int, endpoint: str, fields, send, admin_view: bool = False)
         raise PlacesError(f"Places {endpoint} HTTP {response.status_code}: {response.text[:300]}")
     record_cost("places_api", nis, client_id,
                 {"sku": sku, "endpoint": endpoint,
-                 "feature": plan.ADMIN_FEATURE if admin_view else plan.FEATURE}, usd=usd)
+                 "feature": feature or (plan.ADMIN_FEATURE if admin_view else plan.FEATURE)}, usd=usd)
     return response.json()
 
 
 def search_text(client_id: int, query: str, center: dict = None, radius_m: int = None,
-                fields=DISCOVERY_FIELDS, language: str = "he") -> list:
+                fields=DISCOVERY_FIELDS, language: str = "he", feature: str = None) -> list:
     body = {"textQuery": query[:200], "languageCode": language, "regionCode": "IL",
             "pageSize": MAX_RESULTS}
     if center and radius_m:
         body["locationBias"] = {"circle": {"center": center, "radius": float(min(radius_m, MAX_RADIUS_M))}}
     data = _paid(client_id, "text_search", [f"places.{f}" for f in fields],
-                 lambda mask: _post("places:searchText", body, mask))
+                 lambda mask: _post("places:searchText", body, mask), feature=feature)
     return data.get("places") or []
 
 
@@ -157,12 +164,12 @@ def search_nearby(client_id: int, center: dict, radius_m: int, included_types: l
 
 
 def place_details(client_id: int, place_id: str, fields, admin_view: bool = False,
-                  language: str = "he") -> dict:
+                  language: str = "he", feature: str = None, atmosphere: bool = False) -> dict:
     if not place_id or "/" in place_id:
         raise PlacesError("bad place_id")
     return _paid(client_id, "place_details", list(fields),
                  lambda mask: _get(f"places/{place_id}?languageCode={language}", mask),
-                 admin_view=admin_view)
+                 admin_view=admin_view, feature=feature, atmosphere=atmosphere)
 
 
 def display_name(place: dict) -> str:

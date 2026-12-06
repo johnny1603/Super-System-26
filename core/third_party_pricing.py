@@ -103,6 +103,8 @@ THIRD_PARTY_PRICING = {
             "place_details_essentials": {"usd_per_1000": 5.0, "free_per_month": 10000},
             "place_details_pro":       {"usd_per_1000": 17.0, "free_per_month": 5000},
             "place_details_enterprise": {"usd_per_1000": 20.0, "free_per_month": 1000},
+            # reviews of a client's own place (core/google_reviews). Read on the live page 2026-12-07
+            "place_details_enterprise_atmosphere": {"usd_per_1000": 25.0, "free_per_month": 1000},
         },
     },
 }

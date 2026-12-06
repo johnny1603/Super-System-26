@@ -9069,6 +9069,18 @@ def admin_voice_setup(req: VoiceSetupRequest):
                                       "status": voice_agents.status()}}
 
 
+class ReviewsCheckRequest(BaseModel):
+    client_id: int
+    query: str = ""
+
+@app.post("/api/admin/reviews/check", dependencies=[Depends(_require_admin_key)])
+def admin_reviews_check(req: ReviewsCheckRequest):
+    # scripts/reviews_check.sh: ONE live read of a client's place on Google Maps (core/google_reviews). Nothing is
+    # stored but the place id. Costs one to three Place Details requests at list price.
+    from core import google_reviews
+    return {"success": True, "data": google_reviews.check(int(req.client_id), query=str(req.query or "")[:200])}
+
+
 # ─── Voice for the CLIENT agents (core/voice_agents.open_for: per client, default client 27 only) ───
 # Never trust a client id or an agent named by the page: the client is the SESSION's, and which agent speaks in a
 # window is read from the client's own record. A closed client is answered like a missing feature.
