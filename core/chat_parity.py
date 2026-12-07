@@ -200,6 +200,8 @@ PARITY = {
     # The media library's shelves (core/audio_library, 2026-12-07): Lior's chat has the same shelves (media_library)
     "POST /api/client/voice/failed": (NOT_CHAT, "the voice call's own plumbing: a call that did not start is reported "
                                                 "to the engineer by the page itself"),
+    "GET /api/client/team-work": (NOT_CHAT, "the page's 'what the team did for you' list; each agent tells his own "
+                                            "work in the chat from account_state and the chat history"),
     "GET /api/client/audio-library": (NOT_CHAT, "the Media tab's shelves; Lior's chat reads the same library and "
                                                 "reuses from it (support_agent media_library)"),
     "POST /api/client/audio-library/rename": (GAP, "P3: rename a library item from Lior's chat"),

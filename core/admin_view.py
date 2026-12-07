@@ -39,7 +39,7 @@ AUDIT_SOURCE = "admin_view"
 # client_data_export / client_export / client_export_google_doc, every
 # *_oauth_start, every POST except the decide endpoint below.
 READ_ENDPOINTS = frozenset({
-    "dashboard_data", "client_account", "client_performance", "client_connection_help",
+    "dashboard_data", "client_account", "client_performance", "client_connection_help", "client_team_work",
     "client_tools", "client_voice_list", "client_branding", "client_branding_view",
     "client_seo_report", "client_seo_report_view", "client_seo_audit", "client_seo_audit_view", "client_google", "client_google_report_view", "client_branding_thumb", "client_home_focus","client_content_plan", "client_social",
     "client_social_slide_preview", "client_drive_folders", "client_avatars", "client_governance", "client_brand_identity", "client_brand_identity_file", "client_brand_identity_font_sample", "client_brand_package_sample_image", "client_avatar_pose_thumb", "client_business_avatar_face", "client_business_avatar_pose_thumb",

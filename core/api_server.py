@@ -7305,6 +7305,17 @@ def _home_lang(client_id: int, lang: str) -> str:
     from core import agent_actions, home_focus
     return lang if lang in home_focus.LANGS else agent_actions._lang(client_id)
 
+@app.get("/api/client/team-work")
+def client_team_work(request: Request, lang: str = "", days: int = 30, subject: str = ""):
+    # "What the team did for you" (core/team_work): finished work of the five people the client knows, in plain
+    # words. Never the admin timeline: no faults, approvals, vendors or money.
+    client_id = _require_session(request)
+    from core import team_work
+    if subject and subject not in team_work.SUBJECTS:
+        raise HTTPException(status_code=400, detail="unknown subject")
+    return {"success": True, "data": team_work.build(client_id, lang=lang, days=days, subject=subject)}
+
+
 @app.get("/api/client/home-focus")
 def client_home_focus(request: Request, lang: str = ""):
     # The home page's agent invitation cards, the request to hand back once its

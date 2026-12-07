@@ -37,6 +37,22 @@ comments while the brain works; (3) after 25 s we answer the fixed line "still w
 chat", the brain keeps working and stores its answer in the chat; a new turn meanwhile gets a fixed line, never a
 second run.
 
+### The page hung up on every call (2026-12-08, found after the turn fix below)
+
+The vendor's records, Uri, client 27, every call after the custom-LLM fix: 0-2 s, one agent message (the greeting),
+no user message, `termination_reason: "Client disconnected: 1000"` = a clean close by OUR page. The cause, reproduced
+by running the real file (`tests/js/voice_call_harness.js`): `agent-voice.js` declared `show` and `ask` TWICE in one
+scope - the call's `show(session)` / `ask(session)` and read-aloud's `show(button, state)` / `ask(persona, d, ahead)`.
+The later declaration silently replaced the earlier, so right after the line connected the call ran read-aloud's
+`show`, which threw `TypeError: Cannot set properties of undefined (setting 'state')`; `start()` caught it at stage
+`connect` and `finish()` closed the line. The asker meant to fetch an owed answer was calling read-aloud's `ask` too.
+It came in with c258942 (2026-12-07 22:54): every call after that deploy died this way. The 2 s first-words change
+was not involved. The earlier note "the page's drawing can never end a call" was wrong: only `onState` was guarded,
+not `show` itself. Read-aloud's helpers are now `showButton` / `askSpeech`; `tests/test_voice_page_calls.py` fails
+on a name declared twice and runs the file against a stub line that connects and greets.
+The greeting the vendor records ("Agent Greeting") is OURS: the vendor's `first_message` is empty and the page hands
+the greeting over as the `firstMessage` override on the call's first connection (`/start` returns `greeting`).
+
 ### The turn never blocks (2026-12-08, the owner's root cause)
 
 The vendor's own records of client 27's calls: `termination_reason: "custom_llm generation failed"`, error 1002

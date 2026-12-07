@@ -270,7 +270,7 @@
   }
   function forget() { try { return window.caches ? caches.delete(KEPT) : Promise.resolve(); } catch (e) { return Promise.resolve(); } }
 
-  function ask(persona, d, ahead) {
+  function askSpeech(persona, d, ahead) {
     return fetch(API + '/speak', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ persona: persona, digest: d, ahead: !!ahead }) });
   }
@@ -317,7 +317,7 @@
       if (aheadJobs[k] || await kept(persona, d)) return;
       aheadJobs[k] = (async function () {
         try {
-          var r = await ask(persona, d, true);
+          var r = await askSpeech(persona, d, true);
           if (r.status !== 200) return null;
           var blob = await r.blob();
           await keep(persona, d, blob);
@@ -329,7 +329,7 @@
 
   // READ ALOUD IS A PLAYER: the button says what pressing it does now - play, pause while it speaks, resume.
   // words: { idle, loading, playing, paused } in the reader's language (the page's own table).
-  function show(button, state) {
+  function showButton(button, state) {
     var words = button._words || {};
     button.dataset.state = state;
     if (words[state]) button.textContent = words[state];
@@ -343,12 +343,12 @@
   async function speak(persona, text, button, words) {
     button._words = words || button._words || { idle: '▶', loading: '…', playing: '⏸', paused: '▶' };
     if (playing && playing.button === button) {
-      if (playing.audio.paused) { try { await playing.audio.play(); show(button, 'playing'); } catch (e) { show(button, 'paused'); } }
-      else { playing.audio.pause(); show(button, 'paused'); }
+      if (playing.audio.paused) { try { await playing.audio.play(); showButton(button, 'playing'); } catch (e) { showButton(button, 'paused'); } }
+      else { playing.audio.pause(); showButton(button, 'paused'); }
       return;
     }
-    if (playing) { playing.audio.pause(); show(playing.button, 'idle'); playing = null; }     // one voice at a time
-    button.disabled = true; show(button, 'loading');
+    if (playing) { playing.audio.pause(); showButton(playing.button, 'idle'); playing = null; }     // one voice at a time
+    button.disabled = true; showButton(button, 'loading');
     var pressed = performance.now();
     try {
       var d = await digest(text), audio = new Audio(), url = '', from = 'device';
@@ -356,7 +356,7 @@
       if (!blob && aheadJobs[persona + '/' + d]) { blob = await aheadJobs[persona + '/' + d]; from = 'ahead'; }
       if (blob) { url = URL.createObjectURL(blob); audio.src = url; }
       else {
-        var r = await ask(persona, d, false);
+        var r = await askSpeech(persona, d, false);
         if (!r.ok) throw new Error('HTTP ' + r.status);
         from = r.headers.get('X-Voice-Source') === 'cache' ? 'server' : 'stream';
         if (r.body && canStream()) url = streamInto(audio, r, function (whole) { keep(persona, d, whole); });
@@ -372,13 +372,13 @@
         post('/played', { persona: persona, digest: d, ms: Math.round(performance.now() - pressed), source: from }).catch(function () { /* a note only */ });
       }, { once: true });
       audio.addEventListener('ended', function () {
-        URL.revokeObjectURL(url); show(button, 'idle');
+        URL.revokeObjectURL(url); showButton(button, 'idle');
         if (playing && playing.button === button) playing = null;
       });
       await audio.play();
-      show(button, 'playing');
+      showButton(button, 'playing');
     } catch (e) {
-      show(button, 'idle');
+      showButton(button, 'idle');
       if (playing && playing.button === button) playing = null;
     }
     button.disabled = false;

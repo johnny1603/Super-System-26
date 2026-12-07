@@ -2744,11 +2744,12 @@ a.media-item:hover { border-color: var(--accent); }
 
   <div class="section-head">
     <div>
-      <div class="section-title" data-i18n="activity_title">פעילות אחרונה</div>
-      <div class="section-sub" data-i18n="activity_sub">מה שהמערכת עשתה בשבילך</div>
+      <div class="section-title" data-i18n="team_did_title">מה הצוות עשה בשבילך</div>
+      <div class="section-sub" data-i18n="team_did_sub">העבודה של הצוות שלך ב-30 הימים האחרונים</div>
     </div>
   </div>
-  <div class="activity-list" id="activityListMain">
+  <!-- core/team_work: finished work of the people the client knows, in plain words (never the admin timeline) -->
+  <div class="activity-list team-did" id="activityListMain" data-subject="">
     <div class="empty-row" data-i18n="loading">טוען…</div>
   </div>
   <div class="export-bar" data-export="activity" style="margin-top:14px;"></div>
@@ -2844,6 +2845,8 @@ a.media-item:hover { border-color: var(--accent); }
     </div>
   </div>
   <div id="perfOrganic"></div>
+  <div class="section-head"><div><div class="section-title" data-i18n="team_did_here">מה הצוות עשה כאן</div></div></div>
+  <div class="activity-list team-did" data-subject="organic"></div>
 </div><!-- /viewPerformance -->
 
 <!-- ---------- LEADS ---------- -->
@@ -3015,6 +3018,8 @@ a.media-item:hover { border-color: var(--accent); }
     <button class="sugg-btn approve" id="landingCreateBtn" onclick="landingCreate()"
             data-i18n="landing_create">+ דף נחיתה חדש</button>
   </div>
+  <div class="section-head"><div><div class="section-title" data-i18n="team_did_here">מה הצוות עשה כאן</div></div></div>
+  <div class="activity-list team-did" data-subject="landing"></div>
 </div><!-- /viewLanding -->
 
 <!-- ---------- MEDIA ASSETS HUB ---------- -->
@@ -3189,6 +3194,8 @@ a.media-item:hover { border-color: var(--accent); }
     <div class="drive-list" id="driveList"><div class="empty-row" data-i18n-skip>טוען…</div></div>
   </div>
   </div>
+  <div class="section-head"><div><div class="section-title" data-i18n="team_did_here">מה הצוות עשה כאן</div></div></div>
+  <div class="activity-list team-did" data-subject="media"></div>
 </div><!-- /viewMedia -->
 
 <!-- ---------- SOCIAL: the ONE approval queue for social media (core/social_queue) ----------
@@ -3211,6 +3218,8 @@ a.media-item:hover { border-color: var(--accent); }
   <div class="soc-notice" id="socialNotice" role="status" aria-live="polite"></div>
   <div class="soc-list" id="socialList"><div class="empty-row" data-i18n="loading">טוען…</div></div>
   <div class="soc-more" id="socialMore"></div>
+  <div class="section-head"><div><div class="section-title" data-i18n="team_did_here">מה הצוות עשה כאן</div></div></div>
+  <div class="activity-list team-did" data-subject="social"></div>
 </div><!-- /viewSocial -->
 
 <!-- ---------- AVATARS: the characters that appear in the client's posts (docs/AVATARS.md) ----------
@@ -3238,6 +3247,8 @@ a.media-item:hover { border-color: var(--accent); }
   </div>
   <div class="av-notice" id="ggNotice" role="status" aria-live="polite"></div>
   <div id="ggRoot"><div class="empty-row" data-i18n="loading">טוען…</div></div>
+  <div class="section-head"><div><div class="section-title" data-i18n="team_did_here">מה הצוות עשה כאן</div></div></div>
+  <div class="activity-list team-did" data-subject="paid"></div>
 </div><!-- /viewGoogle -->
 
 <div class="view" id="viewAvatars">
@@ -4257,6 +4268,11 @@ const DASH_I18N = {
   disconnect_confirm: { he:'בטוחים? לחיצה נוספת תנתק', en:'Sure? Click again to disconnect', fr:'Sûr ? Cliquez encore pour déconnecter', ar:'متأكد؟ اضغط مجددًا للفصل', ru:'Уверены? Нажмите ещё раз для отключения' },
   disconnecting: { he:'מנתק…', en:'Disconnecting…', fr:'Déconnexion…', ar:'جارٍ الفصل…', ru:'Отключаем…' },
   disconnect_failed: { he:'הניתוק נכשל — נסו שוב, ואם זה חוזר דברו איתנו בצ׳אט', en:'Disconnect failed — try again; if it repeats, talk to us in the chat', fr:'Échec de la déconnexion — réessayez ; si cela persiste, contactez-nous via le chat', ar:'فشل الفصل — حاول مجددًا، وإن تكرر تحدث معنا في الدردشة', ru:'Отключение не удалось — попробуйте ещё раз; если повторится, напишите нам в чат' },
+  team_did_title: { he:'מה הצוות עשה בשבילך', en:'What your team did for you', fr:'Ce que votre équipe a fait pour vous', ar:'ما أنجزه فريقك من أجلك', ru:'Что сделала для вас команда' },
+  team_did_sub: { he:'העבודה של הצוות שלך ב-30 הימים האחרונים', en:'Your team\'s work over the last 30 days', fr:'Le travail de votre équipe ces 30 derniers jours', ar:'عمل فريقك خلال آخر 30 يومًا', ru:'Работа вашей команды за последние 30 дней' },
+  team_did_here: { he:'מה הצוות עשה כאן', en:'What the team did here', fr:'Ce que l\'équipe a fait ici', ar:'ما أنجزه الفريق هنا', ru:'Что команда сделала здесь' },
+  team_did_empty: { he:'הצוות שלך מתחיל לעבוד — כל מה שיעשו בשבילך יופיע כאן', en:'Your team is getting started — everything they do for you will show up here', fr:'Votre équipe se met au travail — tout ce qu\'elle fera pour vous apparaîtra ici', ar:'فريقك يبدأ العمل — كل ما ينجزه من أجلك سيظهر هنا', ru:'Команда начинает работу — всё, что она сделает для вас, появится здесь' },
+  team_did_empty_here: { he:'עוד לא נעשתה כאן עבודה ב-30 הימים האחרונים', en:'No work here yet in the last 30 days', fr:'Pas encore de travail ici ces 30 derniers jours', ar:'لا عمل هنا بعد خلال آخر 30 يومًا', ru:'Здесь пока нет работы за последние 30 дней' },
   activity_title: { he:'פעילות אחרונה', en:'Recent activity', fr:'Activité récente', ar:'النشاط الأخير', ru:'Последняя активность' },
   activity_sub: { he:'מה שהמערכת עשתה בשבילך', en:'What the system has done for you', fr:'Ce que le système a fait pour vous', ar:'ما فعله النظام من أجلك', ru:'Что система сделала для вас' },
   activity_empty: { he:'עדיין אין פעילות — ברגע שהמערכת תתחיל לעבוד בשבילך, הכל יופיע כאן', en:'No activity yet — the moment the system starts working for you, it all shows up here', fr:'Pas encore d\'activité — dès que le système travaillera pour vous, tout apparaîtra ici', ar:'لا نشاط بعد — حالما يبدأ النظام العمل من أجلك سيظهر كل شيء هنا', ru:'Активности пока нет — как только система начнёт работать для вас, всё появится здесь' },
@@ -5153,6 +5169,40 @@ async function exitAdminView() {
 
 // ─── dashboard data ──────────────────────────────────────────────────────────
 // Activity labels live in DASH_I18N as act_<action_type> keys (all languages)
+// ─── What the team did for you (core/team_work) ──────────────────────────────
+// One list, drawn in place: the home page (all subjects) and each subject page (data-subject). Each line is a person
+// the client knows, his face, and one sentence the SERVER wrote in the client's language. Nothing else.
+const TEAM_DID_FACE = { general: null, google: 'yoav', meta: 'maya', website: 'uri', media: 'lior' };
+async function loadTeamDid(box) {
+  if (!box) return;
+  const subject = box.getAttribute('data-subject') || '';
+  let items = [];
+  try {
+    const res = await fetch('/api/client/team-work?lang=' + encodeURIComponent(uallakI18n.current())
+                            + (subject ? '&subject=' + encodeURIComponent(subject) : ''), { credentials: 'same-origin' });
+    const body = await res.json();
+    items = (body && body.success && body.data && body.data.items) || [];
+  } catch (e) { items = []; }
+  if (!items.length) {
+    box.innerHTML = `<div class="empty-row">${esc(uallakI18n.t(subject ? 'team_did_empty_here' : 'team_did_empty'))}</div>`;
+    return;
+  }
+  box.innerHTML = items.slice(0, subject ? 20 : 30).map(i => {
+    const meta = personaMeta(i.persona) || { name: '', initial: '·', face: '' };
+    const face = i.persona === 'general' ? meta.face : TEAM_DID_FACE[i.persona];
+    const titles = (i.titles || []).length ? `<div class="team-did-titles">${i.titles.map(t => '«' + esc(t) + '»').join(' · ')}</div>` : '';
+    return `<div class="activity-row team-did-row">
+        ${faceHtml(face, meta.initial)}
+        <div class="activity-text"><b>${esc(meta.name)}</b> ${esc(i.text)}${titles}</div>
+        <div class="activity-time">${fmtDate(i.at)}</div>
+      </div>`;
+  }).join('');
+}
+function loadTeamDidIn(view) {
+  document.querySelectorAll('#view' + view.charAt(0).toUpperCase() + view.slice(1) + ' .team-did[data-subject]')
+    .forEach(loadTeamDid);
+}
+
 function actLabel(actionType) {
   const key = 'act_' + actionType;
   return DASH_I18N[key] ? uallakI18n.t(key) : null;
@@ -5213,24 +5263,8 @@ async function loadDashboard() {
     const minutes = platformsInPackage(pkg) * 5;
     document.getElementById('tourTimeBadge').textContent = uallakI18n.t('tour_time', { min: minutes });
 
-    // Real activity feed
-    // Internal bookkeeping rows stay out of the client's feed: chat-handoff
-    // dedup markers, and the one-click connect steps (website_connected
-    // already tells the client what happened)
-    const feed = (d.activity || []).filter(a => a.action_type !== 'welcome_tour_completed'
-      && a.agent_name !== 'chat_fallback'
-      && !String(a.action_type || '').startsWith('website_authorize_')
-      && !String(a.action_type || '').startsWith('google_link_')
-      // engagement bookkeeping (the briefing / login message is in the chat itself)
-      && !String(a.action_type || '').startsWith('morning_briefing_')
-      && a.action_type !== 'login_moment_sent' && a.action_type !== 'feedback_asked');
-    document.getElementById('activityListMain').innerHTML = feed.length
-      ? feed.map(a => `<div class="activity-row">
-          <div class="activity-dot"></div>
-          <div class="activity-text">${esc(actLabel(a.action_type) || (a.agent_name + ' — ' + a.action_type))}</div>
-          <div class="activity-time">${fmtDateTime(a.created_at)}</div>
-        </div>`).join('')
-      : `<div class="empty-row">${uallakI18n.t('activity_empty')}</div>`;
+    // What the team did for you (core/team_work): the raw activity log never reaches this list
+    loadTeamDid(document.getElementById('activityListMain'));
 
     // Platform connection state
     const conns = d.connections || [];
@@ -9963,6 +9997,7 @@ function showView(name) {
   if (name === 'avatars') loadAvatars();      // every open: new poses arrive, counts move
   if (name === 'brand') loadBrandPage();      // every open: the brief may have moved (an agent, the manager)
   if (name === 'google') loadGooglePage();    // every open: figures, a new report, a rewritten strategy
+  if (name !== 'home') loadTeamDidIn(name);   // the page's own "what the team did here" (core/team_work)
   if (name === 'personal' && !viewLoaded.personal) { viewLoaded.personal = true; loadAccount(); }
   if (name === 'ownership' && !viewLoaded.ownership) { viewLoaded.ownership = true; loadOwnership(); }
   if (name === 'support' && !viewLoaded.support) { viewLoaded.support = true; loadSupport(); }

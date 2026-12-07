@@ -1712,3 +1712,12 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `skip_turn` tool when the request offers it; `turn_timeout` is set (15 s). A call killed by our endpoint is marked
   `failed` on its cost row and counted in `scripts/voice_report.sh`. Read-aloud default model `eleven_v4_turbo`.
   Never put slow work back inside a turn.
+- **What the team did for you (2026-12-08, `core/team_work.py`)**: the CLIENT's list, NOT the admin timeline. Only
+  finished work of the five people the client knows, each line one fixed sentence in 5 languages (`WORK`, gendered
+  forms), read through whitelists (`ACTIVITY`, `ACTIONS`, the Social tab's "added", finished work requests between
+  teammates). Never faults, approvals, the operator, vendor names (titles pass `vendor_names.scrub`) or money; never a
+  claim the record does not prove (a created campaign is "ready to switch on"). `GET /api/client/team-work`; drawn on
+  the home page and, per subject, on the organic / paid / social / media / landing pages (`loadTeamDid`). A new kind of
+  finished work = one `WORK` entry + its whitelist line. `tests/test_team_work.py`.
+- **One name, one function in `agent-voice.js` (2026-12-08)**: a second `function show(...)` silently replaced the
+  call's own and the page hung up on every call (docs/VOICE.md §The page hung up). `tests/test_voice_page_calls.py`.
