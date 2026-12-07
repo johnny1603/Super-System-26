@@ -87,7 +87,9 @@ LOOKING = ("אני בודק את זה עכשיו. זה ייקח לי רגע, ו�
 STILL_WORKING = LOOKING[0]
 CARD_IN_CHAT = "שמתי כרטיס בצ'אט."
 REST_IN_CHAT = "ההמשך כתוב בצ'אט."
-NOT_HEARD = "לא שמעתי. אפשר לחזור על זה?"
+NOT_HEARD = "לא שמעתי. אפשר לחזור על זה?"            # kept for the record of old calls; NOTHING speaks it any more
+# The agent could not answer (his side failed): said plainly, once. Never "I did not hear you" - he heard.
+TROUBLE = "משהו נתקע אצלי לרגע. אפשר לשאול אותי את זה שוב?"
 TIME_IS_UP = "הגענו לסוף זמן השיחה. אפשר להמשיך בכתב בצ'אט, או לפתוח שיחה חדשה."
 
 _running = {}                     # session id -> the conversation's line of work (`_job`, this instance)
@@ -253,7 +255,7 @@ def start(agent: str, who: str, client_id=None) -> dict:
         print(f"[{SERVICE_NAME}] the first line was not stored ({type(e).__name__})")
     out = {"signed_url": signed, "token": make_token(sid, agent, client_id, started + MAX_SESSION_SECONDS + TOKEN_GRACE_SECONDS),
            "session": sid, "max_seconds": MAX_SESSION_SECONDS, "first_message": spec["first_message"],
-           "ready": READY, "bridges": [voice_agents.BRIDGE] + list(voice_agents.BRIDGE_MORE)}
+           "ready": READY, "bridges": []}                  # the vendor's side has no line of its own to say (voice_agents)
     if voice_agents.greets_by_page(agent):
         # The vendor's agent says nothing by itself; the PAGE hands it the greeting on the call's first connection
         # only. That is what lets a dropped line be reconnected inside the same call without a second "hi".
@@ -473,6 +475,19 @@ def heard(text: str) -> bool:
     return letters >= 2 or any(ch.isdigit() for ch in text)
 
 
+def no_second_greeting(say: str, agent: str) -> str:
+    """THE GREETING IS SAID ONCE A CALL, on its first connection, by the line itself. Whatever comes from the agent
+    afterwards has every sentence of that greeting taken out (nothing is rewritten). "" = nothing is left to say."""
+    try:
+        from core import voice_agents
+        first = str((voice_agents.AGENTS.get(agent) or {}).get("first_message") or "")
+    except Exception:
+        return say
+    greeting = {_norm(part) for part in re.split(r"(?<=[.!?])\s+", first) if _norm(part)}
+    kept = [part for part in re.split(r"(?<=[.!?])\s+", str(say or "").strip()) if part and _norm(part) not in greeting]
+    return " ".join(kept)
+
+
 def _job(sid: str) -> dict:
     """The ONE line of work of a conversation (this instance): turns wait in `queue` and are answered one at a time,
     in order; `answers` = what the agent said and nobody has spoken yet."""
@@ -509,12 +524,23 @@ def _drain(sid: str, agent, who, client_id):
                 job["running"] = False
                 return
             text = job["queue"].pop(0)
+        failed = False
         try:
             out = _brain(agent, text, who, client_id) or {}
         except Exception as e:
             print(f"[{SERVICE_NAME}] the brain failed in a voice turn ({type(e).__name__})")
-            out = {}
-        say = spoken(out.get("reply"), out.get("cards")) or NOT_HEARD
+            out, failed = {}, True
+        say = spoken(out.get("reply"), out.get("cards"))
+        if not say:
+            failed = True
+        said_whole = say
+        say = no_second_greeting(say, agent)
+        if said_whole and say != said_whole:
+            print(f"[{SERVICE_NAME}] a greeting in the middle of a call was not spoken ({agent})")
+        if failed:
+            say = TROUBLE                                # his side failed. Never "I did not hear": the client was heard
+        if not say:
+            continue                                     # the whole answer was a second greeting: nothing is said
         with _lock:
             late = job["late_said"]
             if not late:
@@ -615,12 +641,11 @@ def turn(sid: str, row: dict, body: dict):
         yield from _silent(model)                        # the page asked, and nothing is waiting to be said
         return
     if not real and not pending:
-        # Nothing was said and nothing is owed: asked once to repeat, then quiet until a real turn comes
-        turns = row.get("turns") or []
-        again = bool(turns and turns[-1].get("noise"))
-        _record_turn(sid, row, {"k": key, "spoken": "" if again else NOT_HEARD, "ms": 0, "chars": 0 if again else len(NOT_HEARD),
-                                "fixed": True, "noise": True})
-        yield from (_silent(model) if again else _chunks(NOT_HEARD, model))
+        # AN UTTERANCE WITH NO WORDS IS NOT A TURN (the owner, 2026-12-07, after client 27's call): room noise is
+        # transcribed by the vendor as "..." and sent like speech. It gets NO reply at all - not even "I did not
+        # hear you", which is itself an answer to nobody and is what derailed that call. Counted, never spoken.
+        _record_turn(sid, row, {"k": key, "spoken": "", "ms": 0, "chars": 0, "fixed": True, "noise": True})
+        yield from _silent(model)
         return
     if real:
         _enqueue(sid, key, text, agent, who, client_id)
@@ -637,7 +662,16 @@ def turn(sid: str, row: dict, body: dict):
                 yield ": working\n\n"                    # a stream comment: nothing is spoken
     except GeneratorExit:
         if _busy(job):
-            _hold(sid)                                   # the vendor hung up on this call; the work goes on
+            # The vendor dropped THIS call (a noise in the room counts as the client speaking over him) while the
+            # question is still being answered. The question is not lost: its answer is kept on the STORED row -
+            # whichever call or instance comes next speaks it, and the page is told one is on its way (`pending`).
+            with _lock:
+                job["late_said"] = True
+            try:
+                _change(sid, lambda r: r.__setitem__("late", True))
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] a dropped call's answer was not marked as owed ({type(e).__name__})")
+            _hold(sid)                                   # the work goes on
         raise
     owed = _take_owed(sid)
     with _lock:

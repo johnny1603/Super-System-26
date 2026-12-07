@@ -28,8 +28,11 @@ speaking it, so a spoken number can differ from the stored one. That breaks the 
 
 ## The wait
 
-Our round trip sits inside the conversation. Three layers: (1) the vendor agent's fixed bridge lines after 2 s of
-silence (`soft_timeout_config`, fixed Hebrew words, never generated); (2) our stream keeps the connection alive with
+Our round trip sits inside the conversation. The vendor's own filler is OFF (`soft_timeout_config.timeout_seconds = -1`, 2026-12-07): until then
+it spoke a fixed line at 2 s, before the agent's own words could be heard and outside our record. One layer owns the
+"I am looking into it" moment - ours (`voice_session`, the agent's own words at `WAIT_SECONDS`). What that leaves:
+a turn that takes under `WAIT_SECONDS` is answered after a silence with nothing said in it; the gap stopwatch in
+`scripts/voice_report.sh` shows how long those silences really are. Two layers remain: (2) our stream keeps the connection alive with
 comments while the brain works; (3) after 25 s we answer the fixed line "still working, the answer will appear in the
 chat", the brain keeps working and stores its answer in the chat; a new turn meanwhile gets a fixed line, never a
 second run.
@@ -207,3 +210,24 @@ length of time in any of the five languages and no digit at all, not a repeat of
 A line that fails the check or has not arrived `HOLD_GRACE_SECONDS` past the wait is replaced by a fixed line - never
 silence. `scripts/voice_report.sh` shows how many were his own words. Cost: a turn that takes 2.5-6 s pays for a line
 that is never spoken. Whether the line arrives in time on a real call is not measured yet.
+
+## Client 27's call of 2026-12-07: three faults
+
+Heard: the vendor's two fixed lines, then "I did not hear you" to room noise, then the greeting again and a reconnection.
+
+1. **One owner of "I am looking into it": ours.** The vendor's soft timeout is sent as `-1` (off, by their
+   documentation). It fired on ordinary latency, not on work, and always before our line. Our timer was NOT moved.
+2. **An utterance with no words is not a turn and gets no reply.** The cause was ours: `turn` deliberately answered
+   the first noise of a call with `NOT_HEARD` ("asked once to repeat") whenever nothing was pending on that instance.
+   It now answers with silence, always; `NOT_HEARD` is spoken by nothing. A call the vendor drops while its question is
+   being answered marks the answer as OWED on the stored row (`late`), so the next call - on any instance - speaks it:
+   the question is never discarded. A failed answer says `TROUBLE`, never "I did not hear".
+3. **The greeting once a call.** Three nets, because the cause is NOT proven (no log was read): `no_second_greeting`
+   takes the greeting's sentences out of anything the agent answers; the spoken rule tells the agent it is mid-call;
+   after `voice_setup.sh` the vendor's agent is READ BACK (`stored_settings`) and a line is reconnected only when the
+   vendor really holds no greeting (`vendor_holds` in the script's output) - otherwise a drop ends the call; and a
+   reconnected line starts silent on the page, so a greeting on it is neither heard nor shown.
+
+UNVERIFIED until a live call: that `-1` is accepted, that an empty answer is simply not spoken (it may itself be what
+dropped the line), the shape of the agent read-back, and `setVolume` on the page. The disconnect reasons are in
+`bash scripts/voice_report.sh` ("reasons").

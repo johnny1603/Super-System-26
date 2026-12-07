@@ -31,6 +31,11 @@ VIA = "voice"
 # What the marking means, for every agent that reads history (brace-free: it is concatenated into prompt templates).
 SPOKEN_RULE = """
 
+IN A VOICE CALL (voice_conversation is present) you are in the MIDDLE of a live call: the greeting was already said
+when the call opened. Never greet again, never introduce yourself, never ask what the client wants to talk about -
+answer what was just said. When you could not make out part of it, answer the part you did understand first and only
+then ask about the part you missed.
+
 SPOKEN TURNS. An entry of conversation_history with "spoken": true was SAID in a voice conversation, not typed (and
 when voice_conversation is present, so is the message you are answering now). It is the same conversation: remember
 it and build on it exactly like a typed turn. But the client's spoken words reached you as a transcription and can

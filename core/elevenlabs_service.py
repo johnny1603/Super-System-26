@@ -171,6 +171,15 @@ def save_agent(api_key: str, body: dict, agent_id: str = "") -> str:
     return agent_id or str((response.json() or {}).get("agent_id") or "")
 
 
+def get_agent(api_key: str, agent_id: str) -> dict:
+    """The voice agent AS THE VENDOR STORES IT (their reference: GET /v1/convai/agents/{id}; first read 2026-12-07,
+    never run live before). What we sent is not proof of what is stored - this is."""
+    response = httpx.get(f"{API_BASE}/v1/convai/agents/{agent_id}", headers=_headers(api_key), timeout=30)
+    if response.status_code != 200:
+        raise _error(response, "get_agent")
+    return response.json()
+
+
 def conversation_details(api_key: str, conversation_id: str) -> dict:
     """The vendor's own record of one conversation (its status, duration and what it charged)."""
     response = httpx.get(f"{API_BASE}/v1/convai/conversations/{conversation_id}", headers=_headers(api_key), timeout=30)

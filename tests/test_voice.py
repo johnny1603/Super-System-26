@@ -348,7 +348,7 @@ class OneBrain(Base):
 
     def test_nothing_heard_and_time_up_never_reach_the_brain(self):
         started = self._open()
-        self.assertEqual(self._said(self._call(started, "  ")), vs.NOT_HEARD)
+        self.assertEqual(self._said(self._call(started, "  ")), "")                          # no words = no turn = no reply
         row = self.store[vs.PREFIX + started["session"]]
         row["started"] = time.time() - vs.MAX_SESSION_SECONDS - 5
         self.assertEqual(self._said(self._call(started, "עוד שאלה")), vs.TIME_IS_UP)
@@ -380,7 +380,7 @@ class OneBrain(Base):
         self.assertEqual(len(self.asked), 2)                                                 # answered in order, one at a time
         # ...and what nobody spoke is spoken by the next call, whatever it carried
         self.assertEqual(self._said(self._call(started, "...", history=["a", "b"])), "סיימתי. סיימתי.")
-        self.assertEqual(self._said(self._call(started, "...", history=["a", "b", "c"])), vs.NOT_HEARD)   # nothing owed any more
+        self.assertEqual(self._said(self._call(started, "...", history=["a", "b", "c"])), "")             # nothing owed any more: silence
 
     def _idle(self, started):
         job, t0 = vs._job(started["session"]), time.time()
@@ -394,12 +394,60 @@ class OneBrain(Base):
             self.assertFalse(vs.heard(noise), noise)
         for real in ("כן", "5", "ok", "מה המצב?"):
             self.assertTrue(vs.heard(real), real)
-        self.assertEqual(self._said(self._call(started, "...")), vs.NOT_HEARD)               # asked once to repeat
-        self.assertEqual(self._said(self._call(started, "…", history=["..."])), "")          # then quiet
+        # client 27, 2026-12-07: room noise got "I did not hear you" and the call never recovered. NOTHING is said.
+        self.assertEqual(self._said(self._call(started, "...")), "")
+        self.assertEqual(self._said(self._call(started, "…", history=["..."])), "")
         self.assertEqual(self.asked, [])
+        turn = vs.inspect.getsource(vs.turn) if hasattr(vs, "inspect") else __import__("inspect").getsource(vs.turn)
+        self.assertNotIn("NOT_HEARD", turn)                                                  # no path of a turn can speak it
+        self.assertNotIn("NOT_HEARD", __import__("inspect").getsource(vs._drain))
         self.assertNotIn(vs.NOT_HEARD, self.notes)                                           # nothing of it is written in the chat
         self.assertEqual(self._said(self._call(started, "מה המצב?", history=["...", "…"])), vs.spoken(self.reply["reply"]))
         self.assertEqual(len(self.asked), 1)
+
+    def test_a_call_the_vendor_dropped_keeps_its_question_and_the_answer_is_owed(self):
+        # the noise made the vendor drop the call that was waiting for the answer: the question must survive it
+        import threading
+        gate = threading.Event()
+        self._patch(vs, "_brain", lambda agent, text, who, cid: (gate.wait(5), self.asked.append(text), self.reply)[2])
+        self._patch(vs, "_hold", lambda sid: None)
+        started = self._open()
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.05)
+        body = {"model": "uallak-itzik", "stream": True, "elevenlabs_extra_body": {"token": started["token"]},
+                "messages": [{"role": "user", "content": "בוקר טוב, מה קורה?"}]}
+        sid, row, _ = vs.authorize(vs.llm_secret(), body)
+        stream = vs.turn(sid, row, body)
+        next(stream)                                                                         # a keep-alive: the turn is running
+        stream.close()                                                                       # the vendor hung up on it
+        self.assertTrue(self.store[vs.PREFIX + started["session"]].get("late"))              # the page is told an answer is coming
+        gate.set()
+        self._idle(started)
+        self.assertEqual(self.store[vs.PREFIX + started["session"]].get("owed"), [vs.spoken(self.reply["reply"])])   # kept on the stored row
+        self.assertEqual(self._said(self._call(started, "...", history=["בוקר טוב, מה קורה?"])), vs.spoken(self.reply["reply"]))
+        self.assertEqual(self.asked, ["בוקר טוב, מה קורה?"])                                  # asked once; the noise asked nothing
+
+    def test_the_greeting_is_said_once_a_call_whatever_the_agent_answers(self):
+        first = voice_agents.AGENTS["uri"]["first_message"]
+        self.assertEqual(vs.no_second_greeting(first, "uri"), "")
+        self.assertEqual(vs.no_second_greeting("היי, אני אורי. בדקתי, האתר עלה מקום.", "uri"), "בדקתי, האתר עלה מקום.")
+        self.assertEqual(vs.no_second_greeting("בדקתי, האתר עלה מקום.", "uri"), "בדקתי, האתר עלה מקום.")
+        started = self._open()
+        self.reply = {"reply": voice_agents.AGENTS["itzik"]["first_message"]}                # the agent "answers" with his greeting
+        self.assertEqual(self._said(self._call(started, "מה?")), "")                         # it is not spoken
+        self.reply = {"reply": ""}
+        self.assertEqual(self._said(self._call(started, "ומה עכשיו?", history=["מה?"])), vs.TROUBLE)   # his side failed: said so, never "I did not hear"
+        # the vendor's side: the stored agent is READ BACK, and a line is reconnected only when it holds no greeting
+        from core import elevenlabs_service
+        for held, said, ok in (({"conversation_config": {"agent": {"first_message": ""}, "turn": {"soft_timeout_config": {"timeout_seconds": -1}}}}, {"greeting": "empty", "own_filler": "off"}, True),
+                               ({"conversation_config": {"agent": {"first_message": "hi"}, "turn": {"soft_timeout_config": {"timeout_seconds": 2.0}}}}, {"greeting": "present", "own_filler": "on"}, False),
+                               ({}, {"greeting": "not_read", "own_filler": "not_read"}, False)):
+            self._patch(elevenlabs_service, "get_agent", lambda key, agent_id, held=held: held)
+            self.assertEqual(voice_agents.stored_settings("k", "a"), said)
+        self.assertIn('"greets_by_page": kept.get("greeting") == "empty"', _src("core", "voice_agents.py"))
+        self.assertIn("Never greet again, never introduce yourself", _src("core", "voice_mode.py"))
+        page = _src("dashboard", "assets", "agent-voice.js")
+        self.assertIn("conv.setVolume({ volume: 0 })", page)                                 # a reconnected line starts silent
+        self.assertIn("same(m.message, session.greeting)", page)
 
     def test_noise_while_a_turn_is_answered_waits_for_that_answer(self):
         import threading
@@ -456,7 +504,10 @@ class OneBrain(Base):
         self.assertEqual(prompt["custom_llm"]["request_headers"], {vs.HEADER: vs.llm_secret()})
         self.assertEqual(body["conversation_config"]["agent"]["language"], "he")
         self.assertEqual(body["conversation_config"]["tts"]["voice_id"], "gO1BelrHumqvhEQhR5eo")
-        self.assertFalse(body["conversation_config"]["turn"]["soft_timeout_config"]["use_llm_generated_message"])
+        # ONE layer owns "I am looking into it": ours. The vendor's own filler is off, and holds no line to say.
+        self.assertEqual(body["conversation_config"]["turn"]["soft_timeout_config"], {"timeout_seconds": -1, "use_llm_generated_message": False})
+        self.assertFalse(hasattr(voice_agents, "BRIDGE"))
+        self.assertGreater(vs.HOLD_AT_SECONDS, 0)
         self.assertTrue(body["platform_settings"]["auth"]["enable_auth"])
         self.assertTrue(body["platform_settings"]["overrides"]["custom_llm_extra_body"])
         self.assertFalse(body["platform_settings"]["privacy"]["record_voice"])

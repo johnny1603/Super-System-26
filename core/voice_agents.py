@@ -21,7 +21,12 @@ KEY_ENV = "ELEVENLABS_AGENTS_KEY"
 STORE = "voice_agents"
 LLM_PATH = "/api/voice/llm/v1"
 RETENTION_DAYS = 30
-SOFT_TIMEOUT_SECONDS = 2.0
+# THE VENDOR'S OWN FILLER IS OFF (the owner, 2026-12-07). The moment "I am looking into it" has ONE owner: our
+# server (voice_session: the agent's own words, in his character, stored on the record). The vendor's soft timeout
+# spoke a fixed line of its own at 2 s, before ours could ever be heard, and outside our record. -1 = disabled, by
+# the vendor's documentation (read 2026-12-07; not yet confirmed on a live call). Do not turn it back on to fill a
+# silence, and do not race it with our timer: one layer speaks.
+SOFT_TIMEOUT_SECONDS = -1
 
 AGENTS = {
     "itzik":  {"voice_id": "gO1BelrHumqvhEQhR5eo", "audience": "owner", "name": "uallak - Itzik",
@@ -98,10 +103,8 @@ def agent_for(client_id: int, persona: str) -> str:
     key = manager_identity.key_for(get_client(int(client_id)) or {})
     return key if key in AGENTS else manager_identity.DEFAULT_KEY
 
-# What the vendor's side may say BY ITSELF: the first line (in `AGENTS`) and these fixed bridges while our server
-# works. Fixed words, never generated (`use_llm_generated_message` stays off).
-BRIDGE = "רגע, בודק."
-BRIDGE_MORE = ["עוד רגע."]
+# What the vendor's side may say BY ITSELF: the first line (in `AGENTS`) and nothing else. It has no bridge line of
+# its own while our server works (SOFT_TIMEOUT_SECONDS), and never a generated one.
 
 # Never used to answer: our server is the model. It is here because the field exists, and so that a mistake in the
 # vendor's settings (their own model switched on by hand) still meets an instruction to say nothing of its own.
@@ -177,9 +180,8 @@ def config(agent: str) -> dict:
                 },
             },
             "tts": tts,
-            "turn": {"soft_timeout_config": {"timeout_seconds": SOFT_TIMEOUT_SECONDS, "message": BRIDGE,
-                                             "additional_soft_timeout_messages": BRIDGE_MORE,
-                                             "use_llm_generated_message": False, "max_soft_timeouts_per_generation": 2}},
+            # sent explicitly, so an agent that was created with the 2 s filler is switched off by the next setup run
+            "turn": {"soft_timeout_config": {"timeout_seconds": SOFT_TIMEOUT_SECONDS, "use_llm_generated_message": False}},
             "conversation": {"max_duration_seconds": voice_session.MAX_SESSION_SECONDS},
         },
         "platform_settings": {
@@ -230,10 +232,33 @@ def sync(agent: str = "itzik", dry_run: bool = False) -> dict:
     except elevenlabs_service.ElevenLabsError as e:
         # their refusal, as they gave it: the shape above was never sent before
         return {"ok": False, "code": "ERR_VOICE_VENDOR", "status": e.status, "vendor_code": e.code, "vendor_said": e.said}
+    # WHAT WE SENT IS NOT WHAT IS STORED. The agent is read back: only when the vendor really holds NO greeting of
+    # its own may a dropped line be reconnected inside a call (`greets_by_page`) - an agent that still holds one
+    # would greet again on every reconnection. Not read, or not empty = no reconnection; never a second greeting.
+    kept = stored_settings(key, agent_id)
     stored[agent] = {"agent_id": agent_id, "voice_id": spec["voice_id"], "synced_at": datetime.now(timezone.utc).isoformat(),
-                     "llm_url": public_url() + LLM_PATH, "greets_by_page": True}
+                     "llm_url": public_url() + LLM_PATH, "greets_by_page": kept.get("greeting") == "empty", "vendor_holds": kept}
     voice_session._write(STORE, stored)
-    return {"ok": True, "agent": agent, "agent_id": agent_id, "did": "updated" if existing else "created", "body": redacted(body)}
+    return {"ok": True, "agent": agent, "agent_id": agent_id, "did": "updated" if existing else "created",
+            "vendor_holds": kept, "body": redacted(body)}
+
+
+def stored_settings(key: str, agent_id: str) -> dict:
+    """{"greeting": empty | present | not_read, "own_filler": off | on | not_read} - read from the vendor, never assumed."""
+    from core import elevenlabs_service
+    try:
+        conf = (elevenlabs_service.get_agent(key, agent_id) or {}).get("conversation_config") or {}
+    except Exception as e:
+        print(f"[voice_agents] the stored agent was not read back ({type(e).__name__})")
+        return {"greeting": "not_read", "own_filler": "not_read"}
+    agent_part, turn = conf.get("agent"), conf.get("turn")
+    out = {"greeting": "not_read", "own_filler": "not_read"}
+    if isinstance(agent_part, dict) and "first_message" in agent_part:
+        out["greeting"] = "empty" if not str(agent_part.get("first_message") or "").strip() else "present"
+    soft = (turn or {}).get("soft_timeout_config") if isinstance(turn, dict) else None
+    if isinstance(soft, dict) and isinstance(soft.get("timeout_seconds"), (int, float)):
+        out["own_filler"] = "off" if soft["timeout_seconds"] < 0 else "on"
+    return out
 
 
 def status() -> dict:

@@ -66,13 +66,23 @@
       onMessage: function (m) {
         if (!mine() || !m || !m.message || m.message === session.ready) return;
         var user = m.source === 'user';
+        // A reconnected line starts SILENT (below). A greeting on it is neither heard nor shown; anything else is.
+        if (session.hushed) {
+          if (!user && same(m.message, session.greeting)) { session.hushedGreeting = true; return; }
+          unhush(session);
+        }
         if (user) { session.userAt = performance.now(); session.askAt = Date.now() + ASK_AFTER_MS; }
         else if (session.userAt && session.bridges.indexOf(m.message) < 0) {
           session.gaps.push(Math.round(performance.now() - session.userAt)); session.userAt = 0;      // his ANSWER started
         }
         session.opts.onMessage(user ? 'user' : 'agent', m.message);
       },
-      onModeChange: function (m) { if (mine()) session.opts.onState(m && m.mode === 'speaking' ? 'speaking' : 'listening'); },
+      onModeChange: function (m) {
+        if (!mine()) return;
+        var speaking = m && m.mode === 'speaking';
+        if (session.hushed && session.hushedGreeting && !speaking) unhush(session);     // the greeting nobody heard is over
+        session.opts.onState(speaking ? 'speaking' : 'listening');
+      },
       onDisconnect: function (details) { if (mine()) dropped(session, (details && (details.reason || details.message)) || 'closed'); },
       onError: function (message) { if (mine()) dropped(session, 'error ' + String(message || '').slice(0, 40)); },
     };
@@ -80,7 +90,23 @@
     var conv = await window.ElevenLabsClient.Conversation.startSession(config);
     if (!mine()) { try { conv.endSession(); } catch (e) { /* closed */ } return; }
     session.conv = conv;
+    if (!greeting && leg > 1) {
+      // THE GREETING IS SAID ONCE A CALL. This is a reconnection: if the line greets by itself anyway, nobody hears it.
+      session.hushed = true; session.hushedGreeting = false;
+      try { conv.setVolume({ volume: 0 }); } catch (e) { session.hushed = false; }
+      setTimeout(function () { if (mine() && session.hushed && !session.hushedGreeting) unhush(session); }, 2500);
+    }
     session.opts.onState('listening');
+  }
+
+  function same(a, b) {
+    var clean = function (t) { return String(t || '').replace(/[^\u0590-\u05FFA-Za-z0-9]+/g, ''); };
+    return !!clean(b) && clean(a) === clean(b);
+  }
+
+  function unhush(session) {
+    session.hushed = false; session.hushedGreeting = false;
+    try { if (session.conv) session.conv.setVolume({ volume: 1 }); } catch (e) { /* the line is gone */ }
   }
 
   // The line closed and the client did not end the call: the same call goes on, on a new line, without a greeting.
@@ -116,11 +142,12 @@
     if (live) return;
     var session = { persona: opts.persona, id: '', conv: null, ended: false, timer: null, counted: false, opts: opts, leg: 0,
       canResume: false, resuming: false, quickDrops: 0, connectedAt: 0, gaps: [], userAt: 0, askAt: 0, asking: false,
-      ready: '', bridges: [], asker: null };
+      ready: '', bridges: [], asker: null, greeting: '', hushed: false, hushedGreeting: false };
     live = session;
     try {
       var d = await post('/start', { persona: opts.persona });
       session.id = d.session; session.ready = d.ready || ''; session.bridges = d.bridges || [];
+      session.greeting = d.first_message || d.greeting || '';
       session.canResume = !!d.greeting;         // a line that greets by itself would greet again: it is not reconnected
       await loadSdk();
       session.timer = setTimeout(function () { finish(session, ''); }, (d.max_seconds || 900) * 1000);
