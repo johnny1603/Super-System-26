@@ -1529,7 +1529,14 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `OPERATOR_AUTONOMOUS_ENABLED`, read only in the protected `core/operator_changes.py`, turned by the owner
   (`scripts/set_itzik_autonomy.sh`); `operator_changes.stop_reason` (deletes data / keys or secrets / a deploy that
   already failed) stops it whatever the switch says. Do not widen those patterns' exceptions or open the owner-tap
-  Tier 2 actions to it without the owner. `tests/test_work_requests.py`.
+  Tier 2 actions to it without the owner. `tests/test_work_requests.py`. (2026-12-08) The stops match what a change
+  DOES (its full edits), and a FOURTH stop: `operator_changes.undeployed` - an automatic deploy never carries
+  anything else on master that is not running. He closes what he opened (`close_change`; the card's close button);
+  the sweep deletes his `operator/<id>` branches and tracks merged-not-running changes. `tests/test_operator_closing.py`.
+- **DEPLOY = `bash scripts/deploy.sh`** (2026-12-08), the owner's command:
+  `cd /home/johnosaki94/super-system && git pull && bash scripts/deploy.sh`. Every setting lives in
+  `deploy/cloud_run.env`; the workflow runs the same script; nothing else may run `gcloud run deploy` or name a
+  deploy flag (`tests/test_deploy_settings.py`). It stamps `BUILD_COMMIT` on every deploy.
 - `core/export_service.py` — .xlsx written with stdlib `zipfile` (no openpyxl), a
   print-styled HTML view the browser turns into a PDF (Hebrew needs an embedded font +
   bidi shaping the container lacks), and Google Doc HTML for `drive_service`. Adding an

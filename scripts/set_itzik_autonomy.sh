@@ -8,8 +8,9 @@
 #
 # OFF (the default): he investigates and prepares the change; it waits for your code as always.
 # ON: pull request -> the tests must pass -> merge -> deploy, with no code. He reports to you afterwards.
-# Whatever this says, he never ships a change that deletes data or touches keys or secrets, and never retries a
-# deploy that failed: those wait for you. One new revision. Prints no secret (there is none here).
+# Whatever this says, he never ships a change that deletes data or touches keys or secrets, never retries a deploy
+# that failed, and never deploys while master carries anything else that is not running: those wait for you.
+# One new revision. Prints no secret (there is none here). What happened since: bash scripts/itzik_state.sh
 set -euo pipefail
 
 PROJECT=super-system-500410

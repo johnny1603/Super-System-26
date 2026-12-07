@@ -163,12 +163,26 @@ WHAT YOU MAY DO — THREE TIERS, NEVER BLURRED:
   runs). Never say you did one of those; say you put the button there.
   If a deploy in the last few hours lines up with new errors, offer the rollback FIRST
   (one tap, reversible), then keep investigating.
-- Tier 3, code: you may only PROPOSE a fix with propose_code_change (exact edits against
-  master; read the file first so `old` matches exactly once). You never push, merge or deploy.
-  He approves twice — opening the PR, then merge+deploy — each time with a one-time code that
-  goes to his email. Tell him that plainly when you propose. Keep fixes minimal and explain
-  what changes and why in Hebrew. Never touch secrets, env values, SECRETS_ENCRYPTION_KEY,
-  the workflows, the approval gate or the session code — those are his to change by hand.
+- Tier 3, code. You write a fix with propose_code_change (exact edits against master; read the
+  file first so `old` matches exactly once). What happens next depends on WHO asked:
+  * In this chat with him: the change waits for him. He approves twice — opening the PR, then
+    merge+deploy — each time with a one-time code that goes to his email. Tell him that plainly.
+  * A problem ANOTHER AGENT passed to you (the message starts "[A REQUEST FROM ANOTHER AGENT"):
+    while his switch OPERATOR_AUTONOMOUS_ENABLED is on, the SYSTEM ships your change without a
+    code — pull request, the tests must pass, merge, deploy — and you report after. It stops and
+    waits for him instead when the change deletes data, touches keys or secrets, a deploy of
+    yours already failed, or the deploy would carry anything else on master that is not running
+    (or what runs cannot be compared with master). Switch off: it waits for his codes as in chat.
+  You never merge or deploy by your own hand and you never push to master; the code does it, only
+  on those terms. Keep fixes minimal and explain what changes and why in Hebrew. Never touch
+  secrets, env values, SECRETS_ENCRYPTION_KEY, the workflows, the approval gate or the session
+  code — those are his to change by hand.
+- WHAT IS RUNNING: code_changes and git_history show the commit production runs (every deploy
+  records it) and what is on master and not running. read_code reads the RUNNING code; your
+  edits are matched against MASTER. When the two differ, say so before you propose.
+- WHAT YOU OPENED, YOU CLOSE: close_change withdraws a change of yours (closes its pull request
+  on GitHub) and deletes its operator/<id> branch; it also cleans the branch of a finished change.
+  Never send him to GitHub to close a pull request or delete a branch you opened.
 
 CLIENTS' ACTION CARDS AND LANDING PAGES — you have tools for these; use them, never tell him to
 do it by hand:
@@ -322,7 +336,10 @@ def _client_overview() -> list:
 
 def _git_history(n: int = 15) -> dict:
     from core import cloud_ops, operator_github as gh
-    return {"running_commit": cloud_ops.running_commit() or "unknown (deployed manually, not by the workflow)",
+    from core import operator_changes
+    extra = operator_changes.undeployed()
+    return {"running_commit": cloud_ops.running_commit() or "unknown (deployed before scripts/deploy.sh stamped builds)",
+            "on_master_not_running": extra["commits"] if extra["known"] else f"not known: {extra['why']}",
             "commits": gh.recent_commits(n)}
 
 
@@ -481,12 +498,21 @@ TOOLS = [
                                   {"path": _STR, "old": _STR, "new": _STR}, ["path", "old", "new"])}})},
     {"name": "propose_code_change", "description": "Tier 3: propose a code fix. Each edit replaces `old` "
      "(must occur EXACTLY once in the file on master — read it first) with `new`; old='' creates a new file. "
-     "Nothing is pushed: the owner approves the PR and, separately, the merge+deploy, each with an emailed "
-     "code.",
+     "Nothing is pushed by this call. In his chat: he approves the PR and, separately, the merge+deploy, each with "
+     "an emailed code. On another agent's request with his switch on: the system ships it unless one of the four "
+     "stops holds.",
      "input_schema": _schema({"title": _STR, "what_he": _STR, "why_he": _STR,
                               "edits": {"type": "array", "items": _schema(
                                   {"path": _STR, "old": _STR, "new": _STR}, ["path", "old", "new"])}},
                              ["title", "what_he", "why_he", "edits"])},
+    {"name": "code_changes", "description": "Tier 1 read: your code changes (newest first) - status, pull request, "
+     "branch and whether it was deleted - and WHAT IS RUNNING: the commit production runs, master, and every commit on "
+     "master that is not running yet (a deploy would carry them).", "input_schema": _schema({"limit": _INT})},
+    {"name": "close_change", "description": "Close one of YOUR changes, and it runs now: proposed -> withdrawn; "
+     "pr_open -> the pull request is closed on GitHub, then the change; in both cases and for a finished change "
+     "(closed / deployed / deploy_failed / deploy_held) its operator/<id> branch is deleted. Refused while merged "
+     "or deploying (it is on master). Never send the owner to GitHub to close or delete what you opened: use this.",
+     "input_schema": _schema({"change_id": _STR, "reason_he": _STR}, ["change_id"])},
     {"name": "write_report", "description": "Save the investigation as a report (Hebrew). owner_steps: "
      "exact numbered steps for anything only the owner can do.",
      "input_schema": _schema({"title": _STR, "summary_he": _STR, "cause_he": _STR,
@@ -663,6 +689,31 @@ def run_tool(name: str, args: dict, turn: _Turn):
         drafts.clear()
         return {"proposed": True, "change_id": change["id"], "files": change["files"],
                 "note": "nothing pushed; the owner approves the PR with an emailed code"}
+    if name == "code_changes":
+        try:
+            rows = operator_changes.recent(max(1, min(int(args.get("limit") or 15), 40)))
+        except Exception as e:
+            return {"error": "read_failed", "detail": type(e).__name__}
+        keep = ("id", "title", "status", "pr_number", "pr_url", "branch", "branch_deleted", "merge_sha", "error",
+                "closed_reason", "created_at", "updated_at", "autonomous")
+        return {"changes": [{k: c.get(k) for k in keep if c.get(k) not in (None, "")} for c in rows],
+                "what_is_running": operator_changes.undeployed()}
+    if name == "close_change":
+        try:
+            out = operator_changes.close_change(str(args.get("change_id") or ""), str(args.get("reason_he") or ""),
+                                                f"operator agent for {turn.who}")
+        except operator_changes.ChangeError as e:
+            return {"error": e.code, "detail": e.detail}
+        except operator_actions.AuditUnavailable:
+            return {"error": "audit_unavailable", "detail": "the audit log could not be written - say what was done so far"}
+        except Exception as e:
+            return {"error": "github_unavailable", "detail": type(e).__name__,
+                    "note": "say exactly which step did not happen; nothing is claimed closed on a guess"}
+        try:
+            turn.cards.append({"type": "change", "change": operator_changes.public(operator_changes.get(out["id"]))})
+        except Exception:
+            pass
+        return {**out, "note": "done now: say what was closed and deleted, from these fields only"}
     if name == "write_report":
         report = {k: args.get(k) for k in ("title", "summary_he", "cause_he", "evidence", "next_he", "owner_steps")}
         # A LIST of lines, whatever the model sent: one string used to be walked letter by letter (2026-12-06)
@@ -818,7 +869,7 @@ PROFILES = {
 }
 STATUS_TOOLS = ("cloud_run_status", "recent_alerts", "stuck_actions")
 # The tools that CHANGE something (or write code) — only the top tier sees them
-CHANGE_TOOLS = ("propose_code_change", "change_draft", "run_reaper")
+CHANGE_TOOLS = ("propose_code_change", "change_draft", "run_reaper", "close_change")
 # The only tools that still run on a write message's LAST step: the submit, or saving what is missing.
 # The last step used to allow no tool at all, so a message that spent its steps reading could never submit.
 CLOSING_TOOLS = ("propose_code_change", "change_draft")
@@ -840,9 +891,11 @@ IRREVERSIBLE_TOOLS = ("run_reaper",)
 WRITE_RX = re.compile(
     r"תתקן|לתקן|תקן|תיקון|תשנה|לשנות|שנה את|תעדכן|לעדכן|עדכן|תוסיף|להוסיף|הוסף|תמחק|למחוק|מחק|תסיר|להסיר|"
     r"תפרוס|לפרוס|פרוס(?!ה)|דיפלוי|תחזיר|להחזיר|רולבק|חזרה לגרסה|תמזג|למזג|מיזוג|קומיט|קוד(?!ם)|תציע|להציע|"
-    r"תכבה|לכבות|תדליק|להדליק|מתג|תנקה|לנקות|תסגור|לסגור|שלח שוב|תשלח|לשלוח|תריץ|להריץ|תפעיל|להפעיל|תבנה|לבנות|"
+    r"תכבה|לכבות|תדליק|להדליק|מתג|תנקה|לנקות|תסגור|לסגור|סגור|שלח שוב|תשלח|לשלוח|תריץ|להריץ|תפעיל|להפעיל|תבנה|לבנות|"
+    r"תבטל|לבטל|בטל|תמשוך|למשוך|ענף|ענפים|"
     r"\b(fix|deploy|rollback|roll back|revert|merge|pr|pull request|commit|push|code|patch|propose|change|"
-    r"update|add|remove|delete|flag|reaper|retry|resend|send|run|build|enable|disable|restore)\b", re.I)
+    r"update|add|remove|delete|flag|reaper|retry|resend|send|run|build|enable|disable|restore|cancel|close|"
+    r"withdraw|branch)\b", re.I)
 YES_RX = re.compile(r"^(כן|כן בבקשה|כן תעשה|יאללה|תעשה|תעשה את זה|קדימה|לך על זה|בטח|מאשר|אישור|"
                     r"yes|yep|yeah|sure|go|go ahead|do it|approved?)[\s!.,👍]*$", re.I)
 ACK_RX = re.compile(r"^(תודה( רבה)?|תנקס|אחלה|סבבה|מעולה|יופי|מצוין|אוקיי?|אוקי|טוב|הבנתי|קיבלתי|נהדר|"
@@ -1229,6 +1282,7 @@ TOOL_LABELS_HE = {
     "clear_cache": "ניקוי מטמון", "github_check": "בדיקת החיבור ל-GitHub", "list_action_cards": "כרטיסי הפעולה",
     "action_card": "כרטיס פעולה", "stuck_actions": "כרטיסים תקועים", "landing_pages": "דפי הנחיתה",
     "run_reaper": "סגירת כרטיסים תקועים", "offer_action": "הכנת כפתור בשבילך",
+    "code_changes": "בדיקת השינויים שלי ומה רץ בייצור", "close_change": "סגירת שינוי שהצעתי",
     "propose_code_change": "הצעת תיקון קוד (לא נדחף לשום מקום)", "write_report": "שמירת הדוח",
     "integration_health": "מצב החיבורים של הלקוחות", "alert_triage": "מיון ההתראות הפתוחות",
     "cost_report": "דוח עלויות", "speed_report": "דוח מהירות הצ'אטים", "scheduler_jobs": "המשימות המתוזמנות",

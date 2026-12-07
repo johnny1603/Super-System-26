@@ -250,7 +250,11 @@ class TheThreeStops(unittest.TestCase):
         self.assertIn("deletes data", self._stop(self._change("+x = 1", files=("core/client_deletion.py",))))
 
     def test_keys_and_secrets_stop(self):
-        self.assertIn("keys or secrets", self._stop(self._change("+    key = os.environ.get('X')")))
+        # 2026-12-08: matched on what the change DOES - a key read stops, a word that merely looks like one does not
+        self.assertIn("keys or secrets", self._stop(self._change("+    key = os.environ.get('X_API_KEY')")))
+        for line in ("+    r = create(max_tokens=900)", "+    items.remove(x)", "+    # the token budget",
+                     "+    on = os.environ.get('OPERATOR_AUTONOMOUS_ENABLED')"):
+            self.assertEqual("", self._stop(self._change(line)), line)
 
     def test_a_deploy_that_failed_once_stops(self):
         self.assertIn("already failed", self._stop(self._change("+x = 1", status="deploy_failed")))

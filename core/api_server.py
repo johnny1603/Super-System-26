@@ -9503,6 +9503,71 @@ def operator_change_merge_deploy(change_id: str, req: OperatorApproveRequest, re
     except operator_actions.AuditUnavailable:
         raise HTTPException(status_code=503, detail={"code": "ERR_AUDIT_UNAVAILABLE"})
 
+@app.post("/api/admin/operator/changes/{change_id}/close")
+def operator_change_close(change_id: str, request: Request):
+    fp, who = _operator_admin(request)
+    # The owner withdraws a change from its card (the same function איציק's close_change runs): the PR is closed on
+    # GitHub, then the change, then its operator/<id> branch is deleted. No code: nothing reaches master by closing.
+    from core import operator_actions, operator_agent, operator_changes, operator_github
+    try:
+        with operator_agent.irreversible_step(operator_changes.OTHERS_HE["close_step"]):
+            out = operator_changes.close_change(change_id, "closed by the owner from the card", who)
+        return {"success": True, "data": {**out, "change": operator_changes.public(operator_changes.get(change_id))}}
+    except operator_changes.ChangeError as e:
+        raise _operator_error(e)
+    except operator_github.GitHubError as e:
+        raise HTTPException(status_code=502, detail={"code": f"ERR_GITHUB_{e.code}", "detail": e.detail})
+    except operator_actions.AuditUnavailable:
+        raise HTTPException(status_code=503, detail={"code": "ERR_AUDIT_UNAVAILABLE"})
+
+@app.get("/api/admin/running-build", dependencies=[Depends(_require_admin_key)])
+def admin_running_build():
+    # scripts/deploy.sh, BEFORE it deploys: the commit production runs now (its BUILD_COMMIT stamp) and every change
+    # of the operator that is merged to master and NOT running (the next deploy would carry it). Reads only.
+    import os as _os
+    from core import cloud_ops, operator_changes
+    held = []
+    try:
+        held = [{k: c.get(k) for k in ("id", "title", "status", "merge_sha")}
+                for c in operator_changes.recent(60) if c.get("status") in ("deploy_failed", "deploy_held") and c.get("merge_sha")]
+    except Exception as e:
+        print(f"[running-build] operator changes not read ({type(e).__name__})")
+    return {"success": True, "data": {"commit": cloud_ops.running_commit(), "revision": _os.environ.get("K_REVISION", ""),
+                                      "merged_not_deployed": held}}
+
+@app.get("/api/admin/autonomy/state", dependencies=[Depends(_require_admin_key)])
+def admin_autonomy_state(hours: int = 48):
+    # scripts/itzik_state.sh: is the switch live IN THIS RUNNING VERSION, every autonomous step and refusal in the
+    # audit, what runs vs master, the operator's changes and his open pull requests / branches on GitHub. Reads only.
+    from core import operator_actions, operator_changes, operator_github, technical_escalation
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    since = (_dt.now(_tz.utc) - _td(hours=max(1, min(int(hours), 24 * 14)))).isoformat()
+    out = {"autonomy_live_in_this_version": operator_changes.autonomy_enabled(), "since": since}
+    try:
+        rows = operator_actions.recent_audit(500)
+        out["autonomous_audit"] = [r for r in rows if str(r.get("at") or "") >= since[:19]
+                                   and ("AUTONOMOUS" in r["entry"] or "CLOSED" in r["entry"] or "withdraw" in r["entry"])]
+        out["refusals"] = [r for r in out["autonomous_audit"] if "REFUSED" in r["entry"]]
+    except Exception as e:
+        out["audit_error"] = type(e).__name__
+    try:
+        out["escalations"] = technical_escalation.counts()
+    except Exception as e:
+        out["escalations_error"] = type(e).__name__
+    out["what_is_running"] = operator_changes.undeployed(fresh=True)
+    try:
+        keep = ("id", "title", "status", "pr_number", "pr_url", "branch", "branch_deleted", "merge_sha", "error",
+                "closed_reason", "autonomous", "updated_at")
+        out["changes"] = [{k: c.get(k) for k in keep} for c in operator_changes.recent(40)]
+    except Exception as e:
+        out["changes_error"] = type(e).__name__
+    try:
+        out["open_prs"] = operator_github.open_operator_prs()
+        out["branches"] = operator_github.operator_branches()
+    except Exception as e:
+        out["github_error"] = getattr(e, "code", type(e).__name__)
+    return {"success": True, "data": out}
+
 @app.get("/api/admin/view-as/audit")
 def admin_view_as_audit(request: Request, limit: int = 100):
     _require_admin(request)

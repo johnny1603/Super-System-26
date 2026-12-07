@@ -190,9 +190,8 @@ Google-data purge, like the other audit sources.
 **Rollback:** traffic-only PATCH (no new revision, template and env untouched) to the newest
 READY revision older than the serving one; "return to latest" undoes it. The page shows the
 button at all times and a red banner when a deploy < 3 h old has ≥ 5 ERROR log entries.
-⚠ After a rollback traffic is *pinned*: a manual `gcloud run deploy` will NOT receive traffic
-until you tap "חזרה לגרסה האחרונה" (or add `--to-latest`). The deploy workflow always ends with
-`update-traffic --to-latest`.
+⚠ After a rollback traffic is *pinned*. Every deploy goes through `scripts/deploy.sh` (the
+owner's and the workflow's, 2026-12-08), which always ends with `update-traffic --to-latest`.
 
 **Flags:** an override row in `app_settings` (`flag_override:<NAME>`) wins over the env value; no
 redeploy. The round-2 Google flags can be switched OFF here (kill switch) but never ON — ON
@@ -290,8 +289,34 @@ clients, client state, code); Cloud Run/logs answer "no permission yet" and Tier
 - Routing, budget and stop have been tested with a scripted fake model only — never against
   the real API.
 - Cache clear is per instance; other instances expire theirs by TTL.
-- `running_commit` is known only for deploys made by the workflow (`BUILD_COMMIT` file);
-  manual Cloud Shell deploys show "unknown".
+- `running_commit` (the `BUILD_COMMIT` file) is written by `scripts/deploy.sh` on EVERY deploy since
+  2026-12-08 - the owner's and the workflow's. A revision deployed before that shows "unknown" until
+  the next deploy.
+
+## What runs, what else ships, closing what he opened (2026-12-08)
+
+- **One deploy.** `deploy/cloud_run.env` holds every setting; `scripts/deploy.sh` is the only thing
+  that deploys; the owner runs it in Cloud Shell, the workflow runs it for the operator
+  (`tests/test_deploy_settings.py`). The workflow deployed with 512Mi while the owner used 1Gi.
+- **The fourth stop.** A deploy ships all of master. Before an automatic merge+deploy
+  (`operator_changes.autonomous_merge_and_deploy`) the running commit is compared with master
+  (`undeployed`); anything else that would go up - or a running commit that cannot be placed on
+  master - stops it and the owner is asked, with the list. Read again after the merge: if master
+  moved in between, the deploy is not started (`deploy_held`). The gated path shows the same list in
+  the merge-code email and on the card: the owner decides.
+- **The stops read what a change DOES** (`stop_reason`, read on its full edits, not the cut diff):
+  a delete reaching a store, an env key read / env write / key variable / encryption / auth header.
+  `max_tokens`, a list's `.remove()` and the word "token" in a comment no longer stop a fix.
+- **He closes what he opened.** `close_change` (his tool, and the card's button, route
+  `/api/admin/operator/changes/{id}/close`): proposed -> withdrawn; pr_open -> the PR is closed on
+  GitHub, then the change; the `operator/<id>` branch is deleted. Refused once merged.
+- **The sweep** (`close_abandoned`, every 30 minutes): a PR closed or merged by hand is settled at
+  once; branches of merged / closed changes are deleted (and branches no record holds open); a
+  change merged and NOT running (`deploy_failed`, `deploy_held`) is told to the owner once and
+  settled as deployed when a later deploy runs it. `scripts/deploy.sh` lists such changes before
+  it deploys.
+- **What happened, read live:** `bash scripts/itzik_state.sh` - the switch as the RUNNING version
+  reads it, every autonomous step and refusal, running vs master, his open changes, PRs, branches.
 - Nothing here has run against live GCP/GitHub yet — the API shapes are from the docs; the
   likeliest first-run fix is an IAM permission the script missed.
 

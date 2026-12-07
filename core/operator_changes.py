@@ -4,6 +4,11 @@ The lifecycle of one change, each arrow a separate owner approval:
 
   proposed ──(approve + emailed code)──▶ pr_open ──(approve + NEW code)──▶ deploying ──▶ deployed | deploy_failed
 
+(2026-12-08) closed = withdrawn (close_change) or abandoned (close_abandoned); deploy_held = merged, deploy NOT
+started (master moved during an automatic merge, or the PR was merged by hand): like deploy_failed it is on master
+and not running, and the next deploy carries it - the sweep tells the owner and settles it once a deploy runs it.
+The operator/<id> branch is deleted once its PR is merged or closed.
+
 - propose(): the agent's edits are applied IN CODE to the current master
   text (each `old` must occur exactly once), checked against PROTECTED, and
   turned into a unified diff. Nothing is written anywhere but our own row.
@@ -181,7 +186,7 @@ def public(change: dict) -> dict:
     """What the page shows (the edits themselves stay server-side; the diff is the view)."""
     keys = ("id", "title", "what_he", "why_he", "status", "files", "diff", "base_sha", "branch",
             "pr_number", "pr_url", "head_sha", "merge_sha", "deploy_run", "created_at", "updated_at", "error",
-            "closed_reason", "closed_from")
+            "closed_reason", "closed_from", "branch_deleted", "autonomous", "deployed_by")
     return {k: change.get(k) for k in keys}
 
 
@@ -241,9 +246,14 @@ def request_code(change_id: str, purpose: str, admin_fp: str, who: str) -> dict:
             raise ChangeError("ERR_GITHUB_" + str(e.code), str(getattr(e, "detail", ""))[:200])
         if tests["state"] in ("failed", "pending"):
             raise ChangeError("ERR_TESTS_" + tests["state"].upper())
+    summary = code_summary(change, purpose)
+    if purpose == "merge_deploy":
+        # The owner decides what goes up: the email names everything else this deploy would carry (2026-12-08)
+        extra = undeployed(fresh=True)
+        if not extra["known"] or extra["commits"]:
+            summary += " — " + others_he(extra)
     operator_actions.audit(f"tier3 code requested for {purpose} change {change['id']}", who)
-    return operator_gate.request_code(purpose, gate_subject(change, purpose), admin_fp,
-                                      code_summary(change, purpose))
+    return operator_gate.request_code(purpose, gate_subject(change, purpose), admin_fp, summary)
 
 
 def _gate(change: dict, purpose: str, gate_id: str, code: str, admin_fp: str, who: str):
@@ -315,6 +325,10 @@ def merge_and_deploy(change_id: str, gate_id: str, code: str, admin_fp: str, who
     merge_sha = gh.merge_pr(change["pr_number"], change["head_sha"], f"איציק: {change['title']}")
     change.update(status="merged", merge_sha=merge_sha)
     _save(change)
+    try:
+        _drop_branch(change, who)                     # merged: the branch has nothing left to hold
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] branch of change {change['id']} not deleted ({type(e).__name__}); the sweep retries")
     dispatched_at = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     try:
         gh.dispatch_deploy(merge_sha)
@@ -356,7 +370,30 @@ def progress(change_id: str) -> dict:
         except Exception as e:
             print(f"[operator_changes] tests of change {view.get('id')} not read ({type(e).__name__})")
             view["tests"] = "unknown"
+        extra = undeployed()
+        view["also_ships"] = {"known": extra["known"], "count": len(extra["commits"]), "why": extra["why"],
+                              "commits": [{"sha": c["sha"][:7], "title": c["title"]} for c in extra["commits"][:10]],
+                              "text_he": others_he(extra) if (not extra["known"] or extra["commits"]) else ""}
     return view
+
+
+# the owner's Hebrew for what else a deploy carries (admin-only words)
+OTHERS_HE = {
+    "unknown": "לא ידוע מה רץ עכשיו מול master, אז לא ידוע מה עוד יעלה בפריסה הזו",
+    "more": " ועוד {n}",
+    "list": "הפריסה תעלה גם {n} קומיטים שנמצאים ב-master ולא רצים עכשיו: {shown}{more}",
+    "close_step": "סגירת השינוי וה-PR שלו",
+}
+
+
+def others_he(extra: dict, limit: int = 5) -> str:
+    """The same as others_line, in the owner's Hebrew (the approval email, the change card)."""
+    if not extra.get("known"):
+        return OTHERS_HE["unknown"]
+    commits = extra.get("commits") or []
+    shown = "; ".join(f"{c['sha'][:7]} {c['title']}" for c in commits[:limit])
+    more = OTHERS_HE["more"].format(n=len(commits) - limit) if len(commits) > limit else ""
+    return OTHERS_HE["list"].format(n=len(commits), shown=shown, more=more)
 
 
 def recent(limit: int = 10) -> list:
@@ -369,16 +406,42 @@ def recent(limit: int = 10) -> list:
 # A problem another agent passed to the operator may be fixed and deployed with no emailed code ONLY while the owner's own
 # switch is on: the env var below, on the service (scripts/set_itzik_autonomy.sh). It is read HERE, in a protected
 # file, so no change of his can turn it on. Off = these two functions refuse and the gated steps above are the only way.
-# THE THREE STOPS hold whatever the switch says (`stop_reason`): a change that deletes client data, a change that
-# touches keys or secrets, and a deploy that already failed once.
+# THE FOUR STOPS hold whatever the switch says: a change that deletes client data, a change that touches keys or
+# secrets, and a deploy that already failed once (`stop_reason`, read on what the change DOES); and (2026-12-08) a
+# deploy that would carry anything else on master that is not running, or when what runs cannot be placed on master
+# (`undeployed`, checked right before the merge and once more after it).
 
 AUTONOMY_ENV = "OPERATOR_AUTONOMOUS_ENABLED"
 AUTONOMY_FAILED_HOURS = 72
 DATA_DELETION_FILES = ("core/client_deletion.py", "core/deletion_guard.py", "core/bulk_delete.py", "core/intake_reset.py",
                        "core/google_data_purge.py", "core/media_inventory.py")
-_DELETES_DATA = re.compile(r"\.delete\(\)|\bdrop\s+table\b|\btruncate\b|\bdelete\s+from\b|delete_client|bulk_delete|"
-                           r"delete_file\(|\.remove\(|rmtree", re.I)
-_TOUCHES_SECRETS = re.compile(r"os\.environ|getenv|secret|api[_-]?key|password|token|credential|private[_-]?key", re.I)
+# WHAT THE CHANGE DOES, not a word it happens to contain (2026-12-08). The old expressions stopped on "max_tokens",
+# on a list's .remove() and on the word "token" in a comment, so an ordinary fix almost never shipped and the switch
+# looked on while it did nothing. What they protect is unchanged; they now match the ACT:
+#   deleting data  = a delete reaching a store: a database row, SQL, a Drive/our file, a client, an HTTP DELETE, a call
+#                    into the deletion modules - read on the lines the change ADDS (taking a delete call away deletes
+#                    nothing; editing one adds its new form, which is read);
+#   keys/secrets   = reading an env var named like a key (or by a name the code computes), setting the environment,
+#                    a key/token/password VARIABLE, encryption, an Authorization header - read on BOTH sides (taking
+#                    away a line that handles a key is touching it too).
+_DELETES_DATA = re.compile(
+    r"\.delete\(\s*\)"                                                     # supabase: .table(..).delete() / q.delete()
+    r"|\bfiles\(\)\s*\.\s*delete\s*\("                                     # Drive API
+    r"|\bdelete\s+from\b|\bdrop\s+(?:table|schema|database|column|index)\b|\btruncate\s+(?:table\s+)?[\"'\w]"
+    r"|\b_?delete_\w+\s*\(|\b_delete\s*\(|\btrash_file\s*\(|\bend_of_client\s*\(|\brun_retention(?:_for)?\s*\("
+    r"|\b(?:client_deletion|bulk_delete|google_data_purge|intake_reset)\.\w+\s*\("
+    r"|\bmedia_inventory\.(?:delete|_delete\w*|run_retention\w*)\s*\("
+    r"|\b(?:os\.remove|os\.unlink|os\.rmdir|shutil\.rmtree)\s*\(|\.unlink\s*\("
+    r"|\b(?:requests|httpx|session|client)\.delete\s*\(|[\"']DELETE[\"']", re.I)
+_SECRET_NAME = r"[A-Za-z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|SALT)[A-Za-z0-9_]*"
+_TOUCHES_SECRETS = re.compile(
+    rf"\bos\.environ\s*\[\s*[\"']{_SECRET_NAME}[\"']"                                  # reads a key from the env
+    rf"|\b(?:os\.environ\.get|os\.getenv|getenv)\s*\(\s*[\"']{_SECRET_NAME}[\"']"
+    r"|\b(?:os\.environ\.get|os\.getenv|getenv)\s*\(\s*[^\"'\s)]|\bos\.environ\s*\[\s*[^\"'\s\]]"  # a computed name
+    r"|\bos\.environ\s*\[[^\]]*\]\s*=(?!=)|\bos\.environ\.(?:update|setdefault|pop)\s*\(|\bputenv\s*\("  # sets env
+    r"|\b(?:access_token|refresh_token|id_token|client_secret|api_key|apikey|private_key|secret_key|password|passwd"
+    r"|session_secret|webhook_secret|signing_secret|encryption_key|admin_key|service_account_json)\b"
+    r"|\b_?(?:en|de)crypt\w*\s*\(|\bFernet\b|[\"']Authorization[\"']|\bBearer\s|-----BEGIN", re.I)
 
 
 def _titled(change: dict) -> str:
@@ -391,9 +454,41 @@ def autonomy_enabled() -> bool:
     return os.environ.get(AUTONOMY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _added_lines(diff: str) -> str:
-    return "\n".join(line[1:] for line in str(diff or "").splitlines()
-                     if (line.startswith("+") or line.startswith("-")) and not line.startswith(("+++", "---")))
+def _changed_lines(change: dict) -> tuple:
+    """(added, removed): the lines the change adds and takes away, read from its EDITS (complete - the stored diff is
+    cut at DIFF_MAX_CHARS); the diff only for a record that has no edits."""
+    added, removed = [], []
+    edits = change.get("edits") if isinstance(change.get("edits"), list) else []
+    if edits:
+        for e in edits:
+            before = str((e or {}).get("old") or "").splitlines()
+            after = str((e or {}).get("new") or "").splitlines()
+            for line in difflib.ndiff(before, after):
+                if line.startswith("+ "):
+                    added.append(line[2:])
+                elif line.startswith("- "):
+                    removed.append(line[2:])
+    else:
+        for line in str(change.get("diff") or "").splitlines():
+            if line.startswith("+") and not line.startswith("+++"):
+                added.append(line[1:])
+            elif line.startswith("-") and not line.startswith("---"):
+                removed.append(line[1:])
+    return "\n".join(added), "\n".join(removed)
+
+
+def deletes_data(change: dict) -> str:
+    """The deleting act the change adds ("" = none): the matched text, so the stop says WHAT it saw."""
+    if any(f in DATA_DELETION_FILES for f in change.get("files") or []):
+        return "a change to a deletion module"
+    hit = _DELETES_DATA.search(_changed_lines(change)[0])
+    return hit.group(0).strip() if hit else ""
+
+
+def touches_secrets(change: dict) -> str:
+    added, removed = _changed_lines(change)
+    hit = _TOUCHES_SECRETS.search(added) or _TOUCHES_SECRETS.search(removed)
+    return hit.group(0).strip() if hit else ""
 
 
 def stop_reason(change_id: str) -> str:
@@ -403,11 +498,12 @@ def stop_reason(change_id: str) -> str:
         change = get(change_id)
     except Exception:
         return "the change could not be read"
-    touched = _added_lines(change.get("diff"))
-    if any(f in DATA_DELETION_FILES for f in change.get("files") or []) or _DELETES_DATA.search(touched):
-        return "it deletes data (a client's data cannot be brought back)"
-    if _TOUCHES_SECRETS.search(touched):
-        return "it touches keys or secrets"
+    hit = deletes_data(change)
+    if hit:
+        return f"it deletes data (a client's data cannot be brought back): {hit[:60]}"
+    hit = touches_secrets(change)
+    if hit:
+        return f"it touches keys or secrets: {hit[:60]}"
     if change.get("status") == "deploy_failed":
         return "its deploy already failed once"
     try:
@@ -476,11 +572,35 @@ def autonomous_merge_and_deploy(change_id: str, who: str) -> dict:
     tests = gh.checks(change["head_sha"])
     if tests["state"] != "passed":
         raise ChangeError("ERR_TESTS_" + str(tests["state"]).upper())      # none / unknown never merges either
+    # THE FOURTH STOP (2026-12-08): a deploy ships ALL of master. Anything on master that is not running would go up
+    # with his fix without anyone deciding it - so he stops and the owner is asked, with the list.
+    extra = undeployed(fresh=True)
+    if not extra["known"] or extra["commits"]:
+        why = others_line(extra)
+        operator_actions.audit(f"tier3 AUTONOMOUS REFUSED change {change['id']}: {why}", who)
+        raise ChangeError("ERR_OWNER_FIRST", why)
     operator_actions.audit(f"tier3 AUTONOMOUS merge_deploy START change {change['id']} PR #{change['pr_number']} "
                            f"head {change['head_sha'][:12]}", who)
     merge_sha = gh.merge_pr(change["pr_number"], change["head_sha"], _titled(change))
     change.update(status="merged", merge_sha=merge_sha, autonomous=True)
     _save(change)
+    try:
+        _drop_branch(change, who)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] branch of change {change['id']} not deleted ({type(e).__name__}); the sweep retries")
+    # Read once more AFTER the merge: something pushed in the seconds between would ride along. Then the deploy is
+    # not started; the change is merged and held, the owner is told, and the next deploy script lists it.
+    try:
+        after = gh.compare(extra["running"], merge_sha)
+        clean = after["status"] == "ahead" and [c["sha"] for c in after["commits"]] == [merge_sha]
+    except gh.GitHubError:
+        clean = False
+    if not clean:
+        change.update(status="deploy_held", error="master moved during the merge: the deploy was not started")
+        _save(change)
+        operator_actions.audit(f"tier3 AUTONOMOUS MERGED, deploy HELD (master moved) change {change['id']}", who)
+        raise ChangeError("ERR_OWNER_FIRST", "merged, and the deploy was NOT started: master moved during the merge, "
+                                             "so more than this fix would have gone up")
     dispatched_at = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     try:
         gh.dispatch_deploy(merge_sha)
@@ -495,11 +615,114 @@ def autonomous_merge_and_deploy(change_id: str, who: str) -> dict:
     return public(change)
 
 
+# ─── What is running, and what else a deploy would carry (2026-12-08) ────────────────────────────
+# The running build records its commit (BUILD_COMMIT, written by scripts/deploy.sh on EVERY deploy - the owner's and
+# the workflow's). Everything on master after it is not running yet, and a deploy would ship all of it.
+
+_undeployed_seen = [0.0, None]
+UNDEPLOYED_CACHE_SECONDS = 60                 # the change card polls; the automatic merge always reads fresh
+
+
+def undeployed(fresh: bool = False) -> dict:
+    """{"known", "running", "master", "commits": [{sha, title}], "why"}. known=False = what runs cannot be placed
+    on master (no stamp: a deploy from before scripts/deploy.sh; or history that does not line up). Never raises."""
+    import time
+    if not fresh and _undeployed_seen[1] is not None and time.time() - _undeployed_seen[0] < UNDEPLOYED_CACHE_SECONDS:
+        return dict(_undeployed_seen[1])
+    out = _undeployed()
+    _undeployed_seen[0], _undeployed_seen[1] = time.time(), dict(out)
+    return out
+
+
+def _undeployed() -> dict:
+    from core import cloud_ops, operator_github as gh
+    running = cloud_ops.running_commit()
+    out = {"known": False, "running": running, "master": "", "commits": [], "why": ""}
+    try:
+        out["master"] = gh.head_sha()
+        if not running:
+            out["why"] = "the running version does not record its commit (it was deployed before scripts/deploy.sh)"
+            return out
+        cmp = gh.compare(running, out["master"])
+    except Exception as e:
+        out["why"] = f"GitHub could not be read ({getattr(e, 'code', type(e).__name__)})"
+        return out
+    if cmp["status"] in ("identical", "ahead"):
+        out.update(known=True, commits=cmp["commits"])
+    else:
+        out["why"] = f"the running commit {running[:7]} is not under master ({cmp['status']})"
+    return out
+
+
+def others_line(extra: dict, limit: int = 10) -> str:
+    """The plain sentence of what ELSE would go up (or why that is not known)."""
+    if not extra.get("known"):
+        return f"what is running cannot be compared with master: {extra.get('why')}"
+    commits = extra.get("commits") or []
+    shown = "; ".join(f"{c['sha'][:7]} {c['title']}" for c in commits[:limit])
+    more = f" (+{len(commits) - limit} more)" if len(commits) > limit else ""
+    return f"a deploy now would also put up {len(commits)} commit(s) that are on master and not running: {shown}{more}"
+
+
+# ─── Closing what he opened (2026-12-08) ─────────────────────────────────────
+# He opened the pull request, so he closes it. A change of his may be withdrawn while nothing of it is on master:
+# proposed (only our record) or pr_open (the PR is closed on GitHub first, then the record). Once merged it is history
+# on master; then only its branch is removed. The branch goes whenever its PR is merged or closed.
+FINAL_STATUSES = ("closed", "deployed", "deploy_failed", "deploy_held")
+
+
+def _drop_branch(change: dict, who: str) -> str:
+    """Delete the change's operator/<id> branch once its PR is merged or closed. "none" (it had none or it is gone
+    already), "deleted", "gone". Raises what GitHub raises."""
+    from core import operator_actions, operator_github as gh
+    branch = change.get("branch") or ""
+    if not branch or change.get("branch_deleted"):
+        return "none"
+    state = gh.delete_branch(branch)
+    change["branch_deleted"] = _now()
+    _save(change)
+    operator_actions.audit(f"change {change['id']} branch {branch} {state}", who)
+    return state
+
+
+def close_change(change_id: str, reason: str, who: str) -> dict:
+    """Withdraw one of his changes, or clean what is left of a finished one. {"id", "was", "status", "pr", "branch"}.
+    Refused while it is merged and deploying (it is on master: nothing to withdraw)."""
+    from core import operator_actions, operator_github as gh
+    change = get(change_id)
+    was = change["status"]
+    if was in ("merged", "deploying"):
+        raise ChangeError("ERR_ALREADY_MERGED", was)
+    reason = re.sub(r"[\r\n]", " ", str(reason or "")).strip()[:200] or "withdrawn"
+    out = {"id": change["id"], "was": was, "status": was, "pr": "none", "branch": "none"}
+    if was == "pr_open":
+        pr = gh.pr_state(change["pr_number"])
+        if pr["merged"]:
+            change.update(status="deploy_held", merge_sha=pr.get("merge_sha") or "",
+                          error="merged outside this system: nothing deployed by it")
+            _save(change)
+            operator_actions.audit(f"change {change['id']} found MERGED outside; not withdrawn", who)
+            raise ChangeError("ERR_ALREADY_MERGED", "the pull request was merged outside")
+        if pr["state"] == "open":
+            operator_actions.audit(f"change {change['id']} withdraw: closing PR #{change['pr_number']}", who)
+            if gh.close_pr(change["pr_number"]) != "closed":
+                raise ChangeError("ERR_PR_NOT_CLOSED")
+            out["pr"] = "closed"
+        else:
+            out["pr"] = "already_closed"
+    if was in ("proposed", "pr_open"):
+        _close(change, "withdrawn: " + reason, who)
+    out["status"] = change["status"]
+    out["branch"] = _drop_branch(change, who)
+    return out
+
+
 # ─── An approval nobody completed closes itself (2026-12-07, core/operator_stale) ────────────────
 PROPOSED_HOURS = 48
 PR_HOURS = 72
 DEPLOY_HOURS = 3
 OPEN_STATUSES = ("proposed", "pr_open", "merged", "deploying")
+ORPHANS_PER_SWEEP = 20
 
 
 def _close(change: dict, reason: str, who: str) -> dict:
@@ -511,40 +734,106 @@ def _close(change: dict, reason: str, who: str) -> dict:
     return {"id": change["id"], "title": change.get("title", ""), "was": was, "reason": reason}
 
 
-def close_abandoned(who: str = "operator") -> dict:
-    """{"closed": [...], "not_closed": [...]}: every change still waiting on a human past its time. A pull request is
-    closed on GitHub BEFORE its change is; what could not be confirmed stays open and is listed."""
+def _merged_not_running(change: dict, running: str):
+    """A change merged to master whose deploy failed or was held: is it running now (a later deploy carried it)?
+    True / False / None (not known)."""
     from core import operator_github as gh
+    if not running or not change.get("merge_sha"):
+        return None
+    try:
+        status = gh.compare(change["merge_sha"], running)["status"]
+    except Exception:
+        return None
+    return status in ("identical", "ahead")
+
+
+def close_abandoned(who: str = "operator") -> dict:
+    """{"closed", "not_closed", "branches", "not_running", "deployed_later"}.
+    - every change still waiting on a human past its time is closed (a PR is closed on GitHub BEFORE its change is;
+      what could not be confirmed stays open and is listed);
+    - a PR closed or merged BY HAND on GitHub is settled at the next sweep, not after PR_HOURS;
+    - every operator/<id> branch whose PR is merged or closed is deleted (and branches no record holds open);
+    - a change MERGED and not deployed (deploy_failed / deploy_held) is the dangerous one: the next deploy carries it.
+      It is settled as deployed once a later deploy runs it; until then the owner is told, once."""
+    from core import cloud_ops, operator_github as gh
     rows = (_db().table("app_settings").select("value").like("key", PREFIX + "%")
             .order("updated_at", desc=True).limit(200).execute().data or [])
     now = datetime.now(timezone.utc)
-    closed, not_closed = [], []
+    out = {"closed": [], "not_closed": [], "branches": [], "not_running": [], "deployed_later": []}
+    running = cloud_ops.running_commit()
+    known = {}
     for row in rows:
         change = row.get("value") if isinstance(row.get("value"), dict) else {}
         status = change.get("status")
-        if status not in OPEN_STATUSES or not change.get("id"):
+        if not change.get("id"):
             continue
+        known[change["id"]] = status
         try:
             age = (now - datetime.fromisoformat(str(change.get("updated_at") or change.get("created_at")))).total_seconds() / 3600.0
         except Exception:
             continue
         try:
             if status == "proposed" and age >= PROPOSED_HOURS:
-                closed.append(_close(change, "not_approved_in_time", who))
-            elif status == "pr_open" and age >= PR_HOURS:
-                pr = gh.pr_state(change["pr_number"])
-                if pr["merged"]:
-                    closed.append(_close(change, "pr_merged_outside", who))
+                out["closed"].append(_close(change, "not_approved_in_time", who))
+            elif status == "pr_open":
+                try:
+                    pr = gh.pr_state(change["pr_number"])
+                except Exception:
+                    if age >= PR_HOURS:
+                        raise
+                    pr = None                                  # read again at the next sweep
+                if pr is None:
+                    pass
+                elif pr["merged"]:
+                    # merged by hand: it is on master and maybe not running - tracked like a held deploy, not closed
+                    from core import operator_actions
+                    change.update(status="deploy_held", merge_sha=pr.get("merge_sha") or "",
+                                  closed_reason="pr_merged_outside", error="merged outside this system")
+                    _save(change)
+                    operator_actions.audit(f"change {change['id']} PR merged OUTSIDE: tracked as merged, not deployed", who)
+                    out["closed"].append({"id": change["id"], "title": change.get("title", ""), "was": "pr_open",
+                                          "reason": "pr_merged_outside"})
                 elif pr["state"] != "open":
-                    closed.append(_close(change, "pr_already_closed", who))
-                elif gh.close_pr(change["pr_number"]) == "closed":
-                    closed.append(_close(change, "pr_not_merged_in_time", who))
-                else:
-                    not_closed.append({"what": f"change {change['id']}", "why": "the pull request did not close"})
+                    out["closed"].append(_close(change, "pr_already_closed", who))
+                elif age >= PR_HOURS:
+                    if gh.close_pr(change["pr_number"]) == "closed":
+                        out["closed"].append(_close(change, "pr_not_merged_in_time", who))
+                    else:
+                        out["not_closed"].append({"what": f"change {change['id']}", "why": "the pull request did not close"})
             elif status in ("merged", "deploying") and age >= DEPLOY_HOURS:
                 if status == "deploying" and refresh_deploy(change["id"]).get("status") != "deploying":
                     continue                                   # its real result was just read: nothing to close
-                closed.append(_close(get(change["id"]), "deploy_result_never_read", who))
+                change = get(change["id"])
+                out["closed"].append(_close(change, "deploy_result_never_read", who))
+            elif status in ("deploy_failed", "deploy_held") and change.get("merge_sha"):
+                live = _merged_not_running(change, running)
+                if live:
+                    change.update(status="deployed", deployed_by="a later deploy (it carried this merge)")
+                    _save(change)
+                    out["deployed_later"].append({"id": change["id"], "title": change.get("title", "")})
+                elif live is False and not change.get("told_not_running"):
+                    change["told_not_running"] = _now()
+                    _save(change)
+                    out["not_running"].append({"id": change["id"], "title": change.get("title", ""),
+                                               "merge_sha": change["merge_sha"][:7]})
         except Exception as e:
-            not_closed.append({"what": f"change {change.get('id')}", "why": type(e).__name__})
-    return {"closed": closed, "not_closed": not_closed}
+            out["not_closed"].append({"what": f"change {change.get('id')}", "why": type(e).__name__})
+            continue
+        if change.get("status") in FINAL_STATUSES and change.get("branch") and not change.get("branch_deleted"):
+            try:
+                if _drop_branch(change, who) != "none":
+                    out["branches"].append(change["branch"])
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] branch of change {change['id']} not deleted ({type(e).__name__})")
+    # Branches no record holds open (a record older than the last 200, or none): deleted when no PR is open on them
+    try:
+        open_prs = {p["branch"] for p in gh.open_operator_prs()}
+        for branch in gh.operator_branches()[:ORPHANS_PER_SWEEP]:
+            cid = branch[len(gh.BRANCH_PREFIX):]
+            if branch in open_prs or known.get(cid) in OPEN_STATUSES or branch in out["branches"]:
+                continue
+            if gh.delete_branch(branch) == "deleted":
+                out["branches"].append(branch)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] operator branches not swept ({type(e).__name__})")
+    return out

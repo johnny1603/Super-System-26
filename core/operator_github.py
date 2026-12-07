@@ -128,6 +128,38 @@ def head_sha(branch: str = BASE_BRANCH) -> str:
     return _call("GET", _repo(f"/git/ref/heads/{branch}"))["object"]["sha"]
 
 
+def compare(base: str, head: str) -> dict:
+    """What `head` has that `base` has not (2026-12-08: what else a deploy would carry). status: identical | ahead |
+    behind | diverged; commits = the ones head is ahead by, oldest first: {sha, title}."""
+    body = _call("GET", _repo(f"/compare/{_check_sha(base)}...{_check_sha(head)}"))
+    return {"status": str(body.get("status") or ""), "ahead_by": int(body.get("ahead_by") or 0),
+            "behind_by": int(body.get("behind_by") or 0),
+            "commits": [{"sha": str(c.get("sha") or ""),
+                         "title": str((c.get("commit") or {}).get("message", "")).split("\n", 1)[0][:160]}
+                        for c in (body.get("commits") or [])]}
+
+
+def operator_branches() -> list:
+    """Every operator/... branch on GitHub (names), whatever our records say."""
+    try:
+        refs = _call("GET", _repo(f"/git/matching-refs/heads/{BRANCH_PREFIX}"))
+    except GitHubError as e:
+        if e.code == "http_404":
+            return []
+        raise
+    return [str(r.get("ref") or "")[len("refs/heads/"):] for r in (refs if isinstance(refs, list) else [])
+            if str(r.get("ref") or "").startswith("refs/heads/" + BRANCH_PREFIX)]
+
+
+def open_operator_prs() -> list:
+    """Open pull requests whose branch is an operator/... one: {number, branch, title, url, created_at}."""
+    rows = _call("GET", _repo("/pulls"), params={"state": "open", "per_page": 100})
+    return [{"number": p.get("number"), "branch": (p.get("head") or {}).get("ref", ""), "title": p.get("title", ""),
+             "url": p.get("html_url", ""), "created_at": p.get("created_at", "")}
+            for p in (rows if isinstance(rows, list) else [])
+            if str((p.get("head") or {}).get("ref", "")).startswith(BRANCH_PREFIX)]
+
+
 def file_at(path: str, ref: str) -> str:
     """The text of one file at a ref, or None when it doesn't exist there."""
     try:
@@ -302,10 +334,25 @@ def pr_state(number: int) -> dict:
 
 
 def close_pr(number: int) -> str:
-    """Close an open pull request WITHOUT merging it (an approval nobody completed, core/operator_stale). Returns
-    the state GitHub answered. The branch is left as it is. NEVER RUN LIVE."""
+    """Close an open pull request WITHOUT merging it (an approval nobody completed, core/operator_stale; or a change
+    he withdrew, operator_changes.close_change). Returns the state GitHub answered. NEVER RUN LIVE."""
     pr = _call("PATCH", _repo(f"/pulls/{int(number)}"), json={"state": "closed"})
     return str(pr.get("state") or "")
+
+
+def delete_branch(branch: str) -> str:
+    """Delete one of HIS branches (operator/<change id>) once its pull request was merged or closed. Any other name
+    is refused before anything is sent - master can never be named here. "deleted", or "gone" when GitHub says it
+    is not there any more. NEVER RUN LIVE."""
+    if not re.fullmatch(r"operator/[a-z0-9-]{3,60}", str(branch or "")):
+        raise GitHubError("bad_branch", str(branch or "")[:80])
+    try:
+        _call("DELETE", _repo(f"/git/refs/heads/{branch}"))
+        return "deleted"
+    except GitHubError as e:
+        if e.code in ("http_404", "http_422"):            # 422 = "Reference does not exist"
+            return "gone"
+        raise
 
 
 def merge_pr(number: int, head: str, title: str) -> str:

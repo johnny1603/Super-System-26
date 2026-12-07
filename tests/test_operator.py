@@ -586,7 +586,8 @@ class AdminOnly(unittest.TestCase):
         # + voice/start, voice/end, speak, voice/report (2026-12-06, core/voice_session + core/voice_meter)
         # + changes/{id}/progress (2026-12-06: the approval card keeps the owner posted)
         # + work-requests (2026-12-07: the admin page of the agents' work requests, core/work_requests)
-        self.assertEqual(len(routes), 26)
+        # + changes/{id}/close (2026-12-08: the owner withdraws a change from its card, core/operator_changes.close_change)
+        self.assertEqual(len(routes), 27)
         for path, _comments, first_code_line in routes:
             self.assertIn("_operator_admin(request)", first_code_line, path)   # before anything else
         self.assertIn("def _operator_admin(request: Request) -> tuple:\n    _require_admin(request)", api)
@@ -635,11 +636,12 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("pull_request", on)
         self.assertIn('[[ "$SHA" =~ ^[0-9a-f]{40}$ ]]', wf)
         self.assertIn('git merge-base --is-ancestor "$SHA" origin/master', wf)
-        self.assertLess(wf.index("scripts/run_tests.py"), wf.index("gcloud run deploy"))
+        # the deploy itself is scripts/deploy.sh, shared with the owner (2026-12-08, tests/test_deploy_settings.py)
+        self.assertLess(wf.index("scripts/run_tests.py"), wf.index("bash scripts/deploy.sh"))
         self.assertIn("id-token: write", wf)
         self.assertIn("vars.GCP_WIF_PROVIDER", wf)
         self.assertNotIn("secrets.", wf)                         # no key file, no secret in the workflow
-        self.assertIn("--to-latest", wf)
+        self.assertIn("--to-latest", _src("scripts", "deploy.sh"))
 
     def test_tests_on_every_pr(self):
         wf = _src(".github", "workflows", "tests.yml")

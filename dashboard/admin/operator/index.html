@@ -82,7 +82,7 @@ details summary { cursor:pointer; color:var(--gray); font-size:13px; margin-top:
       <div id="changes"></div><div id="flags"></div><div id="failed"></div></details></div>
   </div>
 </div>
-<script src="/assets/itzik-chat.js?v=20261207c"></script>
+<script src="/assets/itzik-chat.js?v=20261208a"></script>
 <script src="/assets/credits-widget.js" defer></script>
 <script src="/assets/frustration-widget.js" defer></script>
 <script src="/assets/warmup.js" async></script>
@@ -121,7 +121,7 @@ async function loadStatus() {
     line.appendChild(el('span', 'badge ' + (s.pinned ? 'warn' : 'ok'), s.pinned ? 'נעוץ לגרסה (אחרי חזרה אחורה)' : 'גרסה אחרונה'));
     line.appendChild(document.createTextNode(' ' + (s.revision || '?')));
     card.appendChild(line);
-    card.appendChild(el('div', 'muted', 'עלתה: ' + when(c.serving_since) + ' · קומיט: ' + (c.running_commit ? c.running_commit.slice(0, 7) : 'לא ידוע (פריסה ידנית)')));
+    card.appendChild(el('div', 'muted', 'עלתה: ' + when(c.serving_since) + ' · קומיט: ' + (c.running_commit ? c.running_commit.slice(0, 7) : 'לא ידוע (נפרס לפני ש-scripts/deploy.sh רשם קומיט; הפריסה הבאה תרשום)')));
     const w = c.watch || {};
     if (w.recent_deploy) card.appendChild(el('div', 'muted', 'פריסה טרייה — שגיאות מאז: ' + (w.errors == null ? '?' : w.errors)));
     const row = el('div', 'row'), out = el('div', 'result');

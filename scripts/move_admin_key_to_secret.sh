@@ -15,9 +15,9 @@
 # - Safe to run again: if ADMIN_KEY is already a secret reference it says so
 #   and stops.
 #
-# After this, the usual deploy command keeps the secret: `gcloud run deploy
-# --source .` without --set-env-vars / --set-secrets / --clear-* keeps every
-# env var and secret reference the service already has.
+# After this, the usual deploy (bash scripts/deploy.sh) keeps the secret: it
+# passes no --set-env-vars / --set-secrets / --clear-*, so every env var and
+# secret reference the service already has is kept.
 set -euo pipefail
 
 PROJECT=super-system-500410

@@ -33,7 +33,7 @@
   const WORKSPACE = '/admin/operator/';
   // The build of THIS file. Every admin page asks for /assets/itzik-chat.js?v=<BUILD> (tests keep them equal), so a
   // copy kept anywhere between the server and the screen is never the one that runs; the window shows it on hover.
-  const BUILD = '20261207c';
+  const BUILD = '20261208a';
   const SIZE_KEY = 'itzik_size';             // localStorage: the window's size, as he dragged it
   const TZ = 'Asia/Jerusalem';
   const SEEN_KEY = 'itzik_seen_at';          // localStorage: alerts older than this were seen
@@ -55,6 +55,8 @@
   const post = (path, data) => call(path, { method: 'POST', body: JSON.stringify(data || {}) });
 
   const ERR_HE = {
+    ERR_ALREADY_MERGED: 'השינוי כבר מוזג ל-master, אז אין מה לבטל. אפשר רק לנקות את הענף שלו.',
+    ERR_PR_NOT_CLOSED: 'GitHub לא אישר שה-PR נסגר. השינוי נשאר פתוח, אפשר לנסות שוב.',
     ERR_GATE_WRONG: 'קוד שגוי', ERR_GATE_EXPIRED: 'הקוד פג תוקף או כבר נוצל — בקש קוד חדש', ERR_GATE_LOCKED: 'יותר מדי ניסיונות — בקש קוד חדש',
     ERR_GATE_MISMATCH: 'הקוד לא שייך לפעולה הזו או לחלון הזה', ERR_GATE_DISABLED: 'שינויי קוד כבויים (חסרות הגדרות)',
     ERR_TESTS_FAILED: 'הבדיקות נכשלו ב-PR — לא ממזג', ERR_TESTS_PENDING: 'הבדיקות של ה-PR עוד רצות, אז לא מיזגתי ולא שלחתי קוד.',
@@ -137,7 +139,13 @@
     return pre;
   }
   const STATUS_HE = { proposed: 'הוצע — לא נדחף לשום מקום', pr_open: 'PR פתוח — ממתין לאישור מיזוג ופריסה', merged: 'מוזג',
-    deploying: 'בפריסה…', deployed: 'נפרס ✓', deploy_failed: 'הפריסה נכשלה', closed: 'נסגר בלי ביצוע' };
+    deploying: 'בפריסה…', deployed: 'נפרס ✓', deploy_failed: 'הפריסה נכשלה', closed: 'נסגר בלי ביצוע',
+    deploy_held: 'מוזג ל-master ולא נפרס: הפריסה הבאה תעלה אותו' };
+  // why a closed change closed: a withdrawal carries its own words after "withdrawn: "
+  function closedText(reason) {
+    const r = String(reason || '');
+    return r.indexOf('withdrawn') === 0 ? 'בוטל לבקשה. שום דבר לא הגיע ל-master.' : (CLOSED_HE[r] || r);
+  }
   // an approval nobody completed closes itself and says why (core/operator_stale)
   const CLOSED_HE = { not_approved_in_time: 'לא אושר בזמן. שום דבר לא נדחף.', pr_not_merged_in_time: 'ה-PR לא מוזג בזמן ונסגר. הקוד באוויר לא השתנה.',
     pr_already_closed: 'ה-PR כבר היה סגור.', pr_merged_outside: 'ה-PR מוזג שלא דרך איציק.',
@@ -226,7 +234,10 @@
     const s = el('div', 'itz-card'); s.dataset.change = ch.id;
     s.appendChild(el('div', null, '🧩 שינוי קוד #' + ch.id + ': ' + ch.title));
     s.appendChild(el('div', 'itz-muted', (STATUS_HE[ch.status] || ch.status) + (ch.status === 'pr_open' && TESTS_HE[ch.tests] ? ' · ' + TESTS_HE[ch.tests] : '')
-      + (ch.status === 'closed' ? ' · ' + (CLOSED_HE[ch.closed_reason] || ch.closed_reason || '') : '')));
+      + (ch.status === 'closed' ? ' · ' + closedText(ch.closed_reason) : '')
+      + (ch.branch && ch.branch_deleted ? ' · הענף נמחק' : '')));
+    // the owner decides what goes up: everything else on master that this deploy would carry (2026-12-08)
+    if (ch.status === 'pr_open' && ch.also_ships && ch.also_ships.text_he) s.appendChild(el('div', 'itz-warn', '⚠ ' + ch.also_ships.text_he));
     if (ch.what_he) s.appendChild(el('div', null, 'מה משתנה: ' + ch.what_he));
     if (ch.why_he) s.appendChild(el('div', null, 'למה: ' + ch.why_he));
     s.appendChild(el('div', 'itz-muted', 'קבצים: ' + (ch.files || []).join(', ')));
@@ -297,6 +308,20 @@
       const b = el('button', 'itz-b', ch.status === 'pr_open' ? 'בדוק את הבדיקות' : 'בדוק סטטוס פריסה'); b.type = 'button';
       b.onclick = async () => { b.disabled = true; const fresh = await refreshChange(ch.id, false); if (!fresh) out.textContent = 'לא הצלחתי לקרוא את המצב כרגע.'; b.disabled = false; changed(); };
       row.appendChild(b);
+    }
+    // WITHDRAW: what was opened is closed from here (the PR on GitHub, the change, its branch) - never by hand on GitHub
+    if (ch.status === 'proposed' || ch.status === 'pr_open') {
+      const x = el('button', 'itz-b', ch.status === 'pr_open' ? 'סגור את השינוי וה-PR' : 'בטל את השינוי'); x.type = 'button';
+      x.onclick = async () => {
+        if (x.dataset.sure !== '1') { x.dataset.sure = '1'; x.textContent = 'בטוח? לחיצה נוספת סוגרת'; return; }
+        x.disabled = true; out.textContent = 'סוגר…';
+        try {
+          const r = await post('/changes/' + ch.id + '/close', {});
+          say(ch.id, '✓ נסגר' + (r.pr === 'closed' ? ', ה-PR נסגר ב-GitHub' : '') + (r.branch === 'deleted' ? ', הענף נמחק' : '') + '.');
+          redrawChange(r.change, false); stopWatching(ch.id); changed();
+        } catch (e) { out.textContent = errText(e); x.disabled = false; delete x.dataset.sure; x.textContent = 'נסה שוב לסגור'; }
+      };
+      row.appendChild(x);
     }
     if (ch.deploy_run && ch.deploy_run.url) { const a = el('a', 'itz-a', 'ריצת הפריסה ←'); a.href = ch.deploy_run.url; a.target = '_blank'; a.rel = 'noopener'; row.appendChild(a); }
     s.appendChild(row); s.appendChild(out); s.appendChild(said);
@@ -468,6 +493,7 @@
 .itz-msg.proactive { border-color:var(--itz-red); }
 .itz-card { margin-top:8px; padding:9px; border-radius:10px; background:#121212; border:1px solid var(--itz-border); white-space:normal; }
 .itz-muted { color:var(--itz-gray); font-size:12.5px; }
+.itz-warn { color:#b7791f; font-size:12.5px; font-weight:700; }
 .itz-small { font-size:12px; color:var(--itz-gray); white-space:pre-wrap; overflow-wrap:anywhere; }
 .itz-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px; }
 .itz-result { font-size:12.5px; margin-top:6px; white-space:pre-wrap; overflow-wrap:anywhere; }

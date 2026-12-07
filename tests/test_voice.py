@@ -606,7 +606,7 @@ class VoiceApprovesNothing(unittest.TestCase):
         self.assertIn('kind, reason = "read", reason +', body)
         tools = op.split("\ndef tools_for(", 1)[1].split("\ndef ", 1)[0]
         self.assertIn('if kind == "read":\n        return [t for t in TOOLS if t["name"] not in CHANGE_TOOLS]', tools)
-        self.assertIn('CHANGE_TOOLS = ("propose_code_change", "change_draft", "run_reaper")', op)
+        self.assertIn('CHANGE_TOOLS = ("propose_code_change", "change_draft", "run_reaper", "close_change")', op)
         self.assertIn("VOICE APPROVES NOTHING", op.split('VOICE_NOTE = """', 1)[1].split('"""', 1)[0])
         store = op.split("\ndef _store(", 1)[1].split("\ndef ", 1)[0]
         self.assertIn('meta = {**(meta or {}), "voice": True}', store)                        # one record, marked

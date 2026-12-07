@@ -60,9 +60,6 @@ jobs:
       - name: Tests
         run: python -I -B scripts/run_tests.py
 
-      - name: Stamp the build with its commit (core/cloud_ops.running_commit)
-        run: echo "$SHA" > BUILD_COMMIT
-
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -70,9 +67,8 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
+      # THE SAME deploy as the owner's (2026-12-08): scripts/deploy.sh reads every setting from deploy/cloud_run.env,
+      # stamps BUILD_COMMIT and moves traffic to the new revision. No setting lives in this file - it used to deploy
+      # with 512Mi while the owner deployed with 1Gi (tests/test_deploy_settings.py).
       - name: Deploy
-        run: |
-          gcloud run deploy super-system --source . --region me-west1 --platform managed \
-            --port 8080 --memory 512Mi --quiet
-          # A rollback pins traffic to an old revision; a deploy always ends on the new one
-          gcloud run services update-traffic super-system --region me-west1 --to-latest --quiet
+        run: bash scripts/deploy.sh --sha "$SHA" --yes

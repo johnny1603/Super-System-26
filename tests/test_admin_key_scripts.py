@@ -24,7 +24,8 @@ LIB = os.path.join(SCRIPTS, "lib", "admin_key.sh")
 # Moves the key INTO Secret Manager: it must read the plain value itself, and sends it nowhere
 OWN_READER = {"move_admin_key_to_secret.sh"}
 # Uses the project and the service for its own gcloud calls (the scheduler), so it names them itself
-NAMES_THE_DEPLOYMENT = {"schedule_jobs.sh"}
+# (+ deploy.sh, 2026-12-08: it IS the deploy - it takes them from deploy/cloud_run.env, the one source)
+NAMES_THE_DEPLOYMENT = {"schedule_jobs.sh", "deploy.sh"}
 DEFAULTS = {"PROJECT": "super-system-500410", "SERVICE": "super-system", "REGION": "me-west1"}
 
 

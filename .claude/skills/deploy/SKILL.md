@@ -24,10 +24,14 @@ the bundled git when the user explicitly asks for it.
 2. **Commit + push via GitHub Desktop** — the *user* does this. Repo:
    `johnny1603/Super-System-26` (private). Ask them to review the diff and push;
    you cannot commit or push for them.
-3. **Deploy via Google Cloud Shell** (browser) — the *user* runs gcloud there, never
-   locally. Typical flow: pull latest in Cloud Shell, then
-   `gcloud run deploy super-system --source . --region me-west1`
-   (project `super-system-500410`).
+3. **Deploy via Google Cloud Shell** (browser) — the *user* runs it there, never
+   locally: `cd /home/johnosaki94/super-system && git pull && bash scripts/deploy.sh`.
+   ONE deploy (2026-12-08): `scripts/deploy.sh` is the only thing that runs `gcloud run deploy`;
+   the operator's workflow (`.github/workflows/deploy.yml`) runs the same script. Every setting
+   (service, region, port, memory) lives in `deploy/cloud_run.env` — never put a flag in a command
+   or in the workflow (`tests/test_deploy_settings.py`). The script stamps `BUILD_COMMIT` (so the
+   operator knows which commit runs), refuses a dirty checkout or a commit not on origin/master,
+   shows what goes up since the running commit, and asks before deploying.
 
 ## Cloud Run service facts
 

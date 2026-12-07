@@ -121,7 +121,8 @@ class Tiers(unittest.TestCase):
 
     def test_change_tools_are_exactly_as_before(self):
         # change_draft (2026-12-06) saves the proposal he is writing and can submit it: top tier only, like the proposal
-        self.assertEqual(set(op.CHANGE_TOOLS), {"propose_code_change", "change_draft", "run_reaper"})
+        # close_change (2026-12-08) closes a PR on GitHub and deletes a branch: a change, so never in a read message
+        self.assertEqual(set(op.CHANGE_TOOLS), {"propose_code_change", "change_draft", "run_reaper", "close_change"})
         self.assertEqual(set(op.STATUS_TOOLS), {"cloud_run_status", "recent_alerts", "stuck_actions"})
 
     def test_the_group_action_is_owner_tap_only(self):
