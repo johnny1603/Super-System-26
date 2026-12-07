@@ -35,7 +35,7 @@ def _ms(seconds: float) -> int:
 def start(client_id: int, persona: str, channel: str = ""):
     """Open a turn for this request (contextvar token returned for finish)."""
     state = {"client_id": client_id, "persona": persona or "general", "channel": channel,
-             "t0": time.perf_counter(), "stages": {}, "calls": [], "flags": {}}
+             "t0": time.perf_counter(), "stages": {}, "calls": [], "flags": {}, "reads": []}
     return _turn.set(state)
 
 
@@ -69,6 +69,14 @@ def note_model_call(model: str, seconds: float, input_tokens=0, output_tokens=0,
                            "cache_write": int(cache_write or 0), "category": category or "", "kind": kind})
 
 
+def note_read(name: str, seconds: float, ok: bool = True) -> None:
+    """ONE data read made inside the turn (a context source, a section of the account snapshot), by name. The reads
+    run side by side, so their times overlap: they say WHICH read is slow, they do not add up to the context stage."""
+    state = _turn.get()
+    if state is not None and len(state.setdefault("reads", [])) < 80:
+        state["reads"].append({"name": str(name)[:60], "ms": _ms(seconds), **({} if ok else {"failed": True})})
+
+
 def flag(name: str, value) -> None:
     state = _turn.get()
     if state is not None:
@@ -97,7 +105,8 @@ def finish(token, **extra) -> dict:
                "queue_ms": stages.get("queue", 0), "context_ms": stages.get("context", 0),
                "model_ms": model_ms, "post_ms": stages.get("post", 0),
                "model_calls": len(calls), "dominant": dominant,
-               "stages": {"stages": stages, "calls": calls[:12], "flags": state.get("flags") or {}}}
+               "stages": {"stages": stages, "calls": calls[:12], "flags": state.get("flags") or {},
+                          "reads": sorted(state.get("reads") or [], key=lambda r: -r["ms"])[:30]}}
         flags = state.get("flags") or {}
         row["merged_messages"] = int(flags.get("merged_messages") or 1)
         row["restarted"] = bool(flags.get("restarted"))

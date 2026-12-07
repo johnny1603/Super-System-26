@@ -449,6 +449,75 @@ class OneBrain(Base):
         self.assertIn("conv.setVolume({ volume: 0 })", page)                                 # a reconnected line starts silent
         self.assertIn("same(m.message, session.greeting)", page)
 
+    def test_every_part_of_a_turns_wait_is_timed_and_laid_out(self):
+        # 5.24 s in the report, over a minute on the line: the stopwatch stopped at the HOLDING line. Now the whole path.
+        from core import voice_trace
+        t = 1000.0
+        row = {"agent": "uri", "started_at": "x", "seconds": 90, "legs": [{"at": 40.0, "why": "closed"}],
+               "marks": [{"t": 999500, "e": "user", "n": 20}, {"t": 1006300, "e": "agent", "n": 30}, {"t": 1006500, "e": "speaking"},
+                         {"t": 1071200, "e": "agent", "n": 80}, {"t": 1071900, "e": "speaking"}],
+               "turns": [{"k": "0:1:a", "late": True, "fixed": True, "own_words": False, "own_why": "not_arrived", "in": t, "at": t + 6.2, "spoken": "x"},
+                         {"k": "0:2:b", "spoken": "the answer", "in": t + 70, "at": t + 71, "came_back": True, "nudge": True},
+                         {"k": "0:3:c", "noise": True, "spoken": ""}],
+               "traces": [{"k": "0:1:a", "in": t, "queued_ms": 100, "brain_ms": 64000, "ready": t + 64.1, "heard_chars": 20, "owed": True,
+                           "inside": {"total_ms": 64000, "route": "work", "route_model": "opus", "stages": {"context": 41000, "model": 22000, "guard": 300},
+                                      "calls": [{"model": "opus", "ms": 22000, "in": 9000, "out": 400, "kind": "json"}],
+                                      "reads": [{"name": "state.google_campaigns", "ms": 40500}, {"name": "knowledge", "ms": 900}]}}]}
+        call = voice_trace.breakdown(row)
+        self.assertEqual((call["real_turns"], call["wordless_turns_given_no_reply"], call["reconnections"]), (1, 1, [{"at_s": 40.0, "why": "closed"}]))
+        turn = call["turns"][0]
+        self.assertEqual(turn["parts_seconds"]["the_agents_turn_s"], 64.0)
+        self.assertEqual(turn["parts_seconds"]["answer_ready_to_handed_to_the_line_s"], 6.9)          # it waited for the page's nudge
+        self.assertEqual(turn["inside_the_agents_turn"]["data_reads_side_by_side"][0], {"name": "state.google_campaigns", "seconds": 40.5})
+        self.assertEqual(turn["inside_the_agents_turn"]["model_calls"][0]["seconds"], 22.0)
+        self.assertEqual(turn["said_he_is_looking_into_it"], {"after_s": 6.2, "in_his_own_words": False, "why_not": "not_arrived"})
+        self.assertEqual(turn["the_answer"]["seconds_from_the_clients_words_on_the_page_to_speech"], 72.4)   # the minute, not 5 seconds
+        self.assertEqual(turn["most_of_the_wait"], {"part": "agent: context", "seconds": 41.0})
+        # an answer that was ready and never spoken is SAID, not hidden
+        lost = voice_trace.breakdown({"turns": [], "traces": [{"k": "0:1:a", "in": t, "ready": t + 30, "brain_ms": 30000, "owed": True}]})
+        self.assertFalse(lost["turns"][0]["the_answer"]["spoken"])
+        self.assertIn("NOBODY SPOKE IT", lost["turns"][0]["the_answer"]["what_happened"])
+        # the turn itself records it: line, brain, what was inside
+        self._patch(vs, "_brain", lambda agent, text, who, cid: {**self.reply, "timing": {"total_ms": 5, "stages": {"stages": {"model": 4}, "calls": [], "reads": [{"name": "r", "ms": 3}], "flags": {"route": "read"}}}})
+        started = self._open()
+        self._call(started, "מה המצב?")
+        stored = self.store[vs.PREFIX + started["session"]]["turns"][-1]
+        self.assertEqual(stored["traces"][0]["inside"]["reads"], [{"name": "r", "ms": 3}])
+        self.assertEqual(stored["traces"][0]["inside"]["route"], "read")
+        self.assertIn("at", stored)
+        # every data read inside a chat turn is named and timed (measurement only)
+        from core import chat_timing, parallel
+        token = chat_timing.start(1, "general")
+        parallel.gather({"fast": lambda: 1, "broken": lambda: 1 / 0})
+        timed = chat_timing.finish(token)["stages"]["reads"]
+        self.assertEqual(sorted((r["name"], bool(r.get("failed"))) for r in timed), [("broken", True), ("fast", False)])
+        self.assertIn('chat_timing.note_read("state." + name', _src("core", "client_state.py"))
+        # the page's marks: event names and numbers only
+        self.assertEqual(vs.note_marks(started["session"], "admin-1", [{"t": 5, "e": "user", "n": 3, "text": "secret"}, {"t": 6, "e": "bad"}, "x"]), 1)
+        self.assertEqual(self.store[vs.PREFIX + started["session"]]["marks"], [{"t": 5, "e": "user", "n": 3}])
+        server = _src("core", "api_server.py")
+        self.assertIn('@app.get("/api/admin/voice/trace", dependencies=[Depends(_require_admin_key)])', server)
+        script = _src("scripts", "voice_trace.sh")
+        self.assertIn("load_admin_key", script)
+        self.assertNotIn("\r", script)
+
+    def test_the_call_shows_three_states_and_keeps_asking_for_an_owed_answer(self):
+        page, client = _src("dashboard", "assets", "agent-voice.js"), _src("dashboard", "client", "index.html")
+        self.assertIn("session.speaking ? 'speaking' : (session.waiting ? 'thinking' : 'listening')", page)
+        self.assertIn("if (user && !wordy(m.message)) return;", page)                        # a noise is not shown and starts no wait
+        # he said he would check and went silent: the page stopped asking the moment the server said "nothing owed"
+        self.assertNotIn("session.askAt = d.state === 'working' ? Date.now() + ASK_EVERY_MS : 0;", page)
+        self.assertIn("session.askAt = session.waiting ? Date.now() + ASK_EVERY_MS : 0;", page)
+        self.assertIn("if (session.speaking && !speaking) session.askAt = Date.now();", page)   # asked the moment he stops speaking
+        for key in ("vc_listening", "vc_thinking", "vc_thinking_long", "vc_thinking_quiet", "vc_offline", "vc_speaking", "vc_seconds"):
+            row = client.split("  " + key + ": {", 1)[1].split("\n", 1)[0]
+            for lang in ("he:", "en:", "fr:", "ar:", "ru:"):
+                self.assertIn(lang, row, (key, lang))
+        for rule in (".vc-state.vc-listening", ".vc-state.vc-thinking", ".vc-state.vc-speaking", "@keyframes vcThink"):
+            self.assertIn(rule, client)
+        self.assertIn("note._tick = setInterval(paint, 1000)", client)                        # thinking never sits still
+        self.assertIn("prefers-reduced-motion: reduce) { .vc-state .vc-mark i { animation: none", client)
+
     def test_noise_while_a_turn_is_answered_waits_for_that_answer(self):
         import threading
         self._patch(vs, "KEEPALIVE_SECONDS", 0.03)
@@ -908,22 +977,37 @@ class HisOwnWords(unittest.TestCase):
         vs._holding_line = write
         try:
             hold = vs._start_holding("yoav", "כמה לידים נכנסו השבוע", {"turns": [{"late": True, "spoken": "קודם"}]}, 27)
-            self.assertEqual(vs._own_words(hold), "אני פותח את החשבון ובודק את זה לעומק, וחוזר אליך עם מה שמצאתי.")
+            self.assertEqual(vs._own_words(hold)[0], "אני פותח את החשבון ובודק את זה לעומק, וחוזר אליך עם מה שמצאתי.")
             self.assertEqual((seen["agent"], seen["heard"], seen["before"]), ("yoav", "כמה לידים נכנסו השבוע", ["קודם"]))
         finally:
             vs._holding_line = old
+
+    def test_why_his_own_words_were_not_spoken_is_kept(self):
+        # the report said 5 holding lines, 0 in his own words - and nothing said why. The reason is on the turn now.
+        old = vs._holding_line
+        try:
+            vs._holding_line = lambda *a: "חוזר אליך בעוד 5 דקות."
+            self.assertTrue(vs._own_words(vs._start_holding("maya", "x", {}, 27))[1].startswith("check:names_a_time"))
+            vs._holding_line = lambda *a: (_ for _ in ()).throw(RuntimeError("model down"))
+            self.assertTrue(vs._own_words(vs._start_holding("maya", "x", {}, 27))[1].startswith("error:RuntimeError"))
+            self.assertEqual(vs._own_words(None), ("", "never_started"))
+        finally:
+            vs._holding_line = old
+        for line, why in (("", "empty"), ("אה", "too_short"), ("בודק?" * 3, "a_question"), ("א" * 200, "too_long")):
+            self.assertEqual(vs.holding_problem(line, []), why)
+        self.assertIn('"own_why": why', _src("core", "voice_session.py"))
 
     def test_a_line_that_fails_or_never_arrives_falls_to_the_net_and_is_never_silence(self):
         old = vs._holding_line
         try:
             vs._holding_line = lambda *a: "חוזר אליך בעוד 5 דקות."
-            self.assertEqual(vs._own_words(vs._start_holding("maya", "x", {}, 27)), "")
+            self.assertEqual(vs._own_words(vs._start_holding("maya", "x", {}, 27))[0], "")
 
             def boom(*a):
                 raise RuntimeError("model down")
             vs._holding_line = boom
-            self.assertEqual(vs._own_words(vs._start_holding("maya", "x", {}, 27)), "")
-            self.assertEqual(vs._own_words(None), "")
+            self.assertEqual(vs._own_words(vs._start_holding("maya", "x", {}, 27))[0], "")
+            self.assertEqual(vs._own_words(None)[0], "")
         finally:
             vs._holding_line = old
         src = open(os.path.join(ROOT, "core", "voice_session.py"), encoding="utf-8").read()

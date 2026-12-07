@@ -325,7 +325,7 @@ def client_lane_media_count(client_id: int, days: int) -> int:
 # ─── Credits (§6, 4.5) ───────────────────────────────────────────────────────
 
 def _cost_rows(client_id: int, since: str) -> list:
-    return (_db().table("client_costs").select("details,created_at").eq("client_id", int(client_id))
+    return (_db().table("client_costs").select("category,details,created_at").eq("client_id", int(client_id))
             .gte("created_at", since).limit(5000).execute().data) or []
 
 
@@ -345,27 +345,31 @@ def credits(client_id: int) -> dict:
     now = _now()
     month_start = now.astimezone(_tz()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     out = {"system": 0.0, "client": 0.0, UNRECORDED: 0.0, "readable": True, "month": month_start.strftime("%Y-%m"),
-           "package": None, "left": None, "days_left": None, "per_day": None}
+           "package": None, "left": None, "days_left": None, "per_day": None, "used": 0.0, "by_kind": []}
     try:
         rows = _cost_rows(client_id, month_start.astimezone(timezone.utc).isoformat())
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: costs unreadable ({type(e).__name__})")
         return {**out, "readable": False}
-    recent, recent_from = 0.0, (now - timedelta(days=14)).isoformat()
+    # ONE record, sorted and counted by core/spend - the owner's page reads the same rows the same way
+    from core import spend
+    recent, recent_from, kinds = 0.0, (now - timedelta(days=14)).isoformat(), {}
     for r in rows:
         d = r.get("details") if isinstance(r.get("details"), dict) else {}
-        try:
-            n = float(d.get("credits") or 0)
-        except (TypeError, ValueError):
-            n = 0.0
+        n = spend.credits_of(d)
         if n <= 0:
             continue
         out[clean_lane(d.get("lane")) or UNRECORDED] += n
+        kind = spend.kind_of(r.get("category"), d)
+        kinds[kind] = kinds.get(kind, 0.0) + n
         if str(r.get("created_at") or "") >= recent_from:
             recent += n
     for k in LANES + (UNRECORDED,):
         out[k] = round(out[k], 1)
     used = out["system"] + out["client"] + out[UNRECORDED]
+    out["used"] = round(used, 1)
+    # what consumed them: kinds only, credits only - never a currency, never a vendor
+    out["by_kind"] = [{"kind": k, "credits": round(v, 1)} for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])]
     days_in_window = max(1.0, min(14.0, (now - month_start.astimezone(timezone.utc)).total_seconds() / 86400))
     out["per_day"] = round(recent / days_in_window, 2) if recent else 0.0
     package = _package_credits(client_id)

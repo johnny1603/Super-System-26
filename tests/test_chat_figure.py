@@ -87,8 +87,11 @@ class TheClientWindow(unittest.TestCase):
 
     def test_it_shows_when_the_agent_speaks_out_loud(self):
         call = self.page.split("async function toggleVoiceCall(", 1)[1].split("\nfunction ", 1)[0]
-        self.assertIn("w.root.classList.toggle('cw-speaking', s === 'speaking');", call)
-        self.assertIn("w.root.classList.remove('cw-speaking');", call)
+        # the call's three states are drawn by ONE function (listening / thinking / speaking), which sets cw-speaking
+        self.assertIn("onState: (s, info) => { drawVoiceState(w, note, s, info);", call)
+        draw = self.page.split("function drawVoiceState(", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn("w.root.classList.toggle('cw-' + k, k === state)", draw)
+        self.assertIn("drawVoiceState(w, note, '', null);", call)                    # the call ended: no state stays on
         self.assertIn("if (win) win.classList.toggle('cw-speaking', state === 'playing');", _src("dashboard", "assets", "agent-voice.js"))
         self.assertIn(".chat-window.cw-speaking .cw-person-waves { display: flex; }", self.page)
 

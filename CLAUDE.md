@@ -1488,6 +1488,16 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   digest of the message, never words. Page: `dashboard/assets/agent-voice.js`, loaded only when status says open. `core/voice_meter`: conversations + the read-aloud button (`/api/admin/operator/speak`,
   message id only, content cache) metered in the `voice` bucket; figures are the vendor's own or "not measured".
   Scripts: `set_elevenlabs_agents_key.sh`, `voice_setup.sh`, `voice_report.sh`. `tests/test_voice.py`.
+- **Where a voice call's wait goes + three states + one spend record (2026-12-07, docs/VOICE.md ?Where the wait goes)**:
+  MEASUREMENT: `core/voice_trace.breakdown` lays one call out turn by turn (page marks, line, the agent's turn with the chat's own
+  stages / model calls / data reads by name via `chat_timing.note_read`, ready, handed over or NEVER spoken); owner script
+  `scripts/voice_trace.sh [client] [session]`. Do not optimise the path before a live breakdown exists (the owner's order). The page
+  keeps asking `/pending` while it waits (it used to stop at the first `none` - the owed answer was never spoken). A call is always in
+  ONE of three drawn states: listening / thinking (seconds counted, alive / quiet / offline) / speaking. `core/spend.py` = what was
+  spent per client and per kind FROM `client_costs` ONLY: `spend.admin` (credits + money, `/api/admin/spend`, on `/admin/models/`) and
+  `governance.credits()["by_kind"]` (the client: credits only) share `kind_of` / `credits_of`, so they cannot disagree. A model run
+  carries NO credits (no rate was decided - never invent one); voice credits become money only by the vendor's figure or the admin
+  setting `voice_usd_per_credit`. `tests/test_spend.py`.
 - **Work requests between the agents (2026-12-07, `core/work_requests.py`, docs/WORK-REQUESTS.md, NEVER RUN LIVE)**:
   `work_requests.ask(requester, receiver, kind, client_id, params, why)` is the ONE way an agent gets work from another
   agent. A `kind` exists only when the receiver's own module `register`s it (the fence: data crosses, roles do not);

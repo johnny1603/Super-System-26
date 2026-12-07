@@ -231,3 +231,27 @@ Heard: the vendor's two fixed lines, then "I did not hear you" to room noise, th
 UNVERIFIED until a live call: that `-1` is accepted, that an empty answer is simply not spoken (it may itself be what
 dropped the line), the shape of the agent read-back, and `setVolume` on the page. The disconnect reasons are in
 `bash scripts/voice_report.sh` ("reasons").
+
+## Where the wait goes (2026-12-07, measurement only)
+
+The report's "gap" (5.24 s) is the page's stopwatch to the FIRST thing the agent says. Past `WAIT_SECONDS` that is the
+holding line, not the answer - the answer, when it was ready, and whether it was ever spoken were not timed. Now:
+
+- `core/chat_timing.note_read`: every data read inside a chat turn by name (`parallel.gather` sources,
+  `client_state` sections as `state.<name>`), kept in the timing row's `stages.reads` (no migration).
+- `voice_session._drain` keeps a trace per real turn: reached us, stood in line, the agent's turn, and INSIDE it the
+  chat's own timing row (stages, model calls, reads); ready; handed to the line directly / when he came back / never.
+- The page sends its own time marks (`note_marks`: event names and numbers, never a word).
+- `core/voice_trace.breakdown` lays one call out turn by turn; `bash scripts/voice_trace.sh [client] [session]`
+  (`GET /api/admin/voice/trace`, stored rows only). Not measurable from here, and said so: the vendor's listening and
+  transcription before the words appear, and its speech synthesis apart from the network.
+- Why his own holding line was not spoken is kept on the turn (`own_why`: not_arrived / error:<type> / check:<rule>).
+
+**He said he would check and went silent** - a fault of the page, fixed: `/pending` answers "nothing owed" during the
+first wait (the answer is still expected on the open line), and the page stopped asking there for good. It asks again
+while it waits, and at the moment he stops speaking.
+
+**Three states** (`show` in agent-voice.js, `drawVoiceState` on the client page): listening / thinking / speaking, each
+drawn differently. Thinking counts the seconds since the client stopped (measured) and, past a few seconds, says
+whether our server confirms the work is alive, is silent about it, or the connection itself dropped. A wordless
+transcript is not shown and starts no wait.

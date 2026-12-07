@@ -563,7 +563,15 @@ def snapshot(client_id: int, refresh: bool = False, fresh_media: bool = False) -
     state, failed = {"as_of": _now()}, []
 
     def section(name, fetch):
-        return lambda: _section(client_id, name, fetch, refresh or (fresh_media and name == "media_folder"))
+        def run():
+            import time
+            from core import chat_timing
+            t = time.perf_counter()
+            try:
+                return _section(client_id, name, fetch, refresh or (fresh_media and name == "media_folder"))
+            finally:
+                chat_timing.note_read("state." + name, time.perf_counter() - t)     # measurement only (core/chat_timing)
+        return run
 
     # Every section is its own read (several of them a live call to an outside
     # provider) — run TOGETHER since 2026-11-11 (core/parallel, docs/CHAT-SPEED.md):

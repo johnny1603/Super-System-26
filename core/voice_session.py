@@ -63,6 +63,9 @@ DAILY_CAP_DEFAULT = 60
 HOLD_AT_SECONDS = 2.5             # a turn still running at this point: his holding line starts being written
 HOLD_GRACE_SECONDS = 1.0          # how long past WAIT_SECONDS a line that is almost there is waited for
 HOLD_MAX_CHARS = 160
+TRACES_KEPT = 60                  # turns of ONE call whose full timing is kept (core/voice_trace)
+MARKS_KEPT = 600                  # the page's own time marks of ONE call
+MARK_EVENTS = ("user", "agent", "speaking", "listening", "thinking", "nudge", "drop", "resume", "asked")
 HOLD_SYSTEM = """You write ONE short spoken line for {name}, in the middle of a live voice call with a client.
 The client just asked something that takes time to check. {name} tells them, out loud, that they are looking into it
 and will come back with the answer - nothing else.
@@ -310,6 +313,19 @@ def pending(sid: str, who: str) -> dict:
     return {"state": "working" if row.get("late") and not row.get("ended_at") else "none"}
 
 
+def note_marks(sid: str, who: str, marks) -> int:
+    """The PAGE's time marks of the call (its own clock, epoch ms): the client's words appeared, the agent's text
+    arrived, speech started. Numbers and a fixed set of event names only - never a word that was said."""
+    sid, _ = _mine(sid, who)
+    clean = []
+    for m in (marks if isinstance(marks, list) else [])[:200]:
+        if isinstance(m, dict) and m.get("e") in MARK_EVENTS and isinstance(m.get("t"), (int, float)) and m["t"] > 0:
+            clean.append({"t": int(m["t"]), "e": m["e"], **({"n": int(m["n"])} if isinstance(m.get("n"), (int, float)) else {})})
+    if clean:
+        _change(sid, lambda r: r.__setitem__("marks", ((r.get("marks") or []) + clean)[-MARKS_KEPT:]))
+    return len(clean)
+
+
 def note_gaps(sid: str, who: str, gaps) -> int:
     """The page's own stopwatch: from the end of what the client said to the agent's answer starting. Numbers only."""
     sid, _ = _mine(sid, who)
@@ -493,7 +509,7 @@ def _job(sid: str) -> dict:
     in order; `answers` = what the agent said and nobody has spoken yet."""
     with _lock:
         return _running.setdefault(sid, {"queue": [], "keys": set(), "answers": [], "running": False,
-                                         "late_said": False, "holding": False})
+                                         "late_said": False, "holding": False, "traces": []})
 
 
 def _busy(job: dict) -> bool:
@@ -507,7 +523,7 @@ def _enqueue(sid: str, key: str, text: str, agent, who, client_id):
         if key in job["keys"]:
             return                                       # this very turn is already in line (the vendor asked again)
         job["keys"].add(key)
-        job["queue"].append(text)
+        job["queue"].append({"key": key, "text": text, "in": time.time()})
         if job["running"]:
             return
         job["running"] = True
@@ -523,13 +539,18 @@ def _drain(sid: str, agent, who, client_id):
             if not job["queue"]:
                 job["running"] = False
                 return
-            text = job["queue"].pop(0)
-        failed = False
+            item = job["queue"].pop(0)
+        text, failed, began = item["text"], False, time.time()
         try:
             out = _brain(agent, text, who, client_id) or {}
         except Exception as e:
             print(f"[{SERVICE_NAME}] the brain failed in a voice turn ({type(e).__name__})")
             out, failed = {}, True
+        # THE TURN, TIMED PART BY PART (measurement only): when it reached us, how long it stood in line, how long
+        # the agent's own turn took and what inside it (stages, every model call, every data read), when it was ready
+        trace = {"k": item["key"], "in": round(item["in"], 3), "queued_ms": int((began - item["in"]) * 1000),
+                 "brain_ms": int((time.time() - began) * 1000), "ready": round(time.time(), 3), "heard_chars": len(text),
+                 **({"failed": True} if failed else {}), **({"inside": _inside(out.get("timing"))} if out.get("timing") else {})}
         say = spoken(out.get("reply"), out.get("cards"))
         if not say:
             failed = True
@@ -545,15 +566,29 @@ def _drain(sid: str, agent, who, client_id):
             late = job["late_said"]
             if not late:
                 job["answers"].append(say)
+                job["traces"].append(trace)
         if late:
             # He said he would come back: the answer is kept on the STORED row, so whichever call comes next - on
             # any instance - speaks it, and the page is told one is waiting (`pending`).
+            trace["owed"] = True
             try:
-                _change(sid, lambda r: r.setdefault("owed", []).append(say))
+                _change(sid, lambda r: (r.setdefault("owed", []).append(say),
+                                        r.__setitem__("traces", ((r.get("traces") or []) + [trace])[-TRACES_KEPT:])))
             except Exception as e:
                 print(f"[{SERVICE_NAME}] a late answer was not kept to be spoken ({type(e).__name__})")
                 with _lock:
                     job["answers"].append(say)
+
+
+def _inside(timing) -> dict:
+    """What happened INSIDE the agent's turn, from the chat's own timing row (core/chat_timing): numbers and names only."""
+    timing = timing if isinstance(timing, dict) else {}
+    held = timing.get("stages") if isinstance(timing.get("stages"), dict) else {}
+    flags = held.get("flags") or {}
+    return {"total_ms": timing.get("total_ms"), "stages": held.get("stages") or {},
+            "calls": [{k: c.get(k) for k in ("model", "ms", "in", "out", "kind", "category")} for c in (held.get("calls") or [])[:12]],
+            "reads": (held.get("reads") or [])[:20],
+            **{k: flags.get(k) for k in ("route", "route_model") if flags.get(k)}}
 
 
 def _take_owed(sid: str) -> list:
@@ -690,9 +725,9 @@ def turn(sid: str, row: dict, body: dict):
         # It takes time. He SAYS so at once, in a call's own words, ONCE per wait - and comes back and speaks the
         # result: the page is told an answer is waiting and nudges this conversation (`pending`, `READY`).
         if first:
-            own = _own_words(hold)
+            own, why = _own_words(hold)
             line = own or LOOKING[len(row.get("turns") or []) % len(LOOKING)]
-            yield from _fixed(sid, row, key, line, model, flag="late", ms=ms, late=True, own=bool(own))
+            yield from _fixed(sid, row, key, line, model, flag="late", ms=ms, late=True, own=bool(own), why=why, t0=t0)
         else:
             yield from _silent(model)
         return
@@ -709,23 +744,41 @@ def turn(sid: str, row: dict, body: dict):
             with _lock:
                 job["answers"] = answers + job["answers"]    # nobody heard it: the next call says it
         raise
+    with _lock:
+        traces, job["traces"] = job["traces"], []
     _record_turn(sid, row, {"k": key, "spoken": say, "ms": ms, "chars": len(say), "heard_chars": len(text) if real else 0,
-                            **({"came_back": True} if owed else {})})
+                            "in": round(t0, 3), "at": round(time.time(), 3), **({"nudge": True} if nudge else {}),
+                            **({"came_back": True} if owed else {}), **({"traces": traces} if traces else {})})
 
 
 def _norm(line: str) -> str:
     return re.sub(r"[^\w ]", "", " ".join(str(line or "").lower().split()))
 
 
-def holding_ok(line: str, said_before: list) -> bool:
-    """The agent's own holding line may be spoken: short, one breath, no length of time, not a line of this call again."""
+def holding_problem(line: str, said_before: list) -> str:
+    """Why the agent's own holding line may NOT be spoken ("" = it may): short, one breath, no length of time, not a
+    line of this call again. The reason is kept on the turn - a line that never passes must be seen, not guessed."""
     line = str(line or "").strip()
-    if not 8 <= len(line) <= HOLD_MAX_CHARS or "\n" in line or "?" in line or "؟" in line:
-        return False
+    if not line:
+        return "empty"
+    if len(line) < 8:
+        return "too_short"
+    if len(line) > HOLD_MAX_CHARS:
+        return "too_long"
+    if "\n" in line:
+        return "two_lines"
+    if "?" in line or "؟" in line:
+        return "a_question"
     if _DURATION.search(line):
-        return False
+        return "names_a_time"
     mine = _norm(line)
-    return bool(mine) and all(mine != _norm(old) and mine[:18] != _norm(old)[:18] for old in said_before or [])
+    if not mine or any(mine == _norm(old) or mine[:18] == _norm(old)[:18] for old in said_before or []):
+        return "said_before"
+    return ""
+
+
+def holding_ok(line: str, said_before: list) -> bool:
+    return not holding_problem(line, said_before)
 
 
 def _character(agent: str) -> tuple:
@@ -760,28 +813,38 @@ def _holding_line(agent: str, heard_text: str, said_before: list, client_id) -> 
 
 def _start_holding(agent, heard_text, row, client_id) -> dict:
     """Writes his line BEHIND the turn; the turn never waits on it past the grace."""
-    hold = {"line": "", "done": threading.Event(),
+    hold = {"line": "", "done": threading.Event(), "error": "", "ms": None,
             "before": [t.get("spoken") for t in (row.get("turns") or []) if t.get("late") and t.get("spoken")]}
 
     def write():
+        began = time.time()
         try:
             hold["line"] = _holding_line(agent, heard_text, hold["before"], client_id)
         except Exception as e:
+            hold["error"] = type(e).__name__
             print(f"[{SERVICE_NAME}] his holding line was not written ({type(e).__name__})")
         finally:
+            hold["ms"] = int((time.time() - began) * 1000)
             hold["done"].set()
     threading.Thread(target=write, daemon=True).start()
     return hold
 
 
-def _own_words(hold) -> str:
-    """His line when it arrived and passed the check; "" = the net (a fixed line) speaks instead."""
-    if not hold or not hold["done"].wait(HOLD_GRACE_SECONDS):
-        return ""
-    return hold["line"] if holding_ok(hold["line"], hold["before"]) else ""
+def _own_words(hold) -> tuple:
+    """(his line, "") when it arrived and passed the check; ("", why) = the net (a fixed line) speaks instead, and
+    WHY is kept: never_started / not_arrived / error:<type> / check:<which rule> (+ how long the writing took)."""
+    if not hold:
+        return "", "never_started"
+    if not hold["done"].wait(HOLD_GRACE_SECONDS):
+        return "", "not_arrived"
+    took = f" ({hold['ms']} ms)" if hold.get("ms") is not None else ""
+    if hold.get("error"):
+        return "", f"error:{hold['error']}{took}"
+    problem = holding_problem(hold["line"], hold["before"])
+    return (hold["line"], "") if not problem else ("", f"check:{problem}{took}")
 
 
-def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False, own=False):
+def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False, own=False, why="", t0=None):
     if store:
         try:
             _brain_note(row.get("agent"), line, row.get("who") or "", row.get("client_id"))
@@ -789,8 +852,9 @@ def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False, ow
             print(f"[{SERVICE_NAME}] a fixed line was not stored ({type(e).__name__})")
     if flag:
         row[flag] = True
-    _record_turn(sid, row, {"k": key, "spoken": line, "ms": ms, "chars": len(line), "fixed": True,
-                            **({"late": True, "own_words": bool(own)} if late else {})})
+    _record_turn(sid, row, {"k": key, "spoken": line, "ms": ms, "chars": len(line), "fixed": True, "at": round(time.time(), 3),
+                            **({"in": round(t0, 3)} if t0 else {}),
+                            **({"late": True, "own_words": bool(own), **({"own_why": why} if why else {})} if late else {})})
     yield from _chunks(line, model)
 
 

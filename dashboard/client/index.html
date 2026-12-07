@@ -546,6 +546,26 @@ body {
   .chat-window.cw-speaking .cw-person-waves i { animation: personWave 0.7s ease-in-out infinite; }
   .chat-window.cw-speaking .cw-person-waves i:nth-child(2) { animation-delay: 0.15s; }
   .chat-window.cw-speaking .cw-person-waves i:nth-child(3) { animation-delay: 0.3s; }
+/* A VOICE CALL IS ALWAYS IN ONE OF THREE STATES, and each looks different: listening / thinking / speaking */
+.vc-state { display: flex; align-items: center; gap: 10px; }
+.vc-state .vc-mark { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; height: 18px; }
+.vc-state .vc-mark i { display: block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.vc-state.vc-listening { color: #5FCF8A; }
+.vc-state.vc-listening .vc-mark i:nth-child(n+2) { display: none; }
+.vc-state.vc-listening .vc-mark i { width: 10px; height: 10px; animation: vcListen 1.8s ease-in-out infinite; }
+.vc-state.vc-thinking { color: var(--accent, #E8502A); border-inline-start: 3px solid currentColor; }
+.vc-state.vc-thinking .vc-mark i { animation: vcThink 1.1s ease-in-out infinite; }
+.vc-state.vc-thinking .vc-mark i:nth-child(2) { animation-delay: 0.18s; }
+.vc-state.vc-thinking .vc-mark i:nth-child(3) { animation-delay: 0.36s; }
+.vc-state.vc-thinking.vc-quiet { color: #8C8780; }
+.vc-state.vc-thinking.vc-quiet .vc-mark i { animation-duration: 2.4s; }
+.vc-state.vc-speaking .vc-mark i { width: 4px; height: 14px; border-radius: 2px; animation: personWave 0.7s ease-in-out infinite; }
+.vc-state.vc-speaking .vc-mark i:nth-child(2) { animation-delay: 0.15s; }
+.vc-state.vc-speaking .vc-mark i:nth-child(3) { animation-delay: 0.3s; }
+.vc-state .vc-since { margin-inline-start: auto; font-variant-numeric: tabular-nums; opacity: 0.8; white-space: nowrap; }
+@keyframes vcListen { 0%, 100% { transform: scale(0.8); opacity: 0.6; } 50% { transform: scale(1.15); opacity: 1; } }
+@keyframes vcThink { 0%, 100% { transform: translateY(0); opacity: 0.35; } 50% { transform: translateY(-5px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .vc-state .vc-mark i { animation: none !important; } }
 }
 @keyframes personWave { 0%, 100% { height: 5px; } 50% { height: 16px; } }
 /* Dragging a window to reorder the row (header or figure; desktop only) */
@@ -3467,6 +3487,14 @@ const DASH_I18N = {
   gov_system_used: { he:'המערכת צרכה עבורכם', en:'Used by the system for you', fr:'Consommés par le système pour vous', ar:'استهلكها النظام لأجلكم', ru:'Израсходовано системой для вас' },
   gov_client_used: { he:'הבקשות שלכם צרכו', en:'Used by your own requests', fr:'Consommés par vos demandes', ar:'استهلكتها طلباتكم', ru:'Израсходовано вашими запросами' },
   gov_unrecorded_used: { he:'לפני שהתחלנו לרשום מסלול', en:'From before lanes were recorded', fr:'Avant l’enregistrement des voies', ar:'قبل بدء تسجيل المسارات', ru:'До начала учёта линий' },
+  gov_used_total: { he:'סך הכול נוצלו החודש', en:'Used in total this month', fr:'Utilisés au total ce mois-ci', ar:'إجمالي المستخدم هذا الشهر', ru:'Всего израсходовано за месяц' },
+  gov_by_kind: { he:'על מה הלכו הקרדיטים', en:'What the credits went on', fr:'À quoi ont servi les crédits', ar:'على ماذا صُرفت الأرصدة', ru:'На что ушли кредиты' },
+  gov_kind_voice_talk: { he:'שיחות קוליות עם הצוות', en:'Voice conversations with the team', fr:'Conversations vocales avec l’équipe', ar:'محادثات صوتية مع الفريق', ru:'Голосовые разговоры с командой' },
+  gov_kind_read_aloud: { he:'הקראת הודעות בקול', en:'Messages read aloud', fr:'Messages lus à voix haute', ar:'قراءة الرسائل بصوت', ru:'Озвучивание сообщений' },
+  gov_kind_media_image: { he:'יצירת תמונות', en:'Creating images', fr:'Création d’images', ar:'إنشاء الصور', ru:'Создание изображений' },
+  gov_kind_media_video: { he:'יצירת סרטונים', en:'Creating videos', fr:'Création de vidéos', ar:'إنشاء الفيديوهات', ru:'Создание видео' },
+  gov_kind_media_other: { he:'מוזיקה, קול ודמויות', en:'Music, voice and characters', fr:'Musique, voix et personnages', ar:'موسيقى وصوت وشخصيات', ru:'Музыка, голос и персонажи' },
+  gov_kind_other: { he:'עבודה אחרת של הצוות', en:'Other work by the team', fr:'Autres travaux de l’équipe', ar:'أعمال أخرى للفريق', ru:'Другая работа команды' },
   gov_left: { he:'נשאר בחבילה', en:'Left in the package', fr:'Reste dans le forfait', ar:'المتبقي في الباقة', ru:'Осталось в пакете' },
   gov_lasts: { he:'בקצב הנוכחי זה מספיק לעוד כ-{days} ימים.', en:'At the current rate it lasts about {days} more days.', fr:'Au rythme actuel, environ {days} jours restants.', ar:'بالمعدل الحالي يكفي نحو {days} يومًا.', ru:'При текущем темпе хватит примерно на {days} дн.' },
   gov_no_rate: { he:'אין עדיין מספיק שימוש כדי להעריך לכמה זמן זה מספיק.', en:'There is not enough use yet to estimate how long it lasts.', fr:'Pas encore assez d’usage pour estimer la durée.', ar:'لا يوجد استخدام كافٍ بعد لتقدير المدة.', ru:'Пока недостаточно данных, чтобы оценить срок.' },
@@ -4205,6 +4233,11 @@ const DASH_I18N = {
   vc_connecting: { he:'מתחבר…', en:'Connecting…', fr:'Connexion…', ar:'جارٍ الاتصال…', ru:'Соединение…' },
   vc_listening: { he:'מקשיב… אישורים נשארים בכתב, בכרטיס שבצ\'אט.', en:'Listening… approvals stay in writing, on the card in the chat.', fr:'J\'écoute… les validations restent écrites, sur la carte du chat.', ar:'أستمع… الموافقات تبقى كتابةً، على البطاقة في المحادثة.', ru:'Слушаю… одобрения остаются письменными, на карточке в чате.' },
   vc_speaking: { he:'מדבר…', en:'Speaking…', fr:'Je parle…', ar:'يتحدث…', ru:'Говорю…' },
+  vc_thinking: { he:'חושב על זה…', en:'Thinking it over…', fr:'J\'y réfléchis…', ar:'أفكّر في ذلك…', ru:'Думаю над этим…' },
+  vc_thinking_long: { he:'עדיין עובד על זה, וחוזר אליך עם התשובה.', en:'Still working on it, and coming back to you with the answer.', fr:'J\'y travaille encore, et je reviens vers vous avec la réponse.', ar:'ما زلت أعمل على ذلك، وسأعود إليك بالإجابة.', ru:'Всё ещё работаю над этим и вернусь к вам с ответом.' },
+  vc_thinking_quiet: { he:'עדיין מחכה לתשובה…', en:'Still waiting for the answer…', fr:'J\'attends encore la réponse…', ar:'ما زلت أنتظر الإجابة…', ru:'Всё ещё жду ответа…' },
+  vc_offline: { he:'החיבור נקטע לרגע. מנסה שוב…', en:'The connection dropped for a moment. Trying again…', fr:'La connexion s\'est interrompue un instant. Nouvel essai…', ar:'انقطع الاتصال للحظة. أحاول مجددًا…', ru:'Связь на мгновение прервалась. Пробую снова…' },
+  vc_seconds: { he:'{n} שנ׳', en:'{n} s', fr:'{n} s', ar:'{n} ث', ru:'{n} с' },
   vc_failed: { he:'השיחה הקולית לא זמינה כרגע. אפשר להמשיך כאן בכתב.', en:'The voice conversation is not available right now. You can carry on here in writing.', fr:'La conversation vocale n\'est pas disponible pour le moment. Vous pouvez continuer ici par écrit.', ar:'المحادثة الصوتية غير متاحة الآن. يمكنكم المتابعة هنا كتابةً.', ru:'Голосовой разговор сейчас недоступен. Можно продолжить здесь письменно.' },
   vc_mic: { he:'אין גישה למיקרופון. אפשר לאשר אותה בהגדרות האתר בדפדפן, או להמשיך בכתב.', en:'No access to the microphone. You can allow it in the browser\'s site settings, or carry on in writing.', fr:'Pas d\'accès au micro. Vous pouvez l\'autoriser dans les réglages du site, ou continuer par écrit.', ar:'لا يوجد وصول إلى الميكروفون. يمكنكم السماح به من إعدادات الموقع في المتصفح، أو المتابعة كتابةً.', ru:'Нет доступа к микрофону. Его можно разрешить в настройках сайта в браузере или продолжить письменно.' },
   vc_cap: { he:'הגענו לזמן השיחה הקולית של היום. אפשר להמשיך כאן בכתב.', en:'Today\'s voice conversation time is used up. You can carry on here in writing.', fr:'Le temps de conversation vocale du jour est écoulé. Vous pouvez continuer ici par écrit.', ar:'انتهى وقت المحادثة الصوتية لليوم. يمكنكم المتابعة هنا كتابةً.', ru:'Время голосового разговора на сегодня закончилось. Можно продолжить здесь письменно.' },
@@ -7896,17 +7929,49 @@ async function toggleVoiceCall(id, b, label) {
   const errors = { mic: 'vc_mic', ERR_VOICE_DAILY_CAP: 'vc_cap', ERR_VOICE_NOT_NOW: 'vc_not_now' };
   await V.start({
     persona: id,
-    onState: s => { note.textContent = uallakI18n.t(s === 'speaking' ? 'vc_speaking' : 'vc_listening'); label(); b.disabled = false;
-                    w.root.classList.toggle('cw-speaking', s === 'speaking'); },
+    onState: (s, info) => { drawVoiceState(w, note, s, info); label(); b.disabled = false; },
     // A spoken turn is APPENDED like a typed one. Nothing reloads the window - not per turn, not at the end: what was
     // said is already here, and it is in the record on the server. A card he opened while talking is drawn in place.
     onMessage: (who, text) => { appendMsg(w.msgsEl, text, who === 'user' ? 'user' : 'bot', null, true); w.msgsEl.appendChild(note);
                                 if (who !== 'user') loadWindowActions(id).then(() => { keepCardsLast(w.msgsEl); w.msgsEl.appendChild(note); }).catch(() => {}); },
     onEnd: err => {
-      note.remove(); label(); b.disabled = false; w.root.classList.remove('cw-speaking');
+      drawVoiceState(w, note, '', null);
+      note.remove(); label(); b.disabled = false;
       if (err) voiceNotice(w.msgsEl, errors[err] || (err === 'ERR_VOICE_DROPPED' ? 'vc_dropped' : 'vc_failed'));
     },
   });
+}
+// THE STATE OF THE CALL, always visible and never ambiguous: LISTENING (the client's turn) / THINKING (he is working on
+// it and coming back) / SPEAKING. A silence must never look like a dead line: while he thinks the mark keeps moving,
+// the seconds since the client stopped are counted (measured, never an estimate), and past a few seconds the line
+// says whether our server confirms the work is alive ("still working on it") or the connection itself dropped.
+const VC_LONG_AFTER_S = 4;
+function drawVoiceState(w, note, state, info) {
+  if (note._tick) { clearInterval(note._tick); note._tick = null; }
+  ['listening', 'thinking', 'speaking'].forEach(k => { w.root.classList.toggle('cw-' + k, k === state); note.classList.toggle('vc-' + k, k === state); });
+  note.classList.remove('vc-quiet');
+  if (!state) return;
+  note.classList.add('vc-state');
+  note.setAttribute('role', 'status'); note.setAttribute('aria-live', 'polite');
+  const paint = () => {
+    const seconds = state === 'thinking' && info && info.since ? Math.max(0, Math.round((Date.now() - info.since) / 1000)) : 0;
+    let key = state === 'speaking' ? 'vc_speaking' : state === 'listening' ? 'vc_listening' : 'vc_thinking';
+    if (state === 'thinking' && info && info.alive === 'offline') key = 'vc_offline';
+    else if (state === 'thinking' && seconds >= VC_LONG_AFTER_S) key = info && info.alive === 'working' ? 'vc_thinking_long' : 'vc_thinking_quiet';
+    note.classList.toggle('vc-quiet', key === 'vc_thinking_quiet' || key === 'vc_offline');
+    note.textContent = '';
+    const mark = document.createElement('span'); mark.className = 'vc-mark'; mark.setAttribute('aria-hidden', 'true');
+    mark.appendChild(document.createElement('i')); mark.appendChild(document.createElement('i')); mark.appendChild(document.createElement('i'));
+    const words = document.createElement('span'); words.textContent = uallakI18n.t(key);
+    note.appendChild(mark); note.appendChild(words);
+    if (state === 'thinking' && seconds >= VC_LONG_AFTER_S) {
+      const since = document.createElement('span'); since.className = 'vc-since';
+      since.textContent = uallakI18n.t('vc_seconds').replace('{n}', seconds);
+      note.appendChild(since);
+    }
+  };
+  paint();
+  if (state === 'thinking') note._tick = setInterval(paint, 1000);
 }
 // A NOTICE OF THE PAGE about the voice button ("first we finish in writing", "the microphone is closed"). It is not a
 // message of the agent and is not in the conversation's record: every press used to append another copy (the same
@@ -13921,6 +13986,10 @@ function renderGovernance() {
   } else {
     credits = line(t('gov_system_used'), govNum(c.system), 'sys') + line(t('gov_client_used'), govNum(c.client))
       + (Number(c.unrecorded) > 0 ? line(t('gov_unrecorded_used'), govNum(c.unrecorded)) : '')
+      + (c.used != null ? line(t('gov_used_total'), govNum(c.used)) : '')
+      // WHAT CONSUMED THEM, in plain words: credits only - never a currency, never a vendor's name
+      + ((c.by_kind || []).length ? `<div class="gov-small" style="margin-top:8px"><b>${esc(t('gov_by_kind'))}</b></div>`
+          + c.by_kind.map(k => line(t(/^(voice_talk|read_aloud|media_image|media_video|media_other)$/.test(k.kind) ? 'gov_kind_' + k.kind : 'gov_kind_other'), govNum(k.credits))).join('') : '')
       + (c.package == null ? `<div class="gov-small">${esc(t('gov_package_unset'))}</div>`
         : line(t('gov_left'), govNum(c.left) + ' / ' + govNum(c.package))
           + `<div class="gov-small">${esc(c.days_left != null ? govFill(t('gov_lasts'), { days: c.days_left }) : t('gov_no_rate'))}</div>`)

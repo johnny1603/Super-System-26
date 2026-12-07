@@ -8851,6 +8851,14 @@ def admin_landing_migrate(req: AdminLandingMigrateRequest, request: Request):
         raise HTTPException(status_code=400, detail={"code": result.get("code", "ERR_MIGRATE_FAILED")})
     return {"success": True, "data": result}
 
+@app.get("/api/admin/spend")
+def admin_spend(request: Request, month: str = ""):
+    # What was spent this month, per client and per kind, in credits and in money (core/spend). Reads only. The
+    # client's page reads the SAME rows through core/governance.credits - credits only.
+    _require_admin(request)
+    from core import spend
+    return {"success": True, "data": spend.admin(month)}
+
 @app.get("/api/admin/model-costs")
 def admin_model_costs(request: Request, days: int = 7):
     _require_admin(request)
@@ -9006,6 +9014,7 @@ def operator_progress(request: Request):
 class VoiceEndRequest(BaseModel):
     session: str = ""
     conversation_id: str = ""
+    marks: list = []          # the page's own time marks of the call (numbers and event names only)
 
 class SpeakRequest(BaseModel):
     message_id: int = 0
@@ -9095,6 +9104,13 @@ def admin_voice_report():
     from core import voice_agents, voice_meter
     return {"success": True, "data": {"report": voice_meter.report(), "status": voice_agents.status()}}
 
+@app.get("/api/admin/voice/trace", dependencies=[Depends(_require_admin_key)])
+def admin_voice_trace(client_id: int = None, session: str = ""):
+    # The owner's script (scripts/voice_trace.sh): ONE call, turn by turn, every part of the wait that was timed.
+    # Stored rows only: no vendor call, no model call, no write. Numbers and names - never a word that was said.
+    from core import voice_trace
+    return {"success": True, "data": voice_trace.latest(client_id, session)}
+
 @app.post("/api/admin/voice/setup", dependencies=[Depends(_require_admin_key)])
 def admin_voice_setup(req: VoiceSetupRequest):
     # scripts/voice_setup.sh: builds / updates the vendor-side voice agent from THE template (dry run by default),
@@ -9145,6 +9161,7 @@ class ClientVoiceCallRequest(BaseModel):
     session: str = ""
     reason: str = ""          # why the line dropped, as the page saw it (a code, never words)
     gaps: list = []           # the page's stopwatch, milliseconds: the client's words ended -> the answer started
+    marks: list = []          # the page's own time marks of the call (numbers and event names only)
 
 class ClientSpeakRequest(BaseModel):
     persona: str = "general"
@@ -9209,6 +9226,8 @@ def client_voice_pending(req: ClientVoiceCallRequest, request: Request):
         who = f"client:{client_id}"
         if req.gaps:
             voice_session.note_gaps(req.session, who, req.gaps)
+        if req.marks:
+            voice_session.note_marks(req.session, who, req.marks)
         return {"success": True, "data": voice_session.pending(req.session, who)}
     except voice_session.VoiceError as e:
         raise _voice_error(e)
@@ -9218,6 +9237,8 @@ def client_voice_end(req: VoiceEndRequest, request: Request):
     client_id = _require_session(request)
     from core import voice_session
     try:
+        if req.marks:
+            voice_session.note_marks(req.session, f"client:{client_id}", req.marks)
         return {"success": True, "data": voice_session.end(req.session, f"client:{client_id}", req.conversation_id)}
     except voice_session.VoiceError as e:
         raise _voice_error(e)
@@ -9265,7 +9286,15 @@ def _voice_client_brain(client_id: int, persona: str, text: str) -> dict:
             except Exception as e:
                 print(f"[voice] a task after a spoken turn failed ({type(e).__name__})")
     threading.Thread(target=after, name="voice-after-turn", daemon=True).start()
-    return {"reply": out.get("reply") or "", "cards": [c for c in (out.get("action"), out.get("next_card")) if c]}
+    # the chat's own timing row of THIS turn (stages, model calls, data reads): read from the task that stores it,
+    # so a spoken turn can be laid out part by part (core/voice_trace). Measurement only.
+    timing = None
+    try:
+        from core import chat_timing
+        timing = next((t.args[0] for t in tasks.tasks if t.func is chat_timing.store and t.args), None)
+    except Exception:
+        timing = None
+    return {"reply": out.get("reply") or "", "cards": [c for c in (out.get("action"), out.get("next_card")) if c], "timing": timing}
 
 try:
     from core import voice_session as _voice_session_boot

@@ -46,7 +46,19 @@ def submit(fn):
 
 def gather(tasks: dict) -> dict:
     """{name: callable} → {name: (ok, value_or_exception)}, all run at once."""
-    futures = {name: submit(fn) for name, fn in tasks.items()}
+    def timed(name, fn):
+        def run():
+            import time
+            from core import chat_timing
+            t, ok = time.perf_counter(), False
+            try:
+                value = fn()
+                ok = True
+                return value
+            finally:
+                chat_timing.note_read(name, time.perf_counter() - t, ok)      # measurement only; outside a turn it records nothing
+        return run
+    futures = {name: submit(timed(name, fn)) for name, fn in tasks.items()}
     out = {}
     for name, future in futures.items():
         try:

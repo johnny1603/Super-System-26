@@ -55,6 +55,28 @@
 
   var RESUME_MIN_MS = 4000;      // a line that drops again sooner than this is not reconnected a second time in a row
   var ASK_AFTER_MS = 5000, ASK_EVERY_MS = 2500;
+  var QUIET_GIVE_UP_MS = 20000;  // our server says nothing is in work for this long after his last word: back to listening
+
+  // THE PAGE'S OWN TIME MARKS of the call (its clock; event names and numbers only, never a word): what the owner's
+  // breakdown is built from (scripts/voice_trace.sh). Sent with the next question to the server and at the end.
+  function mark(session, e, n) {
+    if (session.marks.length < 400) session.marks.push(n == null ? { t: Date.now(), e: e } : { t: Date.now(), e: e, n: n });
+  }
+  // The recogniser writes "..." for a noise in the room. No words = nobody spoke: it is not shown and starts nothing.
+  function wordy(text) {
+    var letters = String(text || '').match(/[A-Za-z\u0590-\u05FF\u0600-\u06FF\u0400-\u04FF\u00C0-\u024F]/g);
+    return (letters && letters.length >= 2) || /\d/.test(String(text || ''));
+  }
+  // THREE STATES, always one of them: listening (the client's turn), thinking (he is working on it and coming
+  // back), speaking. Thinking carries when it began and whether our server confirms the work is alive.
+  function show(session) {
+    var s = session.speaking ? 'speaking' : (session.waiting ? 'thinking' : 'listening');
+    if (s !== session.state) {
+      session.state = s; mark(session, s);
+      if (s === 'thinking') session.thinkingAt = Date.now();
+    }
+    session.opts.onState(s, s === 'thinking' ? { since: session.thinkingAt, alive: session.alive } : null);
+  }
 
   // ONE connection of the call (a "leg"). The first carries the greeting; a reconnection carries none.
   async function connect(session, d, greeting) {
@@ -66,22 +88,33 @@
       onMessage: function (m) {
         if (!mine() || !m || !m.message || m.message === session.ready) return;
         var user = m.source === 'user';
+        if (user && !wordy(m.message)) return;
         // A reconnected line starts SILENT (below). A greeting on it is neither heard nor shown; anything else is.
         if (session.hushed) {
           if (!user && same(m.message, session.greeting)) { session.hushedGreeting = true; return; }
           unhush(session);
         }
-        if (user) { session.userAt = performance.now(); session.askAt = Date.now() + ASK_AFTER_MS; }
-        else if (session.userAt && session.bridges.indexOf(m.message) < 0) {
-          session.gaps.push(Math.round(performance.now() - session.userAt)); session.userAt = 0;      // his ANSWER started
+        mark(session, user ? 'user' : 'agent', String(m.message).length);
+        if (user) {
+          session.userAt = performance.now(); session.askAt = Date.now() + ASK_AFTER_MS;
+          session.waiting = true; session.alive = 'working'; session.saidAt = Date.now(); session.heardBack = false;
+        } else {
+          session.heardBack = true;
+          if (session.userAt && session.bridges.indexOf(m.message) < 0) {
+            session.gaps.push(Math.round(performance.now() - session.userAt)); session.userAt = 0;    // the first thing he said
+          }
         }
         session.opts.onMessage(user ? 'user' : 'agent', m.message);
+        show(session);
       },
       onModeChange: function (m) {
         if (!mine()) return;
         var speaking = m && m.mode === 'speaking';
         if (session.hushed && session.hushedGreeting && !speaking) unhush(session);     // the greeting nobody heard is over
-        session.opts.onState(speaking ? 'speaking' : 'listening');
+        // he stopped speaking: ask at once whether more is owed (a holding line is followed by the real answer)
+        if (session.speaking && !speaking) session.askAt = Date.now();
+        session.speaking = !!speaking;
+        show(session);
       },
       onDisconnect: function (details) { if (mine()) dropped(session, (details && (details.reason || details.message)) || 'closed'); },
       onError: function (message) { if (mine()) dropped(session, 'error ' + String(message || '').slice(0, 40)); },
@@ -96,7 +129,7 @@
       try { conv.setVolume({ volume: 0 }); } catch (e) { session.hushed = false; }
       setTimeout(function () { if (mine() && session.hushed && !session.hushedGreeting) unhush(session); }, 2500);
     }
-    session.opts.onState('listening');
+    show(session);
   }
 
   function same(a, b) {
@@ -115,10 +148,10 @@
     var quick = Date.now() - session.connectedAt < RESUME_MIN_MS;
     if (!session.canResume || (quick && session.quickDrops++ >= 1)) return finish(session, 'ERR_VOICE_DROPPED');
     if (!quick) session.quickDrops = 0;
-    session.resuming = true; session.conv = null;
+    session.resuming = true; session.conv = null; session.speaking = false; mark(session, 'drop');
     try {
       var d = await post('/resume', { session: session.id, reason: String(why).replace(/[^A-Za-z0-9_ :.-]/g, '').slice(0, 80) });
-      session.resuming = false;
+      session.resuming = false; mark(session, 'resume');
       if (!session.ended) await connect(session, d, '');
     } catch (e) { session.resuming = false; await finish(session, 'ERR_VOICE_DROPPED'); }
   }
@@ -128,21 +161,37 @@
     if (session.ended || session.asking || !session.askAt || Date.now() < session.askAt || !session.conv) return;
     session.asking = true;
     try {
-      var gaps = session.gaps.splice(0, session.gaps.length);
-      var d = await post('/pending', { session: session.id, gaps: gaps });
+      var gaps = session.gaps.splice(0, session.gaps.length), marks = session.marks.splice(0, session.marks.length);
+      var d = await post('/pending', { session: session.id, gaps: gaps, marks: marks });
+      mark(session, 'asked');
       if (d.state === 'ready' && session.conv && !session.ended) {
+        mark(session, 'nudge');
+        session.waiting = true; session.alive = 'working';
         session.conv.sendUserMessage(session.ready); session.askAt = Date.now() + 6000;
-      } else session.askAt = d.state === 'working' ? Date.now() + ASK_EVERY_MS : 0;
-    } catch (e) { session.askAt = Date.now() + ASK_EVERY_MS * 2; }
+      } else if (d.state === 'working') {
+        session.waiting = true; session.alive = 'working'; session.askAt = Date.now() + ASK_EVERY_MS;
+      } else {
+        // Nothing is owed BY THE SERVER'S RECORD. Inside the first wait that is normal (the answer is on its way on
+        // the open line), so the question is asked AGAIN - it used to stop here, and an answer that became ready a
+        // second later was never asked for: he said he would check and went silent.
+        var quiet = Date.now() - (session.saidAt || 0);
+        if (session.waiting && (session.heardBack || quiet > QUIET_GIVE_UP_MS) && !session.speaking) session.waiting = false;
+        else if (session.waiting && quiet > 8000) session.alive = 'unknown';
+        session.askAt = session.waiting ? Date.now() + ASK_EVERY_MS : 0;
+      }
+    } catch (e) { session.alive = 'offline'; session.askAt = Date.now() + ASK_EVERY_MS * 2; }
     session.asking = false;
+    if (!session.ended) show(session);
   }
 
-  // opts: { persona, onState('listening'|'speaking'), onMessage('user'|'agent', text), onEnd(errorCode or '') }
+  // opts: { persona, onState('listening'|'thinking'|'speaking', {since, alive} while thinking),
+  //         onMessage('user'|'agent', text), onEnd(errorCode or '') }
   async function start(opts) {
     if (live) return;
     var session = { persona: opts.persona, id: '', conv: null, ended: false, timer: null, counted: false, opts: opts, leg: 0,
       canResume: false, resuming: false, quickDrops: 0, connectedAt: 0, gaps: [], userAt: 0, askAt: 0, asking: false,
-      ready: '', bridges: [], asker: null, greeting: '', hushed: false, hushedGreeting: false };
+      ready: '', bridges: [], asker: null, greeting: '', hushed: false, hushedGreeting: false,
+      marks: [], state: '', speaking: false, waiting: false, alive: 'working', thinkingAt: 0, saidAt: 0, heardBack: false };
     live = session;
     try {
       var d = await post('/start', { persona: opts.persona });
@@ -171,7 +220,7 @@
     if (live === session) live = null;
     if (session.id) {
       try { if (session.gaps.length) await post('/pending', { session: session.id, gaps: session.gaps.splice(0, session.gaps.length) }); } catch (e) { /* a measure only */ }
-      try { await post('/end', { session: session.id, conversation_id: conversationId }); } catch (e) { /* the cap still counts it */ }
+      try { await post('/end', { session: session.id, conversation_id: conversationId, marks: session.marks.splice(0, session.marks.length) }); } catch (e) { /* the cap still counts it */ }
     }
     try { session.opts.onEnd(error || ''); } catch (e) { /* the page's own drawing */ }
   }

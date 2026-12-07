@@ -58,6 +58,10 @@ select { font-family:inherit; font-size:14px; background:var(--panel-2); color:v
     <div id="routing" class="muted" style="margin-top:10px;">טוען…</div>
   </div>
   <div class="card">
+    <h2>הוצאות החודש: כל לקוח, ועל מה</h2>
+    <div id="spend" class="muted">טוען…</div>
+  </div>
+  <div class="card">
     <h2>יום חדש בצ'אט (08:00)</h2>
     <div id="rollover" class="muted">טוען…</div>
   </div>
@@ -183,6 +187,45 @@ function renderTiming(t) {
       <tbody>${slowRows}</tbody></table></div>`;
 }
 
+// What was spent this month, per client and per kind (GET /api/admin/spend, core/spend). The client's page reads
+// the same rows, credits only. A figure that was not measured is said as that - never drawn as zero.
+function renderSpend(d) {
+  const box = document.getElementById("spend");
+  if (!d || d.readable === false) { box.textContent = "רישום ההוצאות לא נקרא כרגע."; return; }
+  const num = (v, digits) => v == null ? "—" : Number(v).toLocaleString("he-IL", {maximumFractionDigits: digits == null ? 1 : digits});
+  const rate = d.voice_usd_per_credit;
+  const how = l => l.kind === "voice_talk" ? num(l.minutes) + " דקות" : l.kind === "read_aloud" ? num(l.characters, 0) + " תווים"
+    : l.kind.indexOf("model_") === 0 ? num(l.rows, 0) + " ריצות · " + num(l.tokens_in, 0) + " / " + num(l.tokens_out, 0) + " טוקנים" : num(l.rows, 0) + " פעולות";
+  const money = l => {
+    let text = "$" + num(l.usd, 2) + " · ₪" + num(l.ils, 2);
+    if (l.usd_from_typed_rate) text += " (מתוכו $" + num(l.usd_from_typed_rate, 2) + " לפי השער שהוקלד)";
+    if (l.credits_with_no_money_figure) text += " · " + num(l.credits_with_no_money_figure) + " קרדיטים בלי נתון כסף";
+    if (l.paid_by_the_client_credits) text += " · " + num(l.paid_by_the_client_credits) + " קרדיטים במפתח של הלקוח (לא עלות שלנו)";
+    return text;
+  };
+  const label = o => /^\d+$/.test(o.owner) ? "לקוח " + o.owner + (o.name ? " · " + o.name : "")
+    : ({internal: "פנימי (שלנו)", lead: "לידים לפני הרשמה", unattributed: "לא משויך", deleted_client: "לקוחות שנמחקו"})[o.owner] || o.owner;
+  let html = `<div class="muted">חודש ${esc(d.month)} · שער קרדיט קול: ${rate ? "$" + esc(String(rate)) + " לקרדיט" : "<b>לא הוגדר</b> (voice_usd_per_credit) - קרדיטים של קול בלי נתון כסף מהספק נשארים בקרדיטים"}</div>`;
+  if (!(d.owners || []).length) html += `<div class="muted" style="margin-top:8px">אין שורות עלות החודש.</div>`;
+  (d.owners || []).forEach(o => {
+    html += `<details style="margin-top:10px"${/^\d+$/.test(o.owner) ? " open" : ""}><summary style="cursor:pointer"><b>${esc(label(o))}</b> — $${num(o.usd, 2)} · ₪${num(o.ils, 2)} · ${num(o.credits)} קרדיטים`
+      + (o.package_credits != null ? ` מתוך ${num(o.package_credits, 0)} בחבילה` : /^\d+$/.test(o.owner) ? " (גודל חבילה לא הוגדר)" : "")
+      + (o.credits_with_no_money_figure ? ` · <span class="muted">${num(o.credits_with_no_money_figure)} קרדיטים בלי נתון כסף</span>` : "") + `</summary>
+      <table style="margin-top:6px"><thead><tr><th>על מה</th><th>כמה</th><th>קרדיטים</th><th>כסף</th></tr></thead><tbody>`
+      + o.lines.map(l => `<tr><td>${esc(l.what)}</td><td>${esc(how(l))}</td><td>${l.credits == null ? '<span class="muted">לא נמדד בקרדיטים</span>' : num(l.credits)}</td><td>${esc(money(l))}</td></tr>`).join("")
+      + `</tbody></table></details>`;
+  });
+  html += `<div class="muted" style="margin-top:10px">` + (d.notes || []).map(esc).join("<br>") + `</div>`;
+  box.innerHTML = html;
+}
+async function loadSpend() {
+  try {
+    const res = await fetch("/api/admin/spend", {credentials: "same-origin"});
+    if (res.status === 401) return;
+    renderSpend((await res.json()).data);
+  } catch (e) { document.getElementById("spend").textContent = "הטעינה נכשלה. אפשר לרענן."; }
+}
+loadSpend();
 async function load() {
   const days = document.getElementById("days").value;
   const res = await fetch("/api/admin/model-costs?days=" + encodeURIComponent(days), {credentials: "same-origin"});
