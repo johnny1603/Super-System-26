@@ -1500,6 +1500,16 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   credit count at all (`unit_set: False`). `spend.admin` (`/api/admin/spend`, `/admin/models/`) and `governance.credits` (the client:
   credits only) share `row_money` / `to_credits` / `kind_of`. Rates: `bash scripts/voice_setup.sh rate|media-rate|credit N`.
   `tests/test_spend.py`.
+- **No walls, the media library, ownership (2026-12-07, NEVER RUN LIVE)**: `core/no_wall.py` - "no" only as `refusal`
+  `not_in_package` / `credits_used_up` (checked against `governance.credits`), said in fixed words (5 languages); a vague
+  "I can't from here" becomes a gap; a gap = Itzik's request (`technical_escalation.report`) + an OWED answer
+  (`owed_answers:<client>`), the reply says it is getting sorted (`SORTING`), `technical_escalation._close` -> `no_wall.settled`
+  asks the same agent again and posts the answer; still owed after 2 days -> the owner once. `core/search_positions.py` =
+  Uri's live page one / moved / just off from Search Console (two cached windows). `core/audio_library.py` = music / voice /
+  sound shelves (`audio_library:<client>`); `production_house.music/voice` check it first (`library_id`, `new: true`),
+  write every new piece; routes `/api/client/audio-library*`; no sound generator and no new-voice design exist.
+  `core/media_export.py` + `/api/client/media-export`: every produced file, videos from Drive never through us; the closing
+  emails carry the media folder; terms s9_p4. `tests/test_no_wall.py`, `tests/test_audio_library.py`.
 - **Work requests between the agents (2026-12-07, `core/work_requests.py`, docs/WORK-REQUESTS.md, NEVER RUN LIVE)**:
   `work_requests.ask(requester, receiver, kind, client_id, params, why)` is the ONE way an agent gets work from another
   agent. A `kind` exists only when the receiver's own module `register`s it (the fence: data crosses, roles do not);

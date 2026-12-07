@@ -197,6 +197,13 @@ PARITY = {
     "GET /api/client/media-library": (READ, "media_folder"),
     "POST /api/client/media-library/seen": (NOT_CHAT, "stamps when the client last opened the Media tab, "
                                                       "for its New badges; UI bookkeeping, nothing to ask for"),
+    # The media library's shelves (core/audio_library, 2026-12-07): Lior's chat has the same shelves (media_library)
+    "GET /api/client/audio-library": (NOT_CHAT, "the Media tab's shelves; Lior's chat reads the same library and "
+                                                "reuses from it (support_agent media_library)"),
+    "POST /api/client/audio-library/rename": (GAP, "P3: rename a library item from Lior's chat"),
+    "POST /api/client/audio-library/favourite": (GAP, "P3: mark a library item a favourite from Lior's chat"),
+    "GET /api/client/media-export": (NOT_CHAT, "the browser downloads the files one by one; a chat cannot hand "
+                                               "over a folder of files"),
     "GET /api/client/media-drive/play/{file_id}": (NOT_CHAT, "streams a video into the Media tab's player; "
                                                              "the chat links the file instead"),
     "POST /api/client/media/send": (CHAT, "send_tiktok_to_inbox,publish_youtube_from_media"),

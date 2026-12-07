@@ -402,7 +402,8 @@ class Prompts(unittest.TestCase):
         template = sa.PERSONA_SYSTEM_TEMPLATE
         self.assertIn("A SPECIALIST, NOT THE ORCHESTRATOR", template)
         self.assertIn("A SPECIFIC PIECE IS NOT A PLAN", template)
-        self.assertIn("\"I CAN'T\" ONLY WHEN IT IS TRUE", template)
+        self.assertIn("AND NEVER \"I CAN'T\"", template)                 # no walls (core/no_wall, 2026-12-07)
+        self.assertIn("NO WALLS", template)
         self.assertIn("produce_requested_content", sa.PERSONAS["media"]["data_notes"])
         self.assertIn("ONLY when the client explicitly asks", open(os.path.join(ROOT, "core", "content_team_actions.py"),
                                                                      encoding="utf-8").read())

@@ -305,13 +305,8 @@ _TEAM_ROUTING = re.compile("|".join((
     r"someone\s+(from\s+the\s+team\s+)?will\s+get\s+back",
 )), re.IGNORECASE)
 
-_GAP_FALLBACK = {
-    "he": "את זה עוד אין לי דרך לעשות מכאן. ספרו לי מה המטרה, ואציע את הדרך הקרובה ביותר שכן אפשר כבר עכשיו.",
-    "en": "That isn't something I can do from here yet. Tell me the goal and I'll offer the closest thing I can do right now.",
-    "fr": "Je ne peux pas encore faire cela d'ici. Dites-moi l'objectif et je vous propose ce qui s'en approche le plus dès maintenant.",
-    "ar": "لا أستطيع فعل ذلك من هنا بعد. أخبروني بالهدف وسأقترح أقرب شيء يمكن فعله الآن.",
-    "ru": "Отсюда я пока этого сделать не могу. Расскажите о цели — предложу самое близкое, что можно сделать уже сейчас.",
-}
+# Not a wall (the owner, 2026-12-07): a gap is getting sorted, and the answer comes back (core/no_wall)
+from core.no_wall import SORTING as _GAP_FALLBACK
 
 
 def has_team_routing(text: str) -> bool:

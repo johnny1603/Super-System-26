@@ -465,7 +465,7 @@ class CapabilityGapReply(unittest.TestCase):
     def test_nothing_left_gets_a_plain_next_step(self):
         clean = chat_fallback.strip_team_routing("The team will handle it manually.", "en")
         self.assertIsNone(TEAM.search(clean))
-        self.assertIn("closest thing", clean)
+        self.assertIn("come back to you here with the answer", clean)     # no wall (core/no_wall, 2026-12-07)
 
     def test_clean_reply_is_untouched(self):
         reply = "את זה עוד אין לי דרך לעשות מכאן. אפשר לשכתב את הדף עכשיו."

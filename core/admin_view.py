@@ -55,6 +55,8 @@ READ_ENDPOINTS = frozenset({
     # the Media tab's library view + built-in player (core/media_library, 2026-11-11);
     # the visit stamp (a POST) stays blocked, so staff never clear the client's "new" badges
     "client_media_library", "client_media_play",
+    # the media library's shelves and the export listing (2026-12-07): reads only
+    "client_audio_library", "client_media_export",
 })
 STAFF_DECIDE_ENDPOINT = "client_decide_action"
 READ_METHODS = ("GET", "HEAD")

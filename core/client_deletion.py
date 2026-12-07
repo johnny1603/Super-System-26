@@ -966,6 +966,8 @@ def _settings_keys(ids: list) -> list:
                                      f"drive_pull:{int(i)}", f"drive_pull_lock:{int(i)}",
                                      # the Media tab's last-visit mark (core/media_library)
                                      f"media_seen:{int(i)}",
+                                     # the media library's shelves + answers owed (core/audio_library, core/no_wall)
+                                     f"audio_library:{int(i)}", f"owed_answers:{int(i)}",
                                      # branding attempts + the approved brand kit (core/branding)
                                      f"branding:{int(i)}", f"brand_kit:{int(i)}",
                                      # the stored organic SEO report (core/seo_report)

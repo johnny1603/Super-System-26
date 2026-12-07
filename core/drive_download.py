@@ -277,6 +277,9 @@ DEFAULT_PLAY_MAX_MB = 100
 PLAY_MAX_MB_CEILING = 2000
 PLAY_CHUNK_BYTES = 4 * 1024 * 1024
 PLAYABLE_MIMES = {"video/mp4", "video/webm", "video/quicktime", "video/ogg", "video/x-m4v"}
+# The media library's shelves (core/audio_library, 2026-12-07): music, voices and sounds play on the page too
+PLAYABLE_AUDIO = {"audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm",
+                  "audio/aac", "audio/flac"}
 _play_settings = {"at": 0.0, "max_mb": DEFAULT_PLAY_MAX_MB}
 
 
@@ -340,7 +343,7 @@ def plan_play(client_id: int, file_id: str) -> dict:
     mime = meta.get("mimeType") or ""
     size = int(meta["size"]) if str(meta.get("size") or "").isdigit() else 0
     cap = play_max_bytes()
-    if not mime.startswith("video/") or not playable_mime(mime) or not size:
+    if not size or not (playable_mime(mime) or mime in PLAYABLE_AUDIO):
         raise OpenInDrive("video", link)
     if size > cap:
         raise OpenInDrive("too_large", link, cap // (1024 * 1024))

@@ -343,8 +343,10 @@ def _report(text: str, client_id=None, meta: dict = None):
 
 
 def _close(item: dict, status: str, produced: dict):
-    from core import work_requests
+    from core import no_wall, work_requests
     work_requests.settle(item.get("client_id"), item.get("request_id"), status, produced)
+    # An owed answer (core/no_wall, 2026-12-07): the client is waiting - the agent is asked again and comes back
+    no_wall.settled(item.get("client_id"), item.get("request_id"), status, produced)
 
 
 def _work(item: dict) -> dict:
@@ -423,9 +425,26 @@ def _ship_step(ship: dict, produced: dict = None) -> dict:
     return produced
 
 
+_owed_swept = [0.0]
+OWED_SWEEP_SECONDS = 3600
+
+
+def _owed_sweep():
+    """Answers still owed to a client after core/no_wall.OWED_DAYS: the owner is told once. Hourly, not every sweep."""
+    if time.time() - _owed_swept[0] < OWED_SWEEP_SECONDS:
+        return
+    _owed_swept[0] = time.time()
+    try:
+        from core import no_wall
+        no_wall.sweep()
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] owed answers not swept ({type(e).__name__})")
+
+
 def sweep() -> dict:
     """The scheduler's call: settle what is shipping, then work at most ONE queued problem. Inside the request."""
     out = {"shipping": 0, "worked": None, "queued": 0, "skipped": ""}
+    _owed_sweep()
     try:
         state = _read()
     except Exception as e:

@@ -2027,6 +2027,22 @@ a.media-item:hover { border-color: var(--accent); }
 }
 .hebrew-only-note{margin-top:8px;font-size:12px;color:var(--gray,#8A8A85);}
 .hebrew-only-note:empty{display:none;}
+
+/* The media library's shelves + the export (core/audio_library, core/media_export, 2026-12-07) */
+.al-box { background:#fff; border:1.5px solid rgba(0,0,0,0.08); border-radius:14px; padding:18px; margin:18px 0; }
+.al-shelf { margin-top:14px; }
+.al-shelf-title { font-weight:800; font-size:15px; margin-bottom:8px; }
+.al-item { display:flex; flex-direction:column; gap:6px; padding:10px 0; border-top:1px solid rgba(0,0,0,0.06); }
+.al-item:first-of-type { border-top:none; }
+.al-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.al-name { font-weight:700; }
+.al-meta { color:#8A8A8A; font-size:13px; }
+.al-item audio { width:100%; max-width:420px; height:36px; }
+.al-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.al-fav { background:none; border:none; cursor:pointer; font-size:18px; line-height:1; padding:0 2px; }
+.al-empty { color:#8A8A8A; font-size:13.5px; }
+.al-rename input { font:inherit; padding:4px 8px; border:1px solid rgba(0,0,0,0.2); border-radius:8px; }
+.ex-state { color:#3D3D3D; font-size:13.5px; margin-top:8px; }
 </style>
 </head>
 <body>
@@ -3043,6 +3059,29 @@ a.media-item:hover { border-color: var(--accent); }
     <div class="plan-note" id="planNote" dir="auto"></div>
   </div>
 
+  <!-- The media library (core/audio_library): three shelves in one column - MUSIC, VOICES, SOUNDS. Every item plays
+       here, says what it was made for, its length and format; Lior picks it again for new work instead of making it
+       again. The client may rename an item or mark a favourite; he is never asked to organise anything. -->
+  <div class="al-box" id="alBox">
+    <div class="brand-title" data-i18n="al_title">הספרייה שלך: מוזיקה, קולות וסאונד</div>
+    <div class="brand-sub" data-i18n="al_sub">כל מה שליאור הפיק עבורך נשמר כאן לבד, כדי שישתמש בו שוב בעבודות הבאות במקום להפיק מחדש. שימוש חוזר לא עולה לך קרדיטים.</div>
+    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_music">מוזיקה</div><div id="alShelf-music"></div></div>
+    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_voice">קולות</div><div id="alShelf-voice"></div></div>
+    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_sound">סאונד ואפקטים</div><div id="alShelf-sound"></div></div>
+  </div>
+
+  <!-- Ownership (terms s9): everything made for the client is his; he downloads all of it from here, in its original
+       formats, without asking anyone (core/media_export). Videos and big files come straight from Drive. -->
+  <div class="al-box" id="exBox">
+    <div class="brand-title" data-i18n="ex_title">כל מה שהופק עבורך שייך לך</div>
+    <div class="brand-sub" data-i18n="ex_sub">אפשר להוריד את הכול — מוזיקה, קולות, סאונד, סרטונים ותמונות — בפורמט המקורי, מתי שתרצו. גם אם תעזבו, שום דבר מזה לא נמחק.</div>
+    <div class="al-actions" style="margin-top:12px;">
+      <button type="button" class="sugg-btn approve" id="exBtn" onclick="exDownloadAll()" data-i18n="ex_btn">להוריד הכול</button>
+      <a class="media-chip" id="exFolder" target="_blank" rel="noopener" hidden data-i18n="ex_folder">התיקייה כולה (הורדה כקובץ אחד)</a>
+    </div>
+    <div class="ex-state" id="exState" dir="auto"></div>
+  </div>
+
   <!-- The media library IN the Media tab (core/media_inventory, docs/MEDIA-LIBRARY.md): every media item
        the system knows (generated, copies of real assets, uploads, connected folders) — filter, select one
        or many, and delete. "הסרה מהמאגר" = out of the index, the file stays; "מחיקת הקובץ" = the file too.
@@ -3898,6 +3937,33 @@ const DASH_I18N = {
   landing_domain_not_yet: { he:'עדיין לא — הפרטים בצ׳אט', en:'Not yet — details in the chat', fr:'Pas encore — détails dans le chat', ar:'ليس بعد — التفاصيل في المحادثة', ru:'Пока нет — подробности в чате' },
 
   // ── media hub ──
+  // The media library's shelves + the export (core/audio_library, core/media_export, 2026-12-07)
+  al_title: { he:'הספרייה שלך: מוזיקה, קולות וסאונד', en:'Your library: music, voices and sounds', fr:'Votre bibliothèque : musique, voix et sons', ar:'مكتبتك: موسيقى وأصوات ومؤثرات', ru:'Ваша библиотека: музыка, голоса и звуки' },
+  al_sub: { he:'כל מה שליאור הפיק עבורך נשמר כאן לבד, כדי שישתמש בו שוב בעבודות הבאות במקום להפיק מחדש. שימוש חוזר לא עולה לך קרדיטים.', en:'Everything Lior produced for you is kept here automatically, so he can use it again in your next work instead of making it again. Reusing costs you no credits.', fr:'Tout ce que Lior a produit pour vous est conservé ici automatiquement, pour qu\'il le réutilise dans vos prochains travaux au lieu de le refaire. La réutilisation ne vous coûte aucun crédit.', ar:'كل ما أنتجه ليئور لك يُحفظ هنا تلقائيًا، ليعيد استخدامه في أعمالك القادمة بدل إنتاجه من جديد. إعادة الاستخدام لا تكلفك أي رصيد.', ru:'Всё, что Лиор создал для вас, сохраняется здесь автоматически, чтобы он использовал это снова в следующих работах, а не делал заново. Повторное использование не тратит кредиты.' },
+  al_music: { he:'מוזיקה', en:'Music', fr:'Musique', ar:'موسيقى', ru:'Музыка' },
+  al_voice: { he:'קולות', en:'Voices', fr:'Voix', ar:'أصوات', ru:'Голоса' },
+  al_sound: { he:'סאונד ואפקטים', en:'Sounds and effects', fr:'Sons et effets', ar:'مؤثرات صوتية', ru:'Звуки и эффекты' },
+  al_empty_music: { he:'עוד אין כאן מוזיקה. כל רצועה שליאור יפיק עבורך תופיע כאן.', en:'No music here yet. Every track Lior makes for you will appear here.', fr:'Pas encore de musique ici. Chaque morceau que Lior créera pour vous apparaîtra ici.', ar:'لا توجد موسيقى هنا بعد. كل مقطع يصنعه ليئور لك سيظهر هنا.', ru:'Музыки пока нет. Каждый трек, который Лиор создаст для вас, появится здесь.' },
+  al_empty_voice: { he:'עוד אין כאן קולות. כל קריינות שליאור יפיק עבורך תופיע כאן.', en:'No voices here yet. Every voice-over Lior makes for you will appear here.', fr:'Pas encore de voix ici. Chaque voix off que Lior créera pour vous apparaîtra ici.', ar:'لا توجد أصوات هنا بعد. كل تعليق صوتي يصنعه ليئور لك سيظهر هنا.', ru:'Голосов пока нет. Каждая озвучка, которую Лиор создаст для вас, появится здесь.' },
+  al_empty_sound: { he:'עוד אין כאן סאונד ואפקטים.', en:'No sounds or effects here yet.', fr:'Pas encore de sons ni d\'effets ici.', ar:'لا توجد مؤثرات صوتية هنا بعد.', ru:'Звуков и эффектов пока нет.' },
+  al_made_for: { he:'נוצר עבור: {what}', en:'Made for: {what}', fr:'Créé pour : {what}', ar:'صُنع من أجل: {what}', ru:'Создано для: {what}' },
+  al_seconds: { he:'{n} שניות', en:'{n} sec', fr:'{n} s', ar:'{n} ثانية', ru:'{n} сек' },
+  al_used: { he:'שומש שוב {n} פעמים', en:'used again {n} times', fr:'réutilisé {n} fois', ar:'أعيد استخدامه {n} مرات', ru:'использовано повторно {n} раз' },
+  al_use_again: { he:'להשתמש בזה שוב', en:'Use this again', fr:'Réutiliser', ar:'استخدامه مجددًا', ru:'Использовать снова' },
+  al_use_again_msg: { he:'אפשר להשתמש שוב ב"{name}" מהספרייה שלי בעבודה הבאה?', en:'Can we use "{name}" from my library again in the next piece?', fr:'Peut-on réutiliser « {name} » de ma bibliothèque pour le prochain travail ?', ar:'هل يمكن استخدام "{name}" من مكتبتي مجددًا في العمل القادم؟', ru:'Можно снова использовать «{name}» из моей библиотеки в следующей работе?' },
+  al_rename: { he:'שינוי שם', en:'Rename', fr:'Renommer', ar:'إعادة تسمية', ru:'Переименовать' },
+  al_save: { he:'שמירה', en:'Save', fr:'Enregistrer', ar:'حفظ', ru:'Сохранить' },
+  al_fav_on: { he:'סימון כמועדף', en:'Mark as favourite', fr:'Marquer comme favori', ar:'تمييز كمفضل', ru:'Отметить как избранное' },
+  al_fav_off: { he:'הסרה מהמועדפים', en:'Remove from favourites', fr:'Retirer des favoris', ar:'إزالة من المفضلة', ru:'Убрать из избранного' },
+  al_error: { he:'לא הצלחנו לטעון את הספרייה כרגע. ננסה שוב כשתחזרו ללשונית.', en:'The library could not be loaded right now. We will try again when you come back to this tab.', fr:'La bibliothèque n\'a pas pu être chargée pour le moment. Nous réessaierons à votre retour sur cet onglet.', ar:'تعذّر تحميل المكتبة الآن. سنحاول مجددًا عند عودتك إلى هذا التبويب.', ru:'Не удалось загрузить библиотеку. Попробуем снова, когда вы вернётесь на эту вкладку.' },
+  ex_title: { he:'כל מה שהופק עבורך שייך לך', en:'Everything produced for you is yours', fr:'Tout ce qui a été produit pour vous vous appartient', ar:'كل ما أُنتج لك هو ملكك', ru:'Всё, что создано для вас, принадлежит вам' },
+  ex_sub: { he:'אפשר להוריד את הכול — מוזיקה, קולות, סאונד, סרטונים ותמונות — בפורמט המקורי, מתי שתרצו. גם אם תעזבו, שום דבר מזה לא נמחק.', en:'You can download all of it — music, voices, sounds, videos and images — in the original format, whenever you like. Even if you leave, none of it is deleted.', fr:'Vous pouvez tout télécharger — musique, voix, sons, vidéos et images — au format d\'origine, quand vous le souhaitez. Même si vous partez, rien n\'est supprimé.', ar:'يمكنك تنزيل كل شيء — الموسيقى والأصوات والمؤثرات والفيديوهات والصور — بالصيغة الأصلية متى شئت. حتى إن غادرت، لا يُحذف شيء منها.', ru:'Можно скачать всё — музыку, голоса, звуки, видео и изображения — в исходном формате, когда захотите. Даже если вы уйдёте, ничего не удаляется.' },
+  ex_btn: { he:'להוריד הכול', en:'Download everything', fr:'Tout télécharger', ar:'تنزيل الكل', ru:'Скачать всё' },
+  ex_folder: { he:'התיקייה כולה (הורדה כקובץ אחד)', en:'The whole folder (downloads as one file)', fr:'Le dossier entier (téléchargé en un seul fichier)', ar:'المجلد كاملًا (يُنزَّل كملف واحد)', ru:'Вся папка (скачивается одним файлом)' },
+  ex_progress: { he:'מוריד {done} מתוך {total}…', en:'Downloading {done} of {total}…', fr:'Téléchargement de {done} sur {total}…', ar:'جارٍ تنزيل {done} من {total}…', ru:'Скачивается {done} из {total}…' },
+  ex_done: { he:'{total} קבצים ירדו. אם הדפדפן שאל אם להתיר הורדה של כמה קבצים — צריך לאשר.', en:'{total} files downloaded. If the browser asked whether to allow several downloads, please allow it.', fr:'{total} fichiers téléchargés. Si le navigateur demande d\'autoriser plusieurs téléchargements, acceptez.', ar:'تم تنزيل {total} ملفات. إذا سأل المتصفح عن السماح بتنزيل عدة ملفات، يُرجى الموافقة.', ru:'Скачано файлов: {total}. Если браузер спросил, разрешить ли несколько загрузок, — разрешите.' },
+  ex_none: { he:'עוד לא הופק עבורך שום קובץ.', en:'Nothing has been produced for you yet.', fr:'Rien n\'a encore été produit pour vous.', ar:'لم يُنتج لك أي ملف بعد.', ru:'Для вас пока ничего не создано.' },
+  ex_error: { he:'הרשימה לא נטענה כרגע. אפשר לנסות שוב בעוד רגע.', en:'The list could not be loaded right now. Please try again in a moment.', fr:'La liste n\'a pas pu être chargée. Réessayez dans un instant.', ar:'تعذّر تحميل القائمة الآن. يُرجى المحاولة بعد لحظة.', ru:'Список не загрузился. Попробуйте ещё раз через минуту.' },
   media_title: { he:'המדיה שלי', en:'My media', fr:'Mes médias', ar:'الوسائط الخاصة بي', ru:'Мои материалы' },
   media_sub: { he:'כל מה שנוצר עבורך אי פעם — לא רק מה שממתין לאישור', en:'Everything ever created for you — not just what is awaiting approval', fr:'Tout ce qui a été créé pour vous — pas seulement en attente', ar:'كل ما أُنتج لك — وليس فقط ما ينتظر الموافقة', ru:'Всё, что когда-либо создано для вас — не только ожидающее одобрения' },
   media_empty: { he:'עדיין לא נוצרו חומרים. ברגע שהמערכת תייצר תמונה, סרטון או תסריט — הכל ייאסף כאן.', en:'Nothing created yet. As soon as an image, video or script is produced, it collects here.', fr:"Rien pour l'instant. Dès qu'une image, une vidéo ou un script est produit, tout se retrouve ici.", ar:'لم يُنتج شيء بعد. بمجرد إنشاء صورة أو فيديو أو نص سيظهر هنا.', ru:'Пока ничего не создано. Как только появится изображение, видео или сценарий — всё соберётся здесь.' },
@@ -9891,6 +9957,7 @@ function showView(name) {
   if (name === 'landing' && !viewLoaded.landing) { viewLoaded.landing = true; loadLanding(); }
   if (name === 'media' && !viewLoaded.media) { viewLoaded.media = true; loadMediaAssets(); }
   if (name === 'media') openMediaLibrary();   // every open: the one grid + a silent check of Drive
+  if (name === 'media') { loadAudioLibrary(); loadMediaExport(); }   // the shelves + the export's folder link
   if (name === 'media') loadDriveFolders();   // every open: connect a folder + the index moves (counts, state)
   if (name === 'social') loadSocial();        // every open: the queue moves (approvals, new items)
   if (name === 'avatars') loadAvatars();      // every open: new poses arrive, counts move
@@ -10032,6 +10099,107 @@ function libSignature(d) {
 }
 
 // opts: true / { reset, refresh, silent, more }. A silent refresh keeps the selection.
+// ─── The media library's shelves (GET /api/client/audio-library, core/audio_library) ──
+// His own shelves only (the session decides). Play, what it was made for, length, format; rename and favourite are
+// his; "use again" opens Lior's chat with the item named. Nothing here asks him to organise anything.
+const alUI = { data: null, renaming: '' };
+function alT(key, vars) { return uallakI18n.t(key, vars || {}); }
+async function loadAudioLibrary() {
+  try {
+    const res = await fetch('/api/client/audio-library', { credentials: 'same-origin' });
+    if (res.status === 401) { window.location.href = '/login/'; return; }
+    const body = await res.json();
+    alUI.data = res.ok && body.success ? body.data : null;
+  } catch (e) { alUI.data = null; }
+  drawAudioLibrary();
+}
+function alItemHtml(it) {
+  const meta = [it.format || '', it.seconds ? alT('al_seconds', { n: it.seconds }) : '',
+                it.uses ? alT('al_used', { n: it.uses }) : ''].filter(Boolean).join(' · ');
+  const name = alUI.renaming === it.id
+    ? '<span class="al-rename"><input id="alRenameInput" maxlength="80" value="' + esc(it.name) + '"> '
+      + '<button type="button" class="media-chip" data-al="save" data-id="' + esc(it.id) + '">' + esc(alT('al_save')) + '</button></span>'
+    : '<span class="al-name" dir="auto">' + esc(it.name) + '</span>';
+  return '<div class="al-item">'
+    + '<div class="al-head"><button type="button" class="al-fav" data-al="fav" data-id="' + esc(it.id) + '" data-on="' + (it.favourite ? '0' : '1') + '"'
+    + ' title="' + esc(alT(it.favourite ? 'al_fav_off' : 'al_fav_on')) + '" aria-label="' + esc(alT(it.favourite ? 'al_fav_off' : 'al_fav_on')) + '">' + (it.favourite ? '★' : '☆') + '</button>'
+    + name + '</div>'
+    + (it.made_for ? '<div class="al-meta" dir="auto">' + esc(alT('al_made_for', { what: it.made_for })) + '</div>' : '')
+    + (meta ? '<div class="al-meta">' + esc(meta) + '</div>' : '')
+    + '<audio controls preload="none" src="/api/client/media-drive/play/' + encodeURIComponent(it.file_id || '') + '"></audio>'
+    + '<div class="al-actions">'
+    + (ADMIN_VIEW ? '' : '<button type="button" class="media-chip" data-al="use" data-id="' + esc(it.id) + '">' + esc(alT('al_use_again')) + '</button>'
+      + '<button type="button" class="media-chip" data-al="rename" data-id="' + esc(it.id) + '">' + esc(alT('al_rename')) + '</button>')
+    + '</div></div>';
+}
+function drawAudioLibrary() {
+  ['music', 'voice', 'sound'].forEach(shelf => {
+    const el = document.getElementById('alShelf-' + shelf);
+    if (!el) return;
+    if (!alUI.data) { el.innerHTML = '<div class="al-empty">' + esc(alT('al_error')) + '</div>'; return; }
+    const list = (alUI.data.shelves || {})[shelf] || [];
+    el.innerHTML = list.length ? list.map(alItemHtml).join('')
+                               : '<div class="al-empty">' + esc(alT('al_empty_' + shelf)) + '</div>';
+  });
+}
+function alFind(id) {
+  const shelves = (alUI.data && alUI.data.shelves) || {};
+  for (const k of Object.keys(shelves)) { const hit = (shelves[k] || []).find(i => i.id === id); if (hit) return hit; }
+  return null;
+}
+async function alPost(path, payload) {
+  const res = await fetch(path, { method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  return res.ok;
+}
+document.addEventListener('click', async ev => {
+  const b = ev.target && ev.target.closest ? ev.target.closest('[data-al]') : null;
+  if (!b || ADMIN_VIEW) return;
+  const id = b.getAttribute('data-id'), what = b.getAttribute('data-al'), it = alFind(id);
+  if (!it) return;
+  if (what === 'use') { sendOpener('media', alT('al_use_again_msg', { name: it.name })); return; }
+  if (what === 'rename') { alUI.renaming = id; drawAudioLibrary(); const i = document.getElementById('alRenameInput'); if (i) i.focus(); return; }
+  if (what === 'save') {
+    const i = document.getElementById('alRenameInput');
+    const name = i ? i.value.trim() : '';
+    if (name && name !== it.name) await alPost('/api/client/audio-library/rename', { id, name });
+    alUI.renaming = ''; await loadAudioLibrary(); return;
+  }
+  if (what === 'fav') { await alPost('/api/client/audio-library/favourite', { id, favourite: b.getAttribute('data-on') === '1' }); await loadAudioLibrary(); }
+});
+
+// ─── Everything made for the client, downloaded from his own page (GET /api/client/media-export) ──
+// One click: each file in its original format, one after another (images, audio, documents through us; videos and
+// big files straight from Drive, where he already has access). The whole folder is one more link.
+async function loadMediaExport() {
+  const folder = document.getElementById('exFolder');
+  try {
+    const res = await fetch('/api/client/media-export', { credentials: 'same-origin' });
+    const body = await res.json();
+    const d = res.ok && body.success ? body.data : null;
+    if (folder) { folder.hidden = !(d && d.folder); if (d && d.folder) folder.href = d.folder; }
+    return d;
+  } catch (e) { return null; }
+}
+async function exDownloadAll() {
+  const state = document.getElementById('exState'), btn = document.getElementById('exBtn');
+  if (btn) btn.disabled = true;
+  const d = await loadMediaExport();
+  if (!d) { if (state) state.textContent = alT('ex_error'); if (btn) btn.disabled = false; return; }
+  const files = d.files || [];
+  if (!files.length) { if (state) state.textContent = alT('ex_none'); if (btn) btn.disabled = false; return; }
+  for (let i = 0; i < files.length; i++) {
+    if (state) state.textContent = alT('ex_progress', { done: i + 1, total: files.length });
+    const a = document.createElement('a');
+    a.href = files[i].url; a.rel = 'noopener';
+    if (files[i].how === 'here') a.setAttribute('download', files[i].name || ''); else a.target = '_blank';
+    document.body.appendChild(a); a.click(); a.remove();
+    await new Promise(r => setTimeout(r, 700));
+  }
+  if (state) state.textContent = alT('ex_done', { total: files.length });
+  if (btn) btn.disabled = false;
+}
+
 async function invLoad(opts) {
   if (opts === true || opts === false) opts = { reset: opts };
   opts = opts || {};

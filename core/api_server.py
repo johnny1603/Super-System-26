@@ -2598,6 +2598,10 @@ def _build_client_export(client_id: int, performance_override: dict = None) -> d
     except Exception as e:
         print(f"[data_export] client_leads unavailable for client {client_id}: {e}")
         export["my_leads"] = []
+    # Everything produced for the client - his, and it goes with him (terms s9; core/media_export)
+    from core import media_export
+    export["media_made_for_you"] = {"folder": media_export.folder_link(client_id),
+                                    "files": media_export.for_the_archive(client_id)}
 
     return export
 
@@ -2768,12 +2772,15 @@ def _offboard_client(client_id: int, mode: str, reason: str = "") -> dict:
     try:
         if client.get("email"):
             export_name = f"uallak-export-{client_id}.json" if export_json else ""
+            # On departure nothing is deleted - the client gets his media (core/media_export): the folder stays
+            from core import media_export
+            media_link = media_export.folder_link(client_id)
             if mode == "closure":
                 send_account_closed(client["email"], client.get("name", ""),
-                                    export_name, export_json, client_id)
+                                    export_name, export_json, client_id, media_link=media_link)
             else:
                 send_account_transferred(client["email"], client.get("name", ""),
-                                         export_name, export_json, client_id)
+                                         export_name, export_json, client_id, media_link=media_link)
     except Exception as e:
         print(f"[offboarding] confirmation email failed for client {client_id} (non-fatal): {e}")
 
@@ -7197,6 +7204,49 @@ def client_media_inventory(request: Request, sort: str = "newest", offset: int =
     from core import media_inventory
     return {"success": True, "data": media_inventory.view(client_id, _media_inventory_filter(request), sort,
                                                            offset, min(max(limit, 1), 200), bool(refresh))}
+
+# ─── The client's media library: music, voices, sounds (core/audio_library, 2026-12-07) ──
+# His own shelves only (the client comes from the session). Plain `def`: the store is a blocking read.
+
+@app.get("/api/client/audio-library")
+def client_audio_library(request: Request):
+    client_id = _require_session(request)
+    from core import audio_library
+    return {"success": True, "data": audio_library.view(client_id)}
+
+class AudioLibraryRenameRequest(BaseModel):
+    id: str
+    name: str
+
+@app.post("/api/client/audio-library/rename")
+def client_audio_library_rename(req: AudioLibraryRenameRequest, request: Request):
+    client_id = _require_session(request)
+    from core import audio_library
+    try:
+        return {"success": True, "data": audio_library.rename(client_id, req.id, req.name)}
+    except audio_library.LibraryError as e:
+        raise HTTPException(status_code=404 if e.code == "not_found" else 400, detail={"code": e.code})
+
+class AudioLibraryFavouriteRequest(BaseModel):
+    id: str
+    favourite: bool = True
+
+@app.post("/api/client/audio-library/favourite")
+def client_audio_library_favourite(req: AudioLibraryFavouriteRequest, request: Request):
+    client_id = _require_session(request)
+    from core import audio_library
+    try:
+        return {"success": True, "data": audio_library.favourite(client_id, req.id, req.favourite)}
+    except audio_library.LibraryError as e:
+        raise HTTPException(status_code=404, detail={"code": e.code})
+
+# Everything made for the client, each file with how it downloads in its original format (core/media_export):
+# the page downloads them one after another; videos and big files come from Drive, never through us.
+@app.get("/api/client/media-export")
+def client_media_export(request: Request):
+    client_id = _require_session(request)
+    from core import media_export
+    return {"success": True, "data": media_export.listing(client_id)}
 
 @app.get("/api/client/media-inventory/thumb/{file_id}")
 def client_media_inventory_thumb(file_id: str, request: Request):

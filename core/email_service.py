@@ -549,20 +549,26 @@ _ACCOUNT_CLOSED_I18N = {
     "p3": {"he":"כל חיבורי המערכות (Google Ads, Meta, האתר) נותקו והפרטים שנשמרו אצלנו לצורך החיבור נמחקו. החשבונות עצמם שלך והם ממשיכים להתקיים כרגיל.","en":"All system connections (Google Ads, Meta, the website) have been disconnected and the details we held for the connection have been deleted. The accounts themselves are yours and continue to exist as usual.","fr":"Toutes les connexions aux systèmes (Google Ads, Meta, le site web) ont été déconnectées et les informations que nous détenions pour la connexion ont été supprimées. Les comptes eux-mêmes vous appartiennent et continuent d'exister normalement.","ar":"تم فصل جميع اتصالات الأنظمة (Google Ads وMeta والموقع الإلكتروني) وحُذفت التفاصيل التي احتفظنا بها لغرض الربط. الحسابات نفسها ملكك وتستمر بالوجود كالمعتاد.","ru":"Все подключения к системам (Google Ads, Meta, сайт) отключены, а данные, которые мы хранили для подключения, удалены. Сами аккаунты принадлежат вам и продолжают существовать в обычном режиме."},
     "p4": {"he":"מצורף למייל הזה <strong>עותק מלא של הנתונים שלך</strong> (קובץ JSON) — היסטוריית פעילות, חיובים ונתוני קמפיינים. עותק ארכיוני נשמר אצלנו לצרכי תיעוד חשבונאי, והגישה לדשבורד נסגרת עם החשבון.","en":"Attached to this email is a <strong>full copy of your data</strong> (a JSON file) — activity history, billing, and campaign data. An archival copy is kept by us for accounting record purposes, and dashboard access closes along with the account.","fr":"Une <strong>copie complète de vos données</strong> (fichier JSON) est jointe à cet e-mail — historique d'activité, facturation et données de campagne. Une copie d'archive est conservée par nos soins à des fins comptables, et l'accès au tableau de bord est clôturé avec le compte.","ar":"مرفق بهذا البريد الإلكتروني <strong>نسخة كاملة من بياناتك</strong> (ملف JSON) — سجل النشاط والفواتير وبيانات الحملات. نحتفظ بنسخة أرشيفية لأغراض التوثيق المحاسبي، ويُغلق الوصول إلى لوحة التحكم مع إغلاق الحساب.","ru":"К этому письму приложена <strong>полная копия ваших данных</strong> (файл JSON) — история активности, платежи и данные кампаний. Архивная копия хранится у нас для бухгалтерского учёта, а доступ к личному кабинету закрывается вместе с аккаунтом."},
     "p5": {"he":"אם תרצו לחזור מתישהו — נשמח לקבל אתכם שוב.","en":"If you'd like to come back at some point — we'd be happy to have you again.","fr":"Si vous souhaitez revenir un jour, nous serons ravis de vous accueillir à nouveau.","ar":"إذا رغبت بالعودة في أي وقت — يسعدنا استقبالك مجددًا.","ru":"Если захотите вернуться когда-нибудь — будем рады видеть вас снова."},
+    "media": {"he":"<strong>כל מה שהפקנו עבורכם הוא שלכם</strong> — מוזיקה, קולות, סאונד, סרטונים ותמונות. שום דבר מזה לא נמחק: הכול נשאר בתיקיית המדיה שלכם, בפורמט המקורי{link}.","en":"<strong>Everything we produced for you is yours</strong> — music, voices, sounds, videos and images. None of it is deleted: it all stays in your media folder, in its original format{link}.","fr":"<strong>Tout ce que nous avons produit pour vous vous appartient</strong> — musique, voix, sons, vidéos et images. Rien n'est supprimé : tout reste dans votre dossier médias, dans son format d'origine{link}.","ar":"<strong>كل ما أنتجناه لكم هو ملك لكم</strong> — الموسيقى والأصوات والمؤثرات الصوتية والفيديوهات والصور. لا يُحذف شيء منه: كل شيء يبقى في مجلد الوسائط الخاص بكم، بصيغته الأصلية{link}.","ru":"<strong>Всё, что мы создали для вас, принадлежит вам</strong> — музыка, голоса, звуки, видео и изображения. Ничего из этого не удаляется: всё остаётся в вашей папке с медиа, в исходном формате{link}."},
     "subject": {"he":"uallak — החשבון נסגר והמנוי בוטל ✔","en":"uallak — Account closed and subscription cancelled ✔","fr":"uallak — Compte clôturé et abonnement annulé ✔","ar":"uallak — تم إغلاق الحساب وإلغاء الاشتراك ✔","ru":"uallak — Аккаунт закрыт, подписка отменена ✔"},
 }
 
 
+def _media_link_html(link: str) -> str:
+    import html as _html
+    return f': <a href="{_html.escape(link, quote=True)}">{_html.escape(link)}</a>' if link else ""
+
+
 def send_account_closed(client_email: str, client_name: str,
                          export_name: str = "", export_content: str = "",
-                         client_id: int = None, language: str = None):
+                         client_id: int = None, language: str = None, media_link: str = ""):
     lang = _lang_of(client_id, language)
     t = lambda key, **v: _tr(_ACCOUNT_CLOSED_I18N, key, lang, **v)
     name_suffix = f" {client_name}" if client_name else ""
     _offboarding_email(
         client_email, client_name,
         title=t('title', name_suffix=name_suffix),
-        body_lines=[t('p1'), t('p2'), t('p3'), t('p4'), t('p5')],
+        body_lines=[t('p1'), t('p2'), t('p3'), t('p4'), t('media', link=_media_link_html(media_link)), t('p5')],
         subject=t('subject'), lang=lang,
         attachment_name=export_name, attachment_content=export_content,
     )
@@ -575,20 +581,21 @@ _ACCOUNT_TRANSFERRED_I18N = {
     "p3": {"he":"ניתקנו את הגישה שלנו לחשבונות הפרסום ולאתר — <strong>החשבונות עצמם לא נפגעו</strong>: הקמפיינים, העמודים והאתר נשארים בדיוק כפי שהם, בבעלותך המלאה, ומי שינהל אותם מעכשיו פשוט יקבל גישה ישירות ממך.","en":"We've disconnected our access to your advertising accounts and website — <strong>the accounts themselves are unaffected</strong>: the campaigns, pages, and website remain exactly as they are, fully owned by you, and whoever manages them from now on simply gets access directly from you.","fr":"Nous avons révoqué notre accès à vos comptes publicitaires et à votre site web — <strong>les comptes eux-mêmes ne sont pas affectés</strong> : les campagnes, pages et site web restent exactement tels quels, en votre pleine propriété, et quiconque les gérera désormais obtiendra simplement l'accès directement de vous.","ar":"قمنا بفصل وصولنا إلى حسابات الإعلانات والموقع الإلكتروني — <strong>الحسابات نفسها لم تتأثر</strong>: تبقى الحملات والصفحات والموقع كما هي تمامًا، بملكيتك الكاملة، ومن سيديرها من الآن فصاعدًا سيحصل على الوصول مباشرة منك.","ru":"Мы отключили наш доступ к рекламным аккаунтам и сайту — <strong>сами аккаунты не пострадали</strong>: кампании, страницы и сайт остаются в точности такими же, полностью в вашей собственности, а тот, кто будет управлять ими впредь, просто получит доступ напрямую от вас."},
     "p4": {"he":"מצורף למייל הזה <strong>קובץ סיכום הנתונים המלא</strong> (JSON) — היסטוריית פעילות ונתוני הקמפיינים האחרונים. מומלץ להעביר אותו לגורם המנהל החדש. שימו לב: הגישה לדשבורד מסתיימת עם המעבר, אז הקובץ הזה הוא העותק שלך.","en":"Attached to this email is a <strong>full data summary file</strong> (JSON) — activity history and recent campaign data. We recommend passing it on to the new managing party. Note: dashboard access ends with the transfer, so this file is your copy.","fr":"Un <strong>fichier de synthèse complet des données</strong> (JSON) est joint à cet e-mail — historique d'activité et données récentes de campagne. Nous vous recommandons de le transmettre au nouveau prestataire. Notez que l'accès au tableau de bord prend fin avec le transfert, ce fichier est donc votre copie.","ar":"مرفق بهذا البريد الإلكتروني <strong>ملف ملخص كامل للبيانات</strong> (JSON) — سجل النشاط وبيانات الحملات الأخيرة. يُنصح بتمرير الملف إلى الجهة المديرة الجديدة. ملاحظة: ينتهي الوصول إلى لوحة التحكم مع الانتقال، لذا هذا الملف هو نسختك.","ru":"К этому письму приложён <strong>полный файл сводки данных</strong> (JSON) — история активности и данные недавних кампаний. Рекомендуем передать его новому исполнителю. Обратите внимание: доступ к личному кабинету прекращается с переходом, так что этот файл — ваша копия."},
     "p5": {"he":"תודה על התקופה המשותפת — והדלת תמיד פתוחה.","en":"Thank you for the time we worked together — and the door is always open.","fr":"Merci pour cette période passée ensemble — et la porte reste toujours ouverte.","ar":"شكرًا على الفترة التي عملنا فيها معًا — والباب مفتوح دائمًا.","ru":"Спасибо за время, проведённое вместе — и дверь всегда открыта."},
+    "media": {"he":"<strong>כל מה שהפקנו עבורכם הוא שלכם</strong> — מוזיקה, קולות, סאונד, סרטונים ותמונות. שום דבר מזה לא נמחק: הכול נשאר בתיקיית המדיה שלכם, בפורמט המקורי{link}.","en":"<strong>Everything we produced for you is yours</strong> — music, voices, sounds, videos and images. None of it is deleted: it all stays in your media folder, in its original format{link}.","fr":"<strong>Tout ce que nous avons produit pour vous vous appartient</strong> — musique, voix, sons, vidéos et images. Rien n'est supprimé : tout reste dans votre dossier médias, dans son format d'origine{link}.","ar":"<strong>كل ما أنتجناه لكم هو ملك لكم</strong> — الموسيقى والأصوات والمؤثرات الصوتية والفيديوهات والصور. لا يُحذف شيء منه: كل شيء يبقى في مجلد الوسائط الخاص بكم، بصيغته الأصلية{link}.","ru":"<strong>Всё, что мы создали для вас, принадлежит вам</strong> — музыка, голоса, звуки, видео и изображения. Ничего из этого не удаляется: всё остаётся в вашей папке с медиа, в исходном формате{link}."},
     "subject": {"he":"uallak — סיום ניהול ומעבר בוצעו, המנוי בוטל ✔","en":"uallak — Management ended and transfer complete, subscription cancelled ✔","fr":"uallak — Fin de gestion et transfert effectués, abonnement annulé ✔","ar":"uallak — تم إنهاء الإدارة والانتقال، وإلغاء الاشتراك ✔","ru":"uallak — Ведение завершено, переход выполнен, подписка отменена ✔"},
 }
 
 
 def send_account_transferred(client_email: str, client_name: str,
                               export_name: str = "", export_content: str = "",
-                              client_id: int = None, language: str = None):
+                              client_id: int = None, language: str = None, media_link: str = ""):
     lang = _lang_of(client_id, language)
     t = lambda key, **v: _tr(_ACCOUNT_TRANSFERRED_I18N, key, lang, **v)
     name_suffix = f", {client_name}" if client_name else ""
     _offboarding_email(
         client_email, client_name,
         title=t('title', name_suffix=name_suffix),
-        body_lines=[t('p1'), t('p2'), t('p3'), t('p4'), t('p5')],
+        body_lines=[t('p1'), t('p2'), t('p3'), t('p4'), t('media', link=_media_link_html(media_link)), t('p5')],
         subject=t('subject'), lang=lang,
         attachment_name=export_name, attachment_content=export_content,
     )

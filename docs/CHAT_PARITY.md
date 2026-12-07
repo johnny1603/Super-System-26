@@ -94,6 +94,8 @@ Trivial gaps closed in this change:
 | P3 | `POST /api/client/avatars/business/{avatar_id}/poses` | ask for a business avatar's pose from the chat |
 | P2 | `POST /api/client/governance/approve-week` | approve the weekly sync by answering it in the manager's chat |
 | P3 | `POST /api/client/governance/sync-day` | choose the weekly-sync evening from the chat |
+| P3 | `POST /api/client/audio-library/rename` | rename a library item from Lior's chat |
+| P3 | `POST /api/client/audio-library/favourite` | mark a library item a favourite from Lior's chat |
 | P3 | `POST /api/client/brand-identity/colors` | set the brand colours from the chat (a card with the palette) |
 | P3 | `POST /api/client/brand-identity/typefaces/other` | ask for a different brand font from the chat (today the manager hears it in the chat as any request) |
 | P3 | `POST /api/client/brand-identity/never-say` | set what may never be said about the business from the chat (asked once in onboarding; today the page's edit link) |

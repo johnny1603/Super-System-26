@@ -193,6 +193,8 @@ def _thread_context(client_id: int, chat_started_at: str, channel: str = "dashbo
 # Shared by the concierge and every specialist persona (see core/chat_fallback
 # for the house rule). Brace-free on purpose: it is concatenated into
 # PERSONA_SYSTEM_TEMPLATE before .format(). Defined before SYSTEM, which uses it.
+from core.no_wall import RULE as NO_WALL_RULE      # brace-free: concatenated before .format()
+
 HANDOFF_RULE = """
 
 ANSWER BY DEFAULT. Almost every message is one you simply answer, directly and warmly, with no
@@ -219,19 +221,15 @@ THE EXCEPTION — never a dead end, always in your own voice:
   say it was sent unless you set these flags.
 - OUTSIDE WHAT WE DO (medical, insurance, guarantees of results): say plainly it is not something
   we can answer, set "out_of_scope" true, leave "handoff_topic" "". No request is opened.
-- EVERYTHING ELSE IS NEVER "THE TEAM WILL DO IT". When the client wants something done that no
-  available_actions entry does, no upgrade covers and you cannot answer, say honestly, in one
-  sentence, what exactly is not possible from here yet; in the SAME sentence or the next, what you
-  CAN do now (an available action, an answer from account_state, a draft, an upgrade) and what
-  would unblock it. "I CAN'T" ONLY WHEN IT IS TRUE: when an available action does it, or a connect
-  card / a creative tool's card / an upgrade would make it possible, it is not "I can't" — propose
-  that card ("to make the images I need your image tool connected — here is the card"). Never a
-  bare "I can't", never "I can't show you that from here" for something an action produces, and
-  never a pretend workaround.
-  Set "capability_gap" to a short ENGLISH description of what was missing — the system logs it
-  for the people who build the product; the client never sees it and is never told a request was
-  opened. Never write "I passed it to the team", "the team will do it", "I opened a request",
-  "manual handling" ("טיפול ידני") or "someone will get back to you" for these.
+- EVERYTHING ELSE IS NEVER "THE TEAM WILL DO IT", AND NEVER "I CAN'T". When an available action
+  does it, or a connect card / a creative tool's card / an upgrade would make it possible, propose
+  that card ("to make the images I need your image tool connected — here is the card"). When the
+  data in front of you holds the answer, give it. When you GENUINELY lack the capability, answer
+  what you can and set "capability_gap" to a short ENGLISH description of what was missing — the
+  system passes it to the engineer, tells the client you are getting it sorted, and comes back to
+  him here with the answer. Never write "I can't", "not from here", "I passed it to the team",
+  "the team will do it", "I opened a request", "manual handling" ("טיפול ידני") or "someone will
+  get back to you", and never a pretend workaround.
 - MOVE ON: name a limitation once. Don't apologize repeatedly, and don't bring up an earlier
   handoff from conversation_history unless the client does. Their requests to the team and where
   each stands are in account_state.team_requests (open / handled / closed) — answer "what
@@ -265,6 +263,7 @@ products sold), or "" for everything else — greetings, ideas, advice, strategy
 work, their package, pricing. Label the QUESTION, not your answer: set it the same way whether
 or not that data is in front of you. If a field is missing from the data entirely, you simply
 don't have it in front of you this time — never guess it."""
+HANDOFF_RULE += NO_WALL_RULE        # NO WALLS (core/no_wall, 2026-12-07): brace-free, before any .format()
 
 # Shared by the concierge and every persona (core/client_state + core/agent_actions).
 # Brace-free: concatenated into PERSONA_SYSTEM_TEMPLATE before .format().
@@ -714,13 +713,12 @@ ALL the client-approvable actions, across every specialist) and the PACKAGE rule
 answer, in this order:
 1. Answer the question itself from the data: yes/no, and what exists right now (e.g. how many
    videos are in media_folder and the newest one's name; whether YouTube is connected).
-2. Say honestly, in one sentence, that this exact thing isn't something you can do from here yet.
-   Never say the team will do it, and never say a request was opened.
-3. Offer the CLOSEST thing you CAN do now (an available action as a card, a draft, an answer, an
-   upgrade) as ONE concrete next step.
-4. Set "capability_gap" to a short ENGLISH note of what was missing (the system logs it for the
-   people who build the product), needs_human_followup false, proposed_action for step 3 if any.
-A reply is never empty and never only a refusal: there is always step 1 to say."""
+2. Offer the CLOSEST thing you CAN do now (an available action as a card, a draft, an answer, an
+   upgrade) as ONE concrete next step. Never write that you can't, and never that the team will.
+3. Set "capability_gap" to a short ENGLISH note of what was missing: the system passes it to the
+   engineer, tells the client you are getting it sorted and comes back with the answer (NO WALLS).
+   needs_human_followup false, proposed_action for step 2 if any.
+A reply is never empty and never a refusal: there is always step 1 to say."""
 
 # Shared by the concierge and every persona (core/client_knowledge). Brace-free,
 # like HANDOFF_RULE: concatenated into PERSONA_SYSTEM_TEMPLATE before .format().
@@ -943,7 +941,7 @@ Team follow-up (needs_human_followup) is ONLY for the five team decisions in the
 system opens a tracked request and tells them when to expect it. It is NEVER for a request an
 available action does or a connect/tool card unblocks (propose that card), nor for a capability
 outside their package (explain it and offer the upgrade), nor for something the chat simply can't
-do yet (say so honestly, offer the closest thing you can do, and set "capability_gap"). A
+do yet (offer the closest thing you can do and set "capability_gap" - see NO WALLS). A
 question about their account's state is NOT that — account_state answers it. General
 conversation about their business, marketing or how we work is NOT that either — answer it
 yourself. When "proposed_action" is set, "upgrade_request" and "web_search_query" must be "".
@@ -953,7 +951,7 @@ and conversation_history — see CLIENT LANGUAGE; Hebrew default).
 
 Return JSON only:
 {"reply": "client-language text", "needs_human_followup": true/false, "out_of_scope": true/false,
- "handoff_topic": "", "capability_gap": "", "data_topic": "", "web_search_query": "",
+ "handoff_topic": "", "capability_gap": "", "refusal": "", "data_topic": "", "web_search_query": "",
  "upgrade_request": "", "proposed_action": {"name": "", "params": {}, "summary": ""},
  "target_inputs_heard": {},
  "card_decision": {"verdict": "none", "card_id": 0}}""" + HANDOFF_RULE + KNOWLEDGE_RULE \
@@ -1072,9 +1070,30 @@ def _follow_up(client_id: int, persona_id: str, message: str, reply: str, result
         return {"reply": reply, "needs_human_followup": False}
     gap = str(result.get("capability_gap") or "").strip()
     chat_fallback.alert_capability_gap(client_id, persona_id, message, gap)
-    # No team routing on a capability gap — code, not only the prompt
-    return {"reply": chat_fallback.strip_team_routing(reply, _client_language(client_id, message)),
+    # NO WALLS (core/no_wall, 2026-12-07): the gap is Itzik's to fix, the answer is OWED to the client and comes
+    # back here; the reply says he is getting it sorted - no team routing, no "I can't"
+    from core import no_wall
+    lang = _client_language(client_id, message)
+    no_wall.open_gap(client_id, persona_id, message, gap, lang)
+    return {"reply": no_wall.with_sorting(chat_fallback.strip_team_routing(reply, lang), lang),
             "needs_human_followup": False}
+
+
+def _no_wall(client_id: int, persona_id: str, message: str, reply: str, result: dict) -> str:
+    """core/no_wall: a refusal that stands is said in its exact words; one that does not, or a vague "I can't",
+    makes the turn a gap (escalated by _follow_up)."""
+    from core import no_wall
+    return no_wall.guard(client_id, persona_id, message, reply, result, _client_language(client_id, message))
+
+
+def media_library_rule() -> str:
+    from core import audio_library
+    return audio_library.RULE.strip() + " "
+
+
+def search_positions_rule() -> str:
+    from core import search_positions
+    return search_positions.RULE.strip() + " "
 
 
 def _flagged(result: dict) -> bool:
@@ -1768,6 +1787,13 @@ def _load_context(client_id: int, client: dict, message: str, persona_id: str, r
                     part["seo_audit"] = audit_block
             except Exception as e:
                 print(f"[{SERVICE_NAME}] client {client_id}: seo audit block skipped ({type(e).__name__})")
+        if persona_id == "media":
+            # The client's media library (core/audio_library, 2026-12-07): Lior reuses before he makes anything new
+            try:
+                from core import audio_library
+                part["media_library"] = audio_library.prompt_block(client_id)
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] client {client_id}: media library block skipped ({type(e).__name__})")
         part["available_actions"] = [a for a in part.get("available_actions") or []
                                      if reply_guards.card_allowed(persona_id, a.get("name"))]
         return state, part
@@ -1785,6 +1811,11 @@ def _load_context(client_id: int, client: dict, message: str, persona_id: str, r
         tasks["store"] = store_part
     if suggestions:
         tasks["suggestions"] = lambda: _suggestions_block(client_id)
+    if persona_id == "website":
+        # Where the site ranks, LIVE from Search Console (core/search_positions, 2026-12-07): page one, what moved,
+        # what sits just off it - answered in the conversation, never by pointing at a report
+        from core import search_positions
+        tasks["search_positions"] = lambda: search_positions.block(client_id)
     got = parallel.gather(tasks)
 
     def value(name, default):
@@ -1806,6 +1837,13 @@ def _load_context(client_id: int, client: dict, message: str, persona_id: str, r
     if store and not got["store"][0]:
         store_failed = {"store"}
     failed |= store_failed
+    if "search_positions" in got:
+        ok, positions = got["search_positions"]
+        if ok and positions:
+            reads_part["search_positions"] = positions
+        elif not ok:
+            log_step(AGENT_NAME, "search_positions", f"client {client_id}: the live positions read failed: {positions}")
+            failed.add("website")
     ok, acct = got["account"]
     state, acct_part = acct if ok else ({}, {"available_actions": []})
     failed |= client_state.failed_topics(state)
@@ -1938,6 +1976,7 @@ def _answer_support_question(client_id: int, message: str, help_connection: str 
             return decided
     reply = _guard_invented(client_id, "general", message, result.get("reply", ""), state, result)
     reply = _reply_guards(client_id, "general", message, reply, result)
+    reply = _no_wall(client_id, "general", message, reply, result)
     if not help_entry and _drive_link_turn(message, result):
         return _route_proposal(client_id, "general", message, result, reply, state, client)
     if not help_entry:
@@ -2317,7 +2356,8 @@ PERSONAS = {
   tell if it worked. Never alarmed, never vague.
 - Sounds nothing like: a salesman, or someone in a hurry.""",
         "reads": _website_reads,
-        "data_notes": ("'website_overview' is REAL live data from the client's connected "
+        "data_notes": (search_positions_rule() +
+                       "'website_overview' is REAL live data from the client's connected "
                        "WordPress site (recent posts/pages and statuses, SEO plugin state). "
                        "'seo_tool_connected' is true when professional SEO tooling is active for "
                        "them — describe it only as 'the most advanced professional SEO tools on "
@@ -2450,7 +2490,8 @@ PERSONAS = {
   מנצח"), and turns it straight into the next attempt with a specific change.
 - Sounds nothing like: a technician, or a numbers report.""",
         "reads": _media_reads,
-        "data_notes": ("'media_usage_this_month' is REAL data on media generated this month "
+        "data_notes": (media_library_rule() +
+                       "'media_usage_this_month' is REAL data on media generated this month "
                        "(images/videos/credits). Generated media lands in the client's Google "
                        "Drive folder for their review — nothing is ever auto-published. The "
                        "weekly content plan ('content_plan') arrives every Saturday night as ONE "
@@ -2957,9 +2998,8 @@ runs the moment you propose it, with no approval. For those you write what you S
 offer or a question ("רוצה ש...?"). Everything that changes something of the client's or leaves the
 system still waits for their click. For a change no action does (any
 phrasing, including urgent or insistent): state the current situation plainly from
-account_state, say honestly what exactly isn't possible from here yet, and in the same breath
-what you CAN do now and what would unblock it; set "capability_gap" (see WHEN NO ACTION FITS) —
-never "the team will do it". Never say you did, will do, or scheduled a change.{action_rule}
+account_state, say what you CAN do now and what would unblock it, and set "capability_gap" (see
+WHEN NO ACTION FITS and NO WALLS) — never "I can't", never "the team will do it". Never say you did, will do, or scheduled a change.{action_rule}
 
 YOU ANSWER THE REQUEST YOU WERE ASKED — A SPECIALIST, NOT THE ORCHESTRATOR. Read the client's
 actual words first and answer exactly that, plus your professional opinion on it. Do NOT add a
@@ -2992,7 +3032,7 @@ stronger colleague answers instead — the client never sees this field); otherw
 
 Return JSON only:
 {{"reply": "client-language text", "confidence": "high", "needs_human_followup": true/false,
- "out_of_scope": true/false, "handoff_topic": "", "capability_gap": "", "data_topic": "",
+ "out_of_scope": true/false, "handoff_topic": "", "capability_gap": "", "refusal": "", "data_topic": "",
  "upgrade_request": "", "proposed_action": {{"name": "", "params": {{}}, "summary": ""}},
  "card_decision": {{"verdict": "none", "card_id": 0}}{extra_fields}}}""" \
     + HANDOFF_RULE + KNOWLEDGE_RULE + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + SPOKEN_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE \
@@ -3243,6 +3283,7 @@ def _answer_persona_question(client_id: int, persona_id: str, persona: dict, mes
         return decided
     reply = _guard_invented(client_id, persona_id, message, result.get("reply", ""), state, result)
     reply = _reply_guards(client_id, persona_id, message, reply, result)
+    reply = _no_wall(client_id, persona_id, message, reply, result)
     if _drive_link_turn(message, result):
         return _route_proposal(client_id, persona_id, message, result, reply, state, client)
     reply, asked = _uploaded_files_turn(client_id, message, reply, background_tasks)

@@ -169,12 +169,39 @@ def _meter(category: str, client_id, credits, details: dict):
         print(f"[{SERVICE_NAME}] the cost row was not written ({type(e).__name__})")
 
 
+def _picked(client_id, params: dict, shelf: str, kind: str) -> dict:
+    """The client's media library BEFORE the vendor (core/audio_library): an item picked by id, or one that already
+    fits - unless the request asks for something new. {} = make it."""
+    from core import audio_library
+    wanted = str(params.get("library_id") or "").strip()
+    if wanted:
+        item = audio_library.get(int(client_id), wanted)
+        if item.get("shelf") == shelf:
+            audio_library.used(int(client_id), wanted)
+            return audio_library.reused(item, kind)
+        return _fail("not_in_library", f"no {shelf} item {wanted} in this client's library")
+    if params.get("new") is True:
+        return {}
+    item = (audio_library.find(int(client_id), "voice", text=" ".join(str(params.get("text") or "").split()),
+                               voice_id=str(params.get("voice_id") or _setting(VOICE_SETTING, "") or "").strip())
+            if shelf == "voice" else
+            audio_library.find(int(client_id), "music", str(params.get("brief") or ""), seconds=params.get("seconds")))
+    if not item:
+        return {}
+    audio_library.used(int(client_id), item["id"])
+    return audio_library.reused(item, kind)
+
+
 def music(client_id, params: dict) -> dict:
-    """A piece of music from a description. Instrumental unless the request says otherwise."""
+    """A piece of music from a description. Instrumental unless the request says otherwise. The client's library is
+    checked first: a track that fits is used again, at no cost, and the answer says so (`reused`)."""
     from core import elevenlabs_service
     prompt = " ".join(str(params.get("brief") or "").split())[:2000]
-    if not prompt:
+    if not prompt and not params.get("library_id"):
         return _fail("no_brief", "describe the music: mood, pace, instruments, what it is for")
+    picked = _picked(client_id, params, "music", "music")
+    if picked:
+        return picked
     key = media_key()
     if not key:
         return _fail("media_key_not_set", f"{MEDIA_KEY_ENV} is not set: bash scripts/set_elevenlabs_media_key.sh")
@@ -191,8 +218,13 @@ def music(client_id, params: dict) -> dict:
         return _fail("vendor_refused", f"{e.status} {e.code}".strip())
     _meter("media_music", client_id, charged, {"seconds": seconds, "instrumental": instrumental, "agent": "lior"})
     saved = _save_audio(client_id, "music", f"music-{_stamp()}.mp3", audio)
+    from core import audio_library
+    item = audio_library.add(int(client_id), "music", saved.get("id"), prompt, seconds=seconds,
+                             name=str(params.get("name") or ""), made_for=str(params.get("made_for") or ""),
+                             link=saved.get("webViewLink", ""))
     return {"success": True, "kind": "music", "file_id": saved.get("id"), "link": saved.get("webViewLink", ""),
-            "seconds": seconds, "instrumental": instrumental, "price_measured": charged is not None}
+            "seconds": seconds, "instrumental": instrumental, "price_measured": charged is not None,
+            "reused": False, "library_id": item.get("id"), "library_name": item.get("name")}
 
 
 def voice(client_id, params: dict) -> dict:
@@ -200,8 +232,11 @@ def voice(client_id, params: dict) -> dict:
     consented clone, on the client's own connection - agents/avatar_agent)."""
     from core import elevenlabs_service
     text = " ".join(str(params.get("text") or "").split())
-    if not text:
+    if not text and not params.get("library_id"):
         return _fail("no_text", "the exact words to read")
+    picked = _picked(client_id, params, "voice", "voice")
+    if picked:
+        return picked
     if len(text) > VOICE_MAX_CHARS:
         return _fail("too_long", f"{len(text)} characters; one narration is at most {VOICE_MAX_CHARS} - split it")
     key = media_key()
@@ -217,8 +252,13 @@ def voice(client_id, params: dict) -> dict:
         return _fail("vendor_refused", f"{e.status} {e.code}".strip())
     _meter("media_voice", client_id, charged, {"chars": len(text), "model": model, "agent": "lior"})
     saved = _save_audio(client_id, "voice", f"narration-{_stamp()}.mp3", audio)
+    from core import audio_library
+    item = audio_library.add(int(client_id), "voice", saved.get("id"), str(params.get("character") or ""),
+                             name=str(params.get("name") or ""), made_for=str(params.get("made_for") or ""),
+                             voice_id=voice_id, text=text, link=saved.get("webViewLink", ""))
     return {"success": True, "kind": "voice", "file_id": saved.get("id"), "link": saved.get("webViewLink", ""),
-            "chars": len(text), "price_measured": charged is not None}
+            "chars": len(text), "price_measured": charged is not None,
+            "reused": False, "library_id": item.get("id"), "library_name": item.get("name")}
 
 
 def avatar(client_id, params: dict) -> dict:
@@ -263,7 +303,8 @@ def edit_image(client_id, params: dict) -> dict:
 
 def _summary(output: dict) -> dict:
     return {k: output.get(k) for k in ("success", "kind", "status", "code", "file_id", "link", "source_asked",
-                                       "seconds", "chars", "price_measured", "source_file_id", "done", "not_done")
+                                       "seconds", "chars", "price_measured", "source_file_id", "done", "not_done",
+                                       "reused", "library_id", "library_name")
             if output.get(k) is not None}
 
 
@@ -274,8 +315,13 @@ def register_kinds():
     wr.register("lior", "video", "a short video clip: generated, or a real clip of the client's",
                 video, estimate=lambda cid, p: 0 if p.get("source") == "client_material" else measured_credits(cid, "video"),
                 summary=_summary)
-    wr.register("lior", "music", "a piece of music from a description (instrumental by default)", music, summary=_summary)
-    wr.register("lior", "voice", "a narration of given words in one of our voices", voice, summary=_summary)
+    wr.register("lior", "music", "a piece of music from a description (instrumental by default). The client's library "
+                "is checked first and a track that fits is used again (library_id picks one; new: true asks for a new "
+                "one; name / made_for name it in plain words)", music,
+                estimate=lambda cid, p: 0 if p.get("library_id") else None, summary=_summary)
+    wr.register("lior", "voice", "a narration of given words in one of our voices. The same words in the same voice "
+                "already in the library are used again (library_id picks one; new: true asks for a new one)", voice,
+                estimate=lambda cid, p: 0 if p.get("library_id") else None, summary=_summary)
     wr.register("lior", "avatar", "a short presenter clip of the client's own character", avatar, summary=_summary)
     wr.register("lior", "edit_video", "the client's own video EDITED into a new file: trimmed, cut, dead air removed, "
                 "fitted to a format, sound levelled, music or narration added, clips joined", edit_video,
