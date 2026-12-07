@@ -3494,6 +3494,11 @@ const DASH_I18N = {
   gov_kind_media_image: { he:'יצירת תמונות', en:'Creating images', fr:'Création d’images', ar:'إنشاء الصور', ru:'Создание изображений' },
   gov_kind_media_video: { he:'יצירת סרטונים', en:'Creating videos', fr:'Création de vidéos', ar:'إنشاء الفيديوهات', ru:'Создание видео' },
   gov_kind_media_other: { he:'מוזיקה, קול ודמויות', en:'Music, voice and characters', fr:'Musique, voix et personnages', ar:'موسيقى وصوت وشخصيات', ru:'Музыка, голос и персонажи' },
+  gov_kind_model_chat: { he:'שיחות בכתב עם הצוות', en:'Written conversations with the team', fr:'Conversations écrites avec l’équipe', ar:'محادثات مكتوبة مع الفريق', ru:'Переписка с командой' },
+  gov_kind_model_content: { he:'כתיבה, תוכן ועבודה על האתר והקמפיינים', en:'Writing, content and work on the site and campaigns', fr:'Rédaction, contenu et travail sur le site et les campagnes', ar:'الكتابة والمحتوى والعمل على الموقع والحملات', ru:'Тексты, контент и работа над сайтом и кампаниями' },
+  gov_kind_model_seo: { he:'מחקר ועבודה על קידום אורגני', en:'Research and work on organic search', fr:'Recherche et travail sur le référencement naturel', ar:'البحث والعمل على الظهور الطبيعي في البحث', ru:'Исследования и работа над органическим продвижением' },
+  gov_kind_model_research: { he:'מחקר שוק ומתחרים', en:'Market and competitor research', fr:'Étude du marché et des concurrents', ar:'بحث السوق والمنافسين', ru:'Исследование рынка и конкурентов' },
+  gov_unit_unset: { he:'ספירת הקרדיטים עוד לא זמינה אצלנו. היא תופיע כאן כשתהיה.', en:'The credit count is not available on our side yet. It will appear here when it is.', fr:'Le décompte des crédits n’est pas encore disponible chez nous. Il apparaîtra ici dès qu’il le sera.', ar:'عدّ الأرصدة غير متاح لدينا بعد. سيظهر هنا عند توفره.', ru:'Подсчёт кредитов у нас пока недоступен. Он появится здесь, когда будет готов.' },
   gov_kind_other: { he:'עבודה אחרת של הצוות', en:'Other work by the team', fr:'Autres travaux de l’équipe', ar:'أعمال أخرى للفريق', ru:'Другая работа команды' },
   gov_left: { he:'נשאר בחבילה', en:'Left in the package', fr:'Reste dans le forfait', ar:'المتبقي في الباقة', ru:'Осталось в пакете' },
   gov_lasts: { he:'בקצב הנוכחי זה מספיק לעוד כ-{days} ימים.', en:'At the current rate it lasts about {days} more days.', fr:'Au rythme actuel, environ {days} jours restants.', ar:'بالمعدل الحالي يكفي نحو {days} يومًا.', ru:'При текущем темпе хватит примерно на {days} дн.' },
@@ -13983,13 +13988,15 @@ function renderGovernance() {
   let credits;
   if (c.readable === false) {
     credits = `<div class="gov-small">${esc(t('gov_unreadable'))}</div>`;
+  } else if (c.unit_set === false) {
+    credits = `<div class="gov-small">${esc(t('gov_unit_unset'))}</div>`;       // no count yet: said as that, never drawn as zero
   } else {
     credits = line(t('gov_system_used'), govNum(c.system), 'sys') + line(t('gov_client_used'), govNum(c.client))
       + (Number(c.unrecorded) > 0 ? line(t('gov_unrecorded_used'), govNum(c.unrecorded)) : '')
       + (c.used != null ? line(t('gov_used_total'), govNum(c.used)) : '')
       // WHAT CONSUMED THEM, in plain words: credits only - never a currency, never a vendor's name
       + ((c.by_kind || []).length ? `<div class="gov-small" style="margin-top:8px"><b>${esc(t('gov_by_kind'))}</b></div>`
-          + c.by_kind.map(k => line(t(/^(voice_talk|read_aloud|media_image|media_video|media_other)$/.test(k.kind) ? 'gov_kind_' + k.kind : 'gov_kind_other'), govNum(k.credits))).join('') : '')
+          + c.by_kind.map(k => line(t(/^(voice_talk|read_aloud|media_image|media_video|media_other|model_chat|model_content|model_seo|model_research)$/.test(k.kind) ? 'gov_kind_' + k.kind : 'gov_kind_other'), govNum(k.credits))).join('') : '')
       + (c.package == null ? `<div class="gov-small">${esc(t('gov_package_unset'))}</div>`
         : line(t('gov_left'), govNum(c.left) + ' / ' + govNum(c.package))
           + `<div class="gov-small">${esc(c.days_left != null ? govFill(t('gov_lasts'), { days: c.days_left }) : t('gov_no_rate'))}</div>`)

@@ -1493,11 +1493,13 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   stages / model calls / data reads by name via `chat_timing.note_read`, ready, handed over or NEVER spoken); owner script
   `scripts/voice_trace.sh [client] [session]`. Do not optimise the path before a live breakdown exists (the owner's order). The page
   keeps asking `/pending` while it waits (it used to stop at the first `none` - the owed answer was never spoken). A call is always in
-  ONE of three drawn states: listening / thinking (seconds counted, alive / quiet / offline) / speaking. `core/spend.py` = what was
-  spent per client and per kind FROM `client_costs` ONLY: `spend.admin` (credits + money, `/api/admin/spend`, on `/admin/models/`) and
-  `governance.credits()["by_kind"]` (the client: credits only) share `kind_of` / `credits_of`, so they cannot disagree. A model run
-  carries NO credits (no rate was decided - never invent one); voice credits become money only by the vendor's figure or the admin
-  setting `voice_usd_per_credit`. `tests/test_spend.py`.
+  ONE of three drawn states: listening / thinking (seconds counted, alive / quiet / offline) / speaking. `core/spend.py` = THE spend record and THE UNIT: a uallak credit is OUR unit, defined in money. Every `client_costs` row is USD
+  first (model tokens at the model's rate; voice = the vendor's amount, else its units x `voice_usd_per_credit`; media on our account
+  = units x `media_usd_per_credit`, rows written by `media_gen_service._metered`), then credits at `usd_per_uallak_credit`. A VENDOR'S
+  UNITS ARE NEVER SHOWN, NEVER SUMMED, NEVER REACH A CLIENT. No amount and no rate = `no_money_figure` (never zero); unit not set = no
+  credit count at all (`unit_set: False`). `spend.admin` (`/api/admin/spend`, `/admin/models/`) and `governance.credits` (the client:
+  credits only) share `row_money` / `to_credits` / `kind_of`. Rates: `bash scripts/voice_setup.sh rate|media-rate|credit N`.
+  `tests/test_spend.py`.
 - **Work requests between the agents (2026-12-07, `core/work_requests.py`, docs/WORK-REQUESTS.md, NEVER RUN LIVE)**:
   `work_requests.ask(requester, receiver, kind, client_id, params, why)` is the ONE way an agent gets work from another
   agent. A `kind` exists only when the receiver's own module `register`s it (the fence: data crosses, roles do not);

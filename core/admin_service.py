@@ -94,6 +94,11 @@ DEFAULT_SETTINGS = {
     # own test account. Nobody else until the privacy policy covers voice (core/voice_agents.open_for).
     "voice_open_client_ids": "27",
     "voice_usd_per_credit": 0,
+    # THE UALLAK CREDIT (core/spend): our own unit, defined in money. Every cost becomes USD first, then credits at
+    # `usd_per_uallak_credit` (what ONE uallak credit is worth, USD). `media_usd_per_credit` = what one unit of the
+    # media vendor costs us on OUR account, USD. 0 = not set: nothing is converted and nothing is guessed.
+    "usd_per_uallak_credit": 0,
+    "media_usd_per_credit": 0,
     "voice_tts_model": "",
     "voice_agent_tts_model": "",
 }

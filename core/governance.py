@@ -325,8 +325,14 @@ def client_lane_media_count(client_id: int, days: int) -> int:
 # ─── Credits (§6, 4.5) ───────────────────────────────────────────────────────
 
 def _cost_rows(client_id: int, since: str) -> list:
-    return (_db().table("client_costs").select("category,details,created_at").eq("client_id", int(client_id))
+    return (_db().table("client_costs").select("category,amount,details,created_at").eq("client_id", int(client_id))
             .gte("created_at", since).limit(5000).execute().data) or []
+
+
+def _rates() -> dict:
+    """The owner's rates (core/spend.rates). A seam for the tests."""
+    from core import spend
+    return spend.rates()
 
 
 def _package_credits(client_id: int):
@@ -345,18 +351,25 @@ def credits(client_id: int) -> dict:
     now = _now()
     month_start = now.astimezone(_tz()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     out = {"system": 0.0, "client": 0.0, UNRECORDED: 0.0, "readable": True, "month": month_start.strftime("%Y-%m"),
-           "package": None, "left": None, "days_left": None, "per_day": None, "used": 0.0, "by_kind": []}
+           "package": None, "left": None, "days_left": None, "per_day": None, "used": 0.0, "by_kind": [], "unit_set": True}
     try:
         rows = _cost_rows(client_id, month_start.astimezone(timezone.utc).isoformat())
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: costs unreadable ({type(e).__name__})")
         return {**out, "readable": False}
-    # ONE record, sorted and counted by core/spend - the owner's page reads the same rows the same way
+    # ONE record and ONE unit (core/spend): every row is money first, then uallak credits at the owner's one rate.
+    # A vendor's units are never counted here. The owner's page reads the same rows through the same functions.
     from core import spend
+    rate = _rates()
+    if not rate.get("unit"):
+        # what a credit is worth is not set: there is no count to show - said as that, never as zero
+        return {**out, "unit_set": False, "system": None, "client": None, UNRECORDED: None, "used": None,
+                "package": _package_credits(client_id)}
     recent, recent_from, kinds = 0.0, (now - timedelta(days=14)).isoformat(), {}
     for r in rows:
         d = r.get("details") if isinstance(r.get("details"), dict) else {}
-        n = spend.credits_of(d)
+        usd, _basis = spend.row_money(r.get("category"), d, r.get("amount"), rate)
+        n = spend.to_credits(usd, rate) or 0.0
         if n <= 0:
             continue
         out[clean_lane(d.get("lane")) or UNRECORDED] += n
@@ -487,6 +500,9 @@ T = {
     "credits_unset": _five("גודל החבילה עוד לא הוגדר, ולכן אין כאן יתרה.", "The package size is not set yet, so no balance is shown.",
                            "La taille du forfait n'est pas définie : pas de solde affiché.", "حجم الباقة غير محدد بعد، لذا لا يظهر رصيد.",
                            "Размер пакета ещё не задан, поэтому остаток не показан."),
+    "credits_unit_unset": _five("ספירת הקרדיטים עוד לא זמינה אצלנו. נעדכן כאן כשתהיה.", "The credit count is not available on our side yet. It will appear here when it is.",
+                                "Le décompte des crédits n'est pas encore disponible chez nous. Il apparaîtra ici dès qu'il le sera.",
+                                "عدّ الأرصدة غير متاح لدينا بعد. سيظهر هنا عند توفره.", "Подсчёт кредитов у нас пока недоступен. Он появится здесь, когда будет готов."),
     "credits_unread": _five("לא הצלחנו לקרוא את הקרדיטים כרגע.", "We couldn't read the credits right now.", "Lecture des crédits impossible pour l'instant.",
                             "تعذّرت قراءة الأرصدة الآن.", "Не удалось прочитать кредиты."),
     "overrides": _five("המלצות שבחרתם לא לקבל", "Recommendations you chose not to take", "Recommandations que vous n'avez pas suivies",
@@ -636,6 +652,8 @@ def sync_lines(summary: dict, lang: str) -> list:
     lines += ["", t("credits") + ":"]
     if not c.get("readable"):
         lines.append("• " + t("credits_unread"))
+    elif c.get("unit_set") is False:
+        lines.append("• " + t("credits_unit_unset"))
     else:
         lines.append("• " + t("credits_line", system=_n(c.get("system")), client=_n(c.get("client"))))
         if c.get("package") is None:

@@ -84,7 +84,11 @@ def measured_credits(client_id, kind: str):
         return None
     if len(values) < ESTIMATE_MIN_SAMPLES:
         return None
-    return values[len(values) // 2]
+    # the package is counted in uallak credits (core/spend): the vendor's units become money, then credits.
+    # A rate that is not set = the cost is not known in advance - never the vendor's number in our unit's place.
+    from core import spend
+    estimate = spend.vendor_units_to_credits("media", values[len(values) // 2])
+    return None if estimate is None else round(estimate, 1)
 
 
 def _estimate_image(client_id, params):

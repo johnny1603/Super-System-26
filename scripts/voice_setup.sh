@@ -8,6 +8,8 @@
 #   bash scripts/voice_setup.sh all run      # creates / updates all eight (Itzik + the seven client agents)
 #   bash scripts/voice_setup.sh open 27      # the client ids voice is open for, comma-separated ("" = no client)
 #   bash scripts/voice_setup.sh rate 0.0002  # what ONE vendor credit costs you in USD (for the money columns)
+#   bash scripts/voice_setup.sh media-rate 0.01  # what ONE unit of the media vendor costs you in USD, on OUR account
+#   bash scripts/voice_setup.sh credit 0.05  # what ONE uallak credit is worth in USD (the client's unit, core/spend)
 #   bash scripts/voice_setup.sh cap 60       # the daily safety valve, minutes of conversation
 #   bash scripts/voice_setup.sh model NAME   # the read-aloud speech model   (empty "" = the default in code)
 #   bash scripts/voice_setup.sh agent-model NAME   # the conversation agent's speech model ("" = the vendor's default), then: run
@@ -31,10 +33,12 @@ case "$MODE" in
   all)         if [ "$VALUE" = "run" ]; then BODY='{"dry_run": false, "agent": "all"}'; else BODY='{"dry_run": true, "agent": "all"}'; fi ;;
   open)        BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_open_client_ids": ",".join(p.strip() for p in sys.argv[1].split(",") if p.strip().isdigit())}}))' "$VALUE") ;;
   rate)        BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_usd_per_credit": float(sys.argv[1])}}))' "$VALUE") ;;
+  media-rate)  BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"media_usd_per_credit": float(sys.argv[1])}}))' "$VALUE") ;;
+  credit)      BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"usd_per_uallak_credit": float(sys.argv[1])}}))' "$VALUE") ;;
   cap)         BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_daily_minutes_cap": int(sys.argv[1])}}))' "$VALUE") ;;
   model)       BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_tts_model": sys.argv[1]}}))' "$VALUE") ;;
   agent-model) BODY=$(python3 -c 'import json,sys; print(json.dumps({"dry_run": True, "settings": {"voice_agent_tts_model": sys.argv[1]}}))' "$VALUE") ;;
-  *) echo "Usage: bash scripts/voice_setup.sh [dry|run|all [run]|open IDS|rate N|cap N|model NAME|agent-model NAME]"; unset AK; exit 1 ;;
+  *) echo "Usage: bash scripts/voice_setup.sh [dry|run|all [run]|open IDS|rate N|media-rate N|credit N|cap N|model NAME|agent-model NAME]"; unset AK; exit 1 ;;
 esac
 if [ -z "$BODY" ]; then echo "That value could not be read. Nothing sent."; unset AK; exit 1; fi
 

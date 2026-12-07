@@ -47,6 +47,7 @@ class Base(tsq.Base):
                    "_targets": lambda cid: [], "_campaigns": lambda cid: None,
                    "_cost_rows": lambda cid, since: list(self.costs),
                    "_package_credits": lambda cid: None,
+                   "_rates": lambda: {"unit": 1.0, "voice": None, "media": None},
                    "_brief_version": lambda cid: dict(self.brief_v) if self.brief_v is not None else None,
                    "exempt_from_escalation": lambda cid: int(cid) in gov.TRAINING_ACCOUNTS,
                    "authority": lambda cid: {"mode": "decide" if self.brief["status"] == "approved" else "ask",
@@ -364,10 +365,11 @@ class ShabbatTiming(Base):
 class Credits(Base):
     def rows(self):
         now = datetime.now(timezone.utc).isoformat()
-        return [{"details": {"credits": 6, "lane": "system"}, "created_at": now},
-                {"details": {"credits": 3, "lane": "client"}, "created_at": now},
-                {"details": {"credits": 2}, "created_at": now},
-                {"details": {"credits": None, "lane": "client"}, "created_at": now}]
+        # money on the row -> uallak credits at the owner's one rate (here 1 USD = 1 credit); a vendor's units alone are nothing
+        return [{"details": {"usd": 6, "lane": "system"}, "created_at": now},
+                {"details": {"usd": 3, "lane": "client"}, "created_at": now},
+                {"details": {"usd": 2}, "created_at": now},
+                {"details": {"credits": 40, "usd": 0, "usd_known": False, "lane": "client"}, "category": "voice_conversation", "created_at": now}]
 
     def test_by_lane_and_no_balance_without_a_package(self):
         self.costs = self.rows()
@@ -388,6 +390,13 @@ class Credits(Base):
         c = gov.credits(CID)
         self.assertEqual((c["left"], c["days_left"]), (-6.0, None))
         self.assertNotIn("raise", _src("core", "governance.py").split("def credits(")[1].split("\ndef ")[0])
+
+    def test_no_count_while_a_credits_worth_is_not_set(self):
+        self.costs = self.rows()
+        gov._rates = lambda: {"unit": None, "voice": 0.001, "media": None}
+        c = gov.credits(CID)
+        self.assertEqual((c["unit_set"], c["used"], c["system"], c["left"]), (False, None, None, None))      # never zero
+        self.assertIn(gov.T["credits_unit_unset"]["he"], "\n".join(gov.sync_lines({"credits": c}, "he")))
 
     def test_unreadable_is_said_not_zeroed(self):
         def broken(cid, since):

@@ -257,6 +257,25 @@ def _credits_used(data: dict):
     return data.get("credits") or data.get("credits_used") or data.get("cost")
 
 
+def _metered(api_key: str, kind: str, data: dict):
+    """The units the vendor says a job used - and, when the job ran on OUR account (the agents' key), its row in the
+    one cost record (core/spend turns the units into money by the owner's rate; no rate = no money figure, never a
+    guess). A job on a client's own key is that client's cost with the vendor and writes nothing here."""
+    units = _credits_used(data)
+    try:
+        import os
+        ours = normalize_key(os.environ.get("HIGGSFIELD_AGENTS_KEY", ""))
+        if ours and normalize_key(api_key) == ours:
+            from core import cost_tracker
+            owned = cost_tracker._owner.get() or {}
+            cost_tracker.record_cost("media_generation", 0.0, None if any(owned.values()) else cost_tracker.INTERNAL,
+                                     {"vendor_credits": units, "kind": kind, "payer": "uallak", "usd_known": False},
+                                     usd=0.0, cost_category="media")
+    except Exception as e:
+        print(f"[media_gen] the cost row of a generation was not written ({type(e).__name__})")
+    return units
+
+
 def _download(url: str) -> bytes:
     response = httpx.get(url, follow_redirects=True, timeout=TIMEOUT)
     if response.status_code != 200:
@@ -319,7 +338,7 @@ def generate_image(api_key: str, prompt: str, aspect_ratio: str = social_formats
     returned, final = social_formats.measure(content), social_formats.measure(fitted["content"])
     print(f"[media_gen] {IMAGE_PATH} {payload['resolution']} {payload['aspect_ratio']} returned "
           f"{returned[0]}x{returned[1]}; after the crop to {aspect_ratio or payload['aspect_ratio']}: {final[0]}x{final[1]}")
-    return {"content": fitted["content"], "mime": "image/png", "credits": _credits_used(data), "model": IMAGE_MODEL,
+    return {"content": fitted["content"], "mime": "image/png", "credits": _metered(api_key, "image", data), "model": IMAGE_MODEL,
             "aspect_ratio": payload["aspect_ratio"], "cropped": fitted["cropped"],
             "returned_size": list(returned), "size": list(final), "resolution": payload["resolution"]}
 
@@ -373,7 +392,7 @@ def generate_talking_character(api_key: str, image_url: str, audio_url: str,
     _count("video", DAILY_VIDEO_LIMIT)
     job = _create_job(api_key, PRESENTER_PATH, presenter_payload(image_url, audio_url, seconds))
     data = _wait_for_result(api_key, job)
-    return {"url": _result_url(data), "job_id": job["request_id"], "credits": _credits_used(data),
+    return {"url": _result_url(data), "job_id": job["request_id"], "credits": _metered(api_key, "video", data),
             "duration": data.get("duration") or seconds, "model": PRESENTER_MODEL}
 
 def generate_video(api_key: str, prompt: str, aspect_ratio: str = social_formats.VERTICAL_ASPECT) -> dict:
@@ -387,7 +406,7 @@ def generate_video(api_key: str, prompt: str, aspect_ratio: str = social_formats
     })
     data = _wait_for_result(api_key, job)
     return {"content": _download(_result_url(data)), "mime": "video/mp4",
-            "credits": _credits_used(data), "model": VIDEO_MODEL}
+            "credits": _metered(api_key, "video", data), "model": VIDEO_MODEL}
 
 
 # ─── Character reference images (the AGENTS' characters, core/agent_characters)
@@ -521,5 +540,5 @@ def generate_with_references(api_key: str, prompt: str, reference_urls: list,
     job = _create_job(api_key, model["path"], {"prompt": prompt, model["field"]: refs, "aspect_ratio": sent})
     data = _wait_for_result(api_key, job)
     url = _result_url(data)
-    return {"url": url, "content": _download(url), "mime": "image/png", "credits": _credits_used(data),
+    return {"url": url, "content": _download(url), "mime": "image/png", "credits": _metered(api_key, "image", data),
             "model": model["path"], "request_id": job["request_id"], "aspect_ratio": sent}

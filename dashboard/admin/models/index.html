@@ -193,26 +193,28 @@ function renderSpend(d) {
   const box = document.getElementById("spend");
   if (!d || d.readable === false) { box.textContent = "רישום ההוצאות לא נקרא כרגע."; return; }
   const num = (v, digits) => v == null ? "—" : Number(v).toLocaleString("he-IL", {maximumFractionDigits: digits == null ? 1 : digits});
-  const rate = d.voice_usd_per_credit;
+  const rates = d.rates || {};
   const how = l => l.kind === "voice_talk" ? num(l.minutes) + " דקות" : l.kind === "read_aloud" ? num(l.characters, 0) + " תווים"
     : l.kind.indexOf("model_") === 0 ? num(l.rows, 0) + " ריצות · " + num(l.tokens_in, 0) + " / " + num(l.tokens_out, 0) + " טוקנים" : num(l.rows, 0) + " פעולות";
   const money = l => {
     let text = "$" + num(l.usd, 2) + " · ₪" + num(l.ils, 2);
-    if (l.usd_from_typed_rate) text += " (מתוכו $" + num(l.usd_from_typed_rate, 2) + " לפי השער שהוקלד)";
-    if (l.credits_with_no_money_figure) text += " · " + num(l.credits_with_no_money_figure) + " קרדיטים בלי נתון כסף";
-    if (l.paid_by_the_client_credits) text += " · " + num(l.paid_by_the_client_credits) + " קרדיטים במפתח של הלקוח (לא עלות שלנו)";
+    if (l.usd_from_vendor_rate) text += " (מתוכו $" + num(l.usd_from_vendor_rate, 2) + " לפי שער הספק שהוקלד)";
+    if (l.rows_with_no_money_figure) text += " · " + num(l.rows_with_no_money_figure, 0) + " פעולות בלי נתון כסף";
+    if (l.rows_paid_by_the_client) text += " · " + num(l.rows_paid_by_the_client, 0) + " פעולות במפתח של הלקוח (לא עלות שלנו)";
     return text;
   };
+  const credits = v => v == null ? '<span class="muted">שווי קרדיט לא הוגדר</span>' : num(v);
+  const set = (key, unit) => `${key}: ${rates[key] ? "$" + esc(String(rates[key])) + " " + unit : "<b>לא הוגדר</b>"}`;
   const label = o => /^\d+$/.test(o.owner) ? "לקוח " + o.owner + (o.name ? " · " + o.name : "")
     : ({internal: "פנימי (שלנו)", lead: "לידים לפני הרשמה", unattributed: "לא משויך", deleted_client: "לקוחות שנמחקו"})[o.owner] || o.owner;
-  let html = `<div class="muted">חודש ${esc(d.month)} · שער קרדיט קול: ${rate ? "$" + esc(String(rate)) + " לקרדיט" : "<b>לא הוגדר</b> (voice_usd_per_credit) - קרדיטים של קול בלי נתון כסף מהספק נשארים בקרדיטים"}</div>`;
+  let html = `<div class="muted">חודש ${esc(d.month)} · ${set("usd_per_uallak_credit", "לקרדיט uallak")} · ${set("voice_usd_per_credit", "ליחידת ספק הקול")} · ${set("media_usd_per_credit", "ליחידת ספק המדיה")}</div>`;
   if (!(d.owners || []).length) html += `<div class="muted" style="margin-top:8px">אין שורות עלות החודש.</div>`;
   (d.owners || []).forEach(o => {
-    html += `<details style="margin-top:10px"${/^\d+$/.test(o.owner) ? " open" : ""}><summary style="cursor:pointer"><b>${esc(label(o))}</b> — $${num(o.usd, 2)} · ₪${num(o.ils, 2)} · ${num(o.credits)} קרדיטים`
+    html += `<details style="margin-top:10px"${/^\d+$/.test(o.owner) ? " open" : ""}><summary style="cursor:pointer"><b>${esc(label(o))}</b> — $${num(o.usd, 2)} · ₪${num(o.ils, 2)} · ${o.credits == null ? "קרדיטים: שווי קרדיט לא הוגדר" : num(o.credits) + " קרדיטים"}`
       + (o.package_credits != null ? ` מתוך ${num(o.package_credits, 0)} בחבילה` : /^\d+$/.test(o.owner) ? " (גודל חבילה לא הוגדר)" : "")
-      + (o.credits_with_no_money_figure ? ` · <span class="muted">${num(o.credits_with_no_money_figure)} קרדיטים בלי נתון כסף</span>` : "") + `</summary>
-      <table style="margin-top:6px"><thead><tr><th>על מה</th><th>כמה</th><th>קרדיטים</th><th>כסף</th></tr></thead><tbody>`
-      + o.lines.map(l => `<tr><td>${esc(l.what)}</td><td>${esc(how(l))}</td><td>${l.credits == null ? '<span class="muted">לא נמדד בקרדיטים</span>' : num(l.credits)}</td><td>${esc(money(l))}</td></tr>`).join("")
+      + (o.rows_with_no_money_figure ? ` · <span class="muted">${num(o.rows_with_no_money_figure, 0)} פעולות בלי נתון כסף</span>` : "") + `</summary>
+      <table style="margin-top:6px"><thead><tr><th>על מה</th><th>כמה</th><th>כסף</th><th>קרדיטים uallak</th></tr></thead><tbody>`
+      + o.lines.map(l => `<tr><td>${esc(l.what)}</td><td>${esc(how(l))}</td><td>${esc(money(l))}</td><td>${credits(l.credits)}</td></tr>`).join("")
       + `</tbody></table></details>`;
   });
   html += `<div class="muted" style="margin-top:10px">` + (d.notes || []).map(esc).join("<br>") + `</div>`;

@@ -136,7 +136,12 @@ class ThePackage(Base):
         self._patch(production_house, "_past_credits", lambda cid, action: [4, 6])
         self.assertIsNone(production_house.measured_credits(27, "image"))
         self._patch(production_house, "_past_credits", lambda cid, action: [4, 9, 6])
-        self.assertEqual(production_house.measured_credits(27, "image"), 6)
+        # the vendor's units become money, then uallak credits (core/spend); a rate that is not set = not known in advance
+        from core import spend
+        self._patch(spend, "rates", lambda: {"unit": None, "voice": None, "media": 0.01})
+        self.assertIsNone(production_house.measured_credits(27, "image"))
+        self._patch(spend, "rates", lambda: {"unit": 0.05, "voice": None, "media": 0.01})
+        self.assertEqual(production_house.measured_credits(27, "image"), 1.2)
 
 
 class NoLoops(Base):

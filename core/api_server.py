@@ -9117,7 +9117,7 @@ def admin_voice_setup(req: VoiceSetupRequest):
     # and sets the voice settings named in core/admin_service (nothing else is writable here)
     from core import admin_service, voice_agents
     allowed = ("voice_daily_minutes_cap", "voice_usd_per_credit", "voice_tts_model", "voice_agent_tts_model",
-               "voice_open_client_ids")
+               "voice_open_client_ids", "usd_per_uallak_credit", "media_usd_per_credit")
     changes = {k: v for k, v in (req.settings or {}).items() if k in allowed}
     if changes:
         admin_service.update_settings(changes)
