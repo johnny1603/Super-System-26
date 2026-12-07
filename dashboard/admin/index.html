@@ -304,6 +304,29 @@ details.report-item .report-body { padding: 0 20px 16px; font-size:13px; color:v
 .cr-msg.admin .who { color: var(--accent); }
 .cr-msg.pending { color: var(--gray); font-style: italic; }
 .cr-gaps { font-size:11px; color:var(--yellow); margin-top:4px; }
+/* the client page in tabs + the activity timeline (core/client_timeline, 2026-12-08) */
+.cr-tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px; border-bottom:1px solid var(--border); padding-bottom:8px; }
+.cr-tab { background:transparent; border:1px solid var(--border); color:inherit; border-radius:999px; padding:6px 13px; font:inherit; font-size:13px; cursor:pointer; }
+.cr-tab.on { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:700; }
+.cr-tl-filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+.cr-tl-filters select { padding:6px 8px; border-radius:8px; border:1px solid var(--border); background:transparent; color:inherit; font:inherit; font-size:12.5px; }
+.cr-tl-attn { border:1px solid var(--red); color:var(--red); background:transparent; border-radius:8px; padding:6px 11px; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; }
+.cr-tl-attn.on { background:var(--red); color:#fff; }
+.cr-tl-count { font-size:11.5px; color:var(--gray); margin:2px 0 6px; }
+.cr-tl-day { font-size:12px; font-weight:800; color:var(--gray); margin:14px 0 4px; }
+.cr-tl-row { display:flex; gap:9px; align-items:flex-start; padding:7px 6px; border-bottom:1px solid var(--border); font-size:13px; line-height:1.5; }
+.cr-tl-row.attn { background:rgba(229,62,62,0.07); border-inline-start:3px solid var(--red); }
+.cr-tl-time { color:var(--gray); font-size:11.5px; min-width:38px; direction:ltr; padding-top:2px; }
+.cr-tl-icon { width:20px; text-align:center; }
+.cr-tl-body { flex:1; min-width:0; overflow-wrap:anywhere; }
+.cr-tl-who { font-weight:700; }
+.cr-tl-st { display:inline-block; font-size:11px; font-weight:700; border-radius:999px; padding:1px 8px; margin-inline-start:4px; border:1px solid currentColor; }
+.cr-tl-st.red { color:var(--red); } .cr-tl-st.amber { color:#b7791f; } .cr-tl-st.green { color:var(--green); } .cr-tl-st.gray { color:var(--gray); }
+.cr-tl-took { font-size:11.5px; color:var(--gray); margin-inline-start:6px; }
+.cr-tl-link { color:var(--accent); font-size:12px; margin-inline-start:6px; }
+.cr-tl-why { color:var(--red); font-size:12px; font-weight:700; }
+.cr-tl-det { font-size:11.5px; color:var(--gray); margin-top:3px; }
+.cr-tl-det summary { cursor:pointer; }
 .cr-action { border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:6px 0 12px; font-size:12.5px; line-height:1.6; white-space:normal; }
 .cr-action .t { font-weight:700; margin-bottom:2px; }
 .cr-action .p { direction:ltr; text-align:left; color:var(--gray); font-size:11.5px; }
@@ -3429,6 +3452,12 @@ async function openControlRoom(clientId) {
 
     <div class="cr-grid">
       <div>
+        <!-- ONE client page, in tabs (2026-12-08). Every panel that was here is still here: the subject ones moved
+             into their subject's tab, each above that subject's own history (core/client_timeline). -->
+        <div class="cr-tabs" role="tablist">${CR_TABS.map(([key, label]) =>
+          `<button type="button" role="tab" class="cr-tab${key === 'overview' ? ' on' : ''}" data-crtab="${key}" onclick="crTab('${key}')">${label}</button>`).join('')}</div>
+
+        <div class="cr-pane" data-pane="overview">
         <div class="panel-pad">
           <div class="drawer-label">🔴 דורש את תשומת הלב שלך</div>
           <div id="crAttention">${alertBulkBar('cr', attnAlertIds)}${attention}</div>
@@ -3438,44 +3467,20 @@ async function openControlRoom(clientId) {
           <div id="crBudget"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען נתוני פלטפורמות…</div></div>
         </div>
         <div class="panel-pad">
-          <div class="drawer-label">💰 עלויות הלקוח — לפי קטגוריה ופעולה ${conf('estimate')}</div>
-          <div id="crCosts"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
-        </div>
-        <div class="panel-pad">
           <div class="drawer-label">👤 מנהל/ת הלקוח (השם והפנים שהלקוח רואה)</div>
           <div id="crManager"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
-        </div>
-        <div class="panel-pad">
-          <div class="drawer-label">📣 סושיאל — תור האישורים של הלקוח (קריאה בלבד)</div>
-          <div id="crSocialClient"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
-        </div>
-        <div class="panel-pad">
-          <div class="drawer-label">🗂 מאגר המדיה — כלל שמירה ויומן מחיקות</div>
-          <div id="crMediaLib"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
         </div>
         <div class="panel-pad">
           <div class="drawer-label">⚖️ ממשל — מסלולים, סיכום שבועי, המלצות שנדחו</div>
           <div id="crGov"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
         </div>
         <div class="panel-pad">
-          <div class="drawer-label">🧾 תדריך מותג — סקירה, עריכה ואישור</div>
-          <div id="crBrief"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
-        </div>
-        <div class="panel-pad">
-          <div class="drawer-label">💳 קרדיטים לאינדוקס תיקיות דרייב</div>
-          <div id="crCredits"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
-        </div>
-        <div class="panel-pad">
-          <div class="drawer-label">🎨 מיתוג — ניסיונות הדמיה</div>
-          <div id="crBranding"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
-        </div>
-        <div class="panel-pad">
           <div class="drawer-label">⚙️ הגדרות לקוח — מגבלות מאמרים ופעולות</div>
           <div id="crSettings"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
         </div>
         <div class="panel-pad">
-          <div class="drawer-label">פעילות סוכנים אחרונה</div>
-          ${activity}
+          <div class="drawer-label">פעילות אחרונה <a href="#" style="color:var(--accent);font-weight:400;" onclick="crTab('activity');return false;">כל הפעילות ←</a></div>
+          <div id="crRecent">${activity}</div>
         </div>
         <div class="panel-pad">
           <div class="drawer-label">התראות שקשורות ללקוח</div>
@@ -3484,6 +3489,64 @@ async function openControlRoom(clientId) {
         <div class="panel-pad">
           <div class="drawer-label">משוב שהלקוח השאיר</div>
           ${feedback}
+        </div>
+        </div>
+
+        <div class="cr-pane" data-pane="activity" hidden>
+          <div class="panel-pad">
+            <div class="drawer-label">🕒 פעילות — כל מה שקרה אצל הלקוח, מהחדש לישן</div>
+            <div class="cr-tl-filters" id="crTlFilters"></div>
+            <div id="crTimeline"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
+          </div>
+        </div>
+
+        <div class="cr-pane" data-pane="organic" hidden>
+          <div class="panel-pad"><div class="drawer-label">📈 אורגני — מה נעשה, מה הופק, מה הלקוח אישר</div>
+            <div class="cr-history" data-subject="organic"></div></div>
+        </div>
+
+        <div class="cr-pane" data-pane="paid" hidden>
+          <div class="panel-pad"><div class="drawer-label">🎯 קמפיינים — מה נעשה, מה הופק, מה הלקוח אישר</div>
+            <div class="cr-history" data-subject="paid"></div></div>
+        </div>
+
+        <div class="cr-pane" data-pane="social" hidden>
+          <div class="panel-pad">
+            <div class="drawer-label">📣 סושיאל — תור האישורים של הלקוח (קריאה בלבד)</div>
+            <div id="crSocialClient"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
+          </div>
+          <div class="panel-pad">
+            <div class="drawer-label">🗂 מאגר המדיה — כלל שמירה ויומן מחיקות</div>
+            <div id="crMediaLib"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
+          </div>
+          <div class="panel-pad">
+            <div class="drawer-label">💳 קרדיטים לאינדוקס תיקיות דרייב</div>
+            <div id="crCredits"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
+          </div>
+          <div class="panel-pad"><div class="drawer-label">ההיסטוריה — סושיאל ומדיה: מה הופק ומתי</div>
+            <div class="cr-history" data-subject="social,media"></div></div>
+        </div>
+
+        <div class="cr-pane" data-pane="branding" hidden>
+          <div class="panel-pad">
+            <div class="drawer-label">🧾 תדריך מותג — סקירה, עריכה ואישור</div>
+            <div id="crBrief"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
+          </div>
+          <div class="panel-pad">
+            <div class="drawer-label">🎨 מיתוג — ניסיונות הדמיה</div>
+            <div id="crBranding"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
+          </div>
+          <div class="panel-pad"><div class="drawer-label">ההיסטוריה — מיתוג, אתר ודפי נחיתה</div>
+            <div class="cr-history" data-subject="branding,website,landing"></div></div>
+        </div>
+
+        <div class="cr-pane" data-pane="costs" hidden>
+          <div class="panel-pad">
+            <div class="drawer-label">💰 עלויות הלקוח — לפי קטגוריה ופעולה ${conf('estimate')}</div>
+            <div id="crCosts"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
+          </div>
+          <div class="panel-pad"><div class="drawer-label">ההיסטוריה — הוצאות שכדאי לראות, וחיוב</div>
+            <div class="cr-history" data-subject="billing" data-kind="spend"></div></div>
         </div>
       </div>
 
@@ -3512,6 +3575,142 @@ async function openControlRoom(clientId) {
   crLoadCredits(clientId);
   crLoadBrief(clientId);
   crLoadGov(clientId);
+  crTl.filters = { agent: '', kind: '', subject: '', attention: false };
+  crTlLoad(clientId);
+  if (crTl.tab && crTl.tab !== 'overview') crTab(crTl.tab);
+}
+
+// ─── The client's activity, ONE timeline (core/client_timeline, 2026-12-08) ─────────────────────
+// Read once per client and period; every filter and every subject tab's history is drawn from the same list.
+const CR_TABS = [['overview', 'סקירה'], ['activity', 'פעילות'], ['organic', 'אורגני'], ['paid', 'קמפיינים'],
+                 ['social', 'סושיאל ומדיה'], ['branding', 'מיתוג ואתר'], ['costs', 'עלויות']];
+const CR_TL_KIND = { work: ['⚙️', 'עבודה'], fault: ['🛠', 'תקלות והסלמות'], approval: ['✋', 'אישורים'],
+  deliverable: ['📦', 'תוצרים'], client: ['👤', 'מה הלקוח עשה'], connection: ['🔌', 'חיבורים'],
+  spend: ['💸', 'הוצאות'], request: ['🤝', 'בקשות בין הסוכנים'] };
+const CR_TL_SUBJECT = { organic: 'אורגני', paid: 'קמפיינים', social: 'סושיאל', media: 'מדיה', website: 'אתר',
+  landing: 'דפי נחיתה', branding: 'מיתוג', billing: 'חיוב', account: 'חשבון', system: 'מערכת' };
+// status -> [words, colour]
+const CR_TL_STATUS = { open: ['פתוח', 'red'], working: ['בטיפול', 'amber'], closed: ['נסגר', 'green'],
+  failed: ['נכשל', 'red'], waiting_owner: ['מחכה לך', 'red'], waiting_client: ['מחכה ללקוח', 'amber'],
+  approved: ['אושר', 'green'], approved_running: ['אושר · רץ', 'amber'], done_by_system: ['בוצע לבד', 'green'],
+  declined: ['נדחה', 'gray'], expired: ['פג תוקף', 'gray'], abandoned: ['ננטש', 'gray'], done: ['הושלם', 'green'],
+  refused: ['סורב', 'gray'], waiting: ['ממתין', 'amber'], added: ['חדש', 'gray'], rejected: ['הוחזר', 'amber'],
+  published: ['פורסם', 'green'], edited: ['נערך', 'gray'] };
+const CR_TL_OPEN = ['open', 'working', 'waiting_owner', 'waiting_client', 'approved_running', 'waiting'];
+const crTl = { clientId: null, days: 30, data: null, filters: { agent: '', kind: '', subject: '', attention: false }, tab: 'overview' };
+
+function crTab(key) {
+  crTl.tab = key;
+  document.querySelectorAll('.cr-tab').forEach(b => b.classList.toggle('on', b.dataset.crtab === key));
+  document.querySelectorAll('.cr-pane').forEach(p => { p.hidden = p.dataset.pane !== key; });
+}
+
+function crTlLong(sec) {
+  if (sec == null) return '';
+  if (sec < 60) return 'פחות מדקה';
+  if (sec < 3600) return Math.round(sec / 60) + ' דק׳';
+  if (sec < 86400) return (Math.round(sec / 360) / 10) + ' שע׳';
+  return (Math.round(sec / 8640) / 10) + ' ימים';
+}
+function crTlDay(iso) {
+  const d = new Date(iso), key = x => x.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' });
+  const today = new Date(), yest = new Date(Date.now() - 86400000);
+  if (key(d) === key(today)) return 'היום';
+  if (key(d) === key(yest)) return 'אתמול';
+  return d.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'long' });
+}
+function crTlTime(iso) {
+  return new Date(iso).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
+}
+
+async function crTlLoad(clientId, days) {
+  crTl.clientId = clientId;
+  if (days) crTl.days = days;
+  const box = document.getElementById('crTimeline');
+  if (box) box.innerHTML = '<div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div>';
+  try {
+    crTl.data = (await api(`/api/admin/control-room/${Number(clientId)}/timeline?days=${Number(crTl.days)}`)).data;
+  } catch (e) {
+    crTl.data = null;
+    document.querySelectorAll('#crTimeline, .cr-history').forEach(el => {
+      el.innerHTML = '<div class="drawer-stat-row" style="border:none;color:var(--red);">הפעילות לא נטענה. רענן כדי לנסות שוב.</div>'; });
+    return;
+  }
+  if (crTl.clientId !== clientId) return;          // another client was opened meanwhile
+  crTlFilters(); crTlDraw(); crTlHistories(); crTlRecent();
+}
+
+function crTlFilters() {
+  const el = document.getElementById('crTlFilters'), d = crTl.data;
+  if (!el || !d) return;
+  const f = crTl.filters, names = d.agent_names || {};
+  const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
+  el.innerHTML = `
+    <button type="button" class="cr-tl-attn${f.attention ? ' on' : ''}" onclick="crTl.filters.attention=!crTl.filters.attention;crTlFilters();crTlDraw();">
+      🔴 דורש תשומת לב (${Number(d.counts.attention || 0)})</button>
+    <select onchange="crTl.filters.agent=this.value;crTlDraw();" aria-label="סוכן">${opt('', 'כל הסוכנים', f.agent)}
+      ${(d.counts.agents || []).map(a => opt(a, names[a] || a, f.agent)).join('')}</select>
+    <select onchange="crTl.filters.kind=this.value;crTlDraw();" aria-label="סוג אירוע">${opt('', 'כל הסוגים', f.kind)}
+      ${Object.entries(CR_TL_KIND).filter(([k]) => (d.counts.kinds || {})[k]).map(([k, v]) => opt(k, v[1] + ' (' + d.counts.kinds[k] + ')', f.kind)).join('')}</select>
+    <select onchange="crTl.filters.subject=this.value;crTlDraw();" aria-label="נושא">${opt('', 'כל הנושאים', f.subject)}
+      ${Object.entries(CR_TL_SUBJECT).filter(([k]) => (d.counts.subjects || {})[k]).map(([k, v]) => opt(k, v, f.subject)).join('')}</select>
+    <select onchange="crTlLoad(crTl.clientId, Number(this.value));" aria-label="תקופה">
+      ${[[1, 'יממה'], [7, 'שבוע'], [30, '30 יום'], [90, '90 יום'], [180, 'חצי שנה']].map(([v, l]) => `<option value="${v}"${v === crTl.days ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+}
+
+function crTlRows(events, compact) {
+  if (!events.length) return '<div class="drawer-stat-row" style="border:none;color:var(--gray);">אין אירועים בתקופה הזו.</div>';
+  let day = '', out = '';
+  for (const e of events) {
+    const dLabel = crTlDay(e.at);
+    if (dLabel !== day) { day = dLabel; out += `<div class="cr-tl-day">${esc(day)}</div>`; }
+    const k = CR_TL_KIND[e.kind] || ['•', e.kind], st = CR_TL_STATUS[e.status];
+    const open = CR_TL_OPEN.includes(e.status);
+    const took = e.took_seconds != null ? (open ? 'פתוח כבר ' : 'לקח ') + crTlLong(e.took_seconds) : '';
+    const det = Object.entries(e.detail || {}).filter(([, v]) => v !== null && v !== '' && v !== undefined)
+      .map(([key, v]) => `<div><b dir="ltr">${esc(key)}</b>: <span>${esc(typeof v === 'object' ? JSON.stringify(v) : String(v))}</span></div>`).join('');
+    out += `<div class="cr-tl-row${e.attention ? ' attn' : ''}">
+      <span class="cr-tl-time">${crTlTime(e.at)}</span>
+      <span class="cr-tl-icon" title="${esc(k[1])}">${k[0]}</span>
+      <div class="cr-tl-body">
+        <div><span class="cr-tl-who">${esc(e.agent_he || e.agent)}</span> ${esc(e.text)}
+          ${st ? `<span class="cr-tl-st ${st[1]}">${esc(st[0])}</span>` : ''}
+          ${took ? `<span class="cr-tl-took">${esc(took)}</span>` : ''}
+          ${e.link ? `<a class="cr-tl-link" href="${esc(e.link)}" target="_blank" rel="noopener">פתח ↗</a>` : ''}</div>
+        ${e.attention && e.why ? `<div class="cr-tl-why">⚠ ${esc(e.why)}</div>` : ''}
+        ${det && !compact ? `<details class="cr-tl-det"><summary>פרטים</summary>${det}</details>` : ''}
+      </div></div>`;
+  }
+  return out;
+}
+
+function crTlDraw() {
+  const box = document.getElementById('crTimeline'), d = crTl.data;
+  if (!box || !d) return;
+  const f = crTl.filters;
+  const events = d.events.filter(e => (!f.agent || e.agent === f.agent) && (!f.kind || e.kind === f.kind)
+    && (!f.subject || e.subject === f.subject) && (!f.attention || e.attention));
+  box.innerHTML = (d.gaps && d.gaps.length ? `<div class="cr-gaps">לא נקרא עכשיו, ולכן לא מופיע: ${esc(d.gaps.join(' · '))}</div>` : '')
+    + `<div class="cr-tl-count">${events.length} אירועים${events.length !== d.events.length ? ' מתוך ' + d.events.length : ''}</div>`
+    + crTlRows(events, false);
+}
+
+// Each subject tab: that subject's own history, in place (the same events, filtered)
+function crTlHistories() {
+  const d = crTl.data;
+  document.querySelectorAll('.cr-history').forEach(el => {
+    if (!d) return;
+    const subjects = (el.dataset.subject || '').split(','), kinds = (el.dataset.kind || '').split(',').filter(Boolean);
+    const events = d.events.filter(e => subjects.includes(e.subject) || kinds.includes(e.kind));
+    el.innerHTML = (d.gaps && d.gaps.length ? `<div class="cr-gaps">לא נקרא: ${esc(d.gaps.join(' · '))}</div>` : '')
+      + crTlRows(events.slice(0, 60), false)
+      + (events.length > 60 ? `<div style="margin-top:8px;"><a href="#" style="color:var(--accent);" onclick="crTl.filters.subject='${esc(subjects[0])}';crTab('activity');crTlFilters();crTlDraw();return false;">עוד ${events.length - 60} בלשונית הפעילות ←</a></div>` : '');
+  });
+}
+
+function crTlRecent() {
+  const el = document.getElementById('crRecent'), d = crTl.data;
+  if (el && d) el.innerHTML = crTlRows(d.events.slice(0, 8), true);
 }
 
 // ─── Brand brief (core/brand_brief) — per client, in the database, versioned ─

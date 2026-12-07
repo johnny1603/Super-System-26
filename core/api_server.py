@@ -10096,6 +10096,16 @@ def admin_control_room_client(client_id: int, request: Request):
         raise HTTPException(status_code=404, detail="Client not found")
     return {"success": True, "data": data}
 
+@app.get("/api/admin/control-room/{client_id}/timeline")
+def admin_control_room_timeline(client_id: int, request: Request, days: int = 30, subject: str = ""):
+    # The client's activity as ONE timeline (core/client_timeline): the "פעילות" tab and each subject tab's history.
+    # Reads only, from the stores that already hold each event.
+    _require_admin(request)
+    from core import client_timeline
+    if subject and subject not in client_timeline.SUBJECTS:
+        raise HTTPException(status_code=400, detail="unknown subject")
+    return {"success": True, "data": client_timeline.build(client_id, days=days, subject=subject)}
+
 @app.get("/api/admin/control-room/{client_id}/budget")
 def admin_control_room_budget(client_id: int, request: Request):
     # Lazy: live ad-platform reads (cached in the ad agents), kept off the

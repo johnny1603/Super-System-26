@@ -40,7 +40,15 @@ SERVICE_NAME = "voice_session"
 PREFIX = "voice_session:"
 MAX_SESSION_SECONDS = 15 * 60
 TOKEN_GRACE_SECONDS = 90
-WAIT_SECONDS = 6                  # how long a spoken turn waits before the agent SAYS he is looking into it
+# THE TURN NEVER BLOCKS (2026-12-08, the owner's root cause): the vendor ended six of ten calls of client 27 with
+# "custom_llm generation failed" (error 1002, llm_error) - a turn that ran the agent's work INSIDE the turn and sent no
+# words for 6 s. Their documentation names NO time limit for a custom model (read 2026-12-08: custom-llm, llm-cascading,
+# conversation-flow); the only figure near it is `cascade_timeout_seconds`, 2-15 s, default 4, documented for the backup
+# cascade - UNVERIFIED that it applies to us. So the first words go out by FIRST_WORDS_SECONDS, well inside 4 s: the
+# answer itself when it is ready by then, else his "I am looking into it" - and the work goes on OUTSIDE the turn and
+# is SPOKEN when ready (the owed answer + the page's nudge, below). Stream comments (": working") are not counted on.
+FIRST_WORDS_SECONDS = 2.0
+WAIT_SECONDS = 1.6                # how long a spoken turn waits for the answer before he SAYS he is looking into it
 MAX_LEGS = 8                      # how many times ONE call may be reconnected after the line dropped
 READY = "[[uallak:ready]]"        # the page's nudge "an answer is waiting to be spoken": never a turn, never stored
 KEEPALIVE_SECONDS = 2.0
@@ -60,8 +68,14 @@ DAILY_CAP_DEFAULT = 60
 # already said in this call) and checked in code (`holding_ok`). No length of time is ever named - none is measured.
 # The fixed lines below are ONLY the net for a line that did not arrive in time or did not pass the check: never
 # silence. How often the net was used is on the record (`own_words` on the turn; scripts/voice_report.sh).
-HOLD_AT_SECONDS = 2.5             # a turn still running at this point: his holding line starts being written
-HOLD_GRACE_SECONDS = 1.0          # how long past WAIT_SECONDS a line that is almost there is waited for
+HOLD_AT_SECONDS = 0.2             # a turn still running at this point: his holding line starts being written
+HOLD_GRACE_SECONDS = FIRST_WORDS_SECONDS - WAIT_SECONDS   # past the wait, a line almost there; never past the first words
+# SILENCE IS NOT A TURN (2026-12-08): the "..." turns are the vendor's own `user_turn_timeout` - it makes a user turn up
+# when the client is silent (`turn.turn_timeout`, 1-30 s by their docs; default not stated). On such a turn he stays
+# silent by the vendor's documented system tool `skip_turn` ("the assistant will not speak ... until the user speaks
+# again"), offered to us in the request's `tools` when the agent has it. Without it: the empty answer, as before.
+TURN_TIMEOUT_SECONDS = 15
+SKIP_TURN = "skip_turn"
 HOLD_MAX_CHARS = 160
 TRACES_KEPT = 60                  # turns of ONE call whose full timing is kept (core/voice_trace)
 MARKS_KEPT = 600                  # the page's own time marks of ONE call
@@ -692,6 +706,35 @@ def _silent(model: str = "uallak"):
     yield "data: [DONE]\n\n"
 
 
+def offers_skip(body: dict) -> bool:
+    """Did the vendor offer its `skip_turn` system tool in this request (their custom-LLM page: system tools arrive in
+    the request's `tools`)?"""
+    for tool in (body or {}).get("tools") or []:
+        if not isinstance(tool, dict):
+            continue
+        fn = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+        if str(fn.get("name") or "") == SKIP_TURN:
+            return True
+    return False
+
+
+def _skip(model: str = "uallak"):
+    """He stays silent until the client speaks: ONE `skip_turn` call, in the chat-completions streaming shape (the call
+    and its arguments are the vendor's documented shape; the streamed delta is the standard one - UNVERIFIED live)."""
+    base = {"id": "chatcmpl-" + uuid.uuid4().hex[:24], "object": "chat.completion.chunk", "created": int(time.time()), "model": model}
+    call = {"index": 0, "id": "call_" + uuid.uuid4().hex[:16], "type": "function",
+            "function": {"name": SKIP_TURN, "arguments": json.dumps({"reason": "silence"})}}
+    yield "data: " + json.dumps({**base, "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [call]},
+                                                      "finish_reason": None}]}) + "\n\n"
+    yield "data: " + json.dumps({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}) + "\n\n"
+    yield "data: [DONE]\n\n"
+
+
+def _quiet(body: dict, model: str):
+    """Nothing to say on this turn: the vendor's skip when it offered it, else the empty answer."""
+    return _skip(model) if offers_skip(body) else _silent(model)
+
+
 def turn(sid: str, row: dict, body: dict):
     """ONE call of the vendor → the stream. A generator: it keeps the connection alive while the agent works, and what
     it finally yields is exactly the text that is spoken. Never raises.
@@ -718,14 +761,16 @@ def turn(sid: str, row: dict, body: dict):
     with _lock:
         pending = bool(job["running"] or job["queue"] or job["answers"]) or bool(row.get("owed"))
     if nudge and not pending:
-        yield from _silent(model)                        # the page asked, and nothing is waiting to be said
+        yield from _quiet(body, model)                   # the page asked, and nothing is waiting to be said
         return
     if not real and not pending:
-        # AN UTTERANCE WITH NO WORDS IS NOT A TURN (the owner, 2026-12-07, after client 27's call): room noise is
-        # transcribed by the vendor as "..." and sent like speech. It gets NO reply at all - not even "I did not
-        # hear you", which is itself an answer to nobody and is what derailed that call. Counted, never spoken.
-        _record_turn(sid, row, {"k": key, "spoken": "", "ms": 0, "chars": 0, "fixed": True, "noise": True})
-        yield from _silent(model)
+        # AN UTTERANCE WITH NO WORDS IS NOT A TURN (the owner, 2026-12-07, after client 27's call): the vendor's
+        # silence timeout ("..." = `user_turn_timeout`, 2026-12-08) and room noise arrive like speech. They get NO reply
+        # at all - not even "I did not hear you", which is itself an answer to nobody and derailed that call. Counted,
+        # never spoken; he waits for the client (`skip_turn`).
+        _record_turn(sid, row, {"k": key, "spoken": "", "ms": 0, "chars": 0, "fixed": True, "noise": True,
+                                **({"skipped": True} if offers_skip(body) else {})})
+        yield from _quiet(body, model)
         return
     if real:
         _enqueue(sid, key, text, agent, who, client_id)

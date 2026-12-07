@@ -177,11 +177,19 @@ def config(agent: str) -> dict:
                     "custom_llm": {"url": public_url() + LLM_PATH, "model_id": f"uallak-{agent}", "api_type": "chat_completions",
                                    "request_headers": {voice_session.HEADER: voice_session.llm_secret()}},
                     "tool_ids": [],
+                    # the vendor's own system tool, offered to OUR model in each request: a silent turn is skipped
+                    # (voice_session.offers_skip / _skip). Shape from their skip-turn page (2026-12-08), UNVERIFIED live.
+                    "built_in_tools": {voice_session.SKIP_TURN: {
+                        "type": "system", "name": voice_session.SKIP_TURN, "description": "",
+                        "params": {"system_tool_type": voice_session.SKIP_TURN}}},
                 },
             },
             "tts": tts,
-            # sent explicitly, so an agent that was created with the 2 s filler is switched off by the next setup run
-            "turn": {"soft_timeout_config": {"timeout_seconds": SOFT_TIMEOUT_SECONDS, "use_llm_generated_message": False}},
+            # sent explicitly, so an agent that was created with the 2 s filler is switched off by the next setup run.
+            # turn_timeout: how long the client may be silent before the vendor makes up a "..." turn (1-30 s by
+            # their docs). Set on purpose: a client thinking is not prompted, and a made-up turn is skipped anyway.
+            "turn": {"soft_timeout_config": {"timeout_seconds": SOFT_TIMEOUT_SECONDS, "use_llm_generated_message": False},
+                     "turn_timeout": voice_session.TURN_TIMEOUT_SECONDS},
             "conversation": {"max_duration_seconds": voice_session.MAX_SESSION_SECONDS},
         },
         "platform_settings": {

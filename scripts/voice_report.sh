@@ -36,6 +36,9 @@ print(f"  per minute, USD (the vendor's figure): {show(c.get('usd_per_minute_ven
 print(f"  per minute, USD (from the typed rate): {show(c.get('usd_per_minute_from_typed_rate'))}")
 print(f"  a spoken turn, our server ({c.get('turns')} turns): median {show(c.get('turn_seconds_median'), ' s')}, "
       f"longest {show(c.get('turn_seconds_max'), ' s')}, past the wait {c.get('turns_past_the_wait')}")
+print(f"  calls the vendor ended because OUR endpoint failed (paid for nothing): {c.get('failed_on_our_side')}, "
+      f"credits {show(c.get('failed_on_our_side_credits'))}")
+print(f"  how calls ended (vendor record): {', '.join(f'{k}: {v}' for k, v in (c.get('ended_by') or {}).items()) or '-'}")
 g = c.get("gap") or {}
 print("\nTHE GAP IN A CALL: the client finished speaking -> the agent's answer started")
 print(f"  BEFORE - never timed on the page. Our server's part alone, older calls ({g.get('before_server_only_turns')} turns): "

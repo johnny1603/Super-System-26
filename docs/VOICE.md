@@ -37,6 +37,33 @@ comments while the brain works; (3) after 25 s we answer the fixed line "still w
 chat", the brain keeps working and stores its answer in the chat; a new turn meanwhile gets a fixed line, never a
 second run.
 
+### The turn never blocks (2026-12-08, the owner's root cause)
+
+The vendor's own records of client 27's calls: `termination_reason: "custom_llm generation failed"`, error 1002
+`llm_error`. The turn that asked Uri to check Search Console positions ran that work INSIDE the turn, sent no words for
+6 s (`WAIT_SECONDS` was 6; stream comments are not counted on), and the vendor ended the call - and charged it (the
+69 s dead call: 505 of their units). One cause behind the minute-long waits, the zero-turn calls, "disconnect reason:
+error" and "voice not available".
+
+- **First words by `FIRST_WORDS_SECONDS` (2 s).** The answer, when it is ready by `WAIT_SECONDS` (1.6 s); else his
+  "I am looking into it" (his own line when it is written in time - started at `HOLD_AT_SECONDS`, waited for at most
+  `HOLD_GRACE_SECONDS` - else the fixed net). The work goes on outside the turn and the answer is SPOKEN when ready
+  (the owed answer + the page's `READY` nudge: the same path as before, now reached in 2 s instead of 6).
+  The vendor documents NO time limit for a custom model (custom-llm, llm-cascading, conversation-flow pages read
+  2026-12-08). The nearest figure, `cascade_timeout_seconds` (2-15 s, default 4), is documented for the backup
+  cascade - UNVERIFIED that it applies to a custom model. 2 s keeps well inside it either way.
+- **Silence is skipped, deliberately.** The "..." turns are the vendor's `user_turn_timeout`: on silence it makes a
+  user turn up (`turn.turn_timeout`, 1-30 s by their docs, default not stated; now set to `TURN_TIMEOUT_SECONDS` = 15).
+  Such a turn never reaches the agent and he stays silent with the vendor's documented system tool `skip_turn`
+  (`built_in_tools.skip_turn` in the template; the tool arrives in the request's `tools`; we answer one tool call).
+  UNVERIFIED live: the streamed shape of that call (their page shows the call, not the stream). Without the tool in
+  the request: the empty answer, as before. Run `bash scripts/voice_setup.sh all run` once so the agents get both settings.
+- **Paid for nothing is on the record.** Settling a call reads the vendor's `termination_reason` and `error`; a call
+  ended by our endpoint (`llm_error` / "custom_llm") carries `failed: "llm_error"` on its cost row - the activity
+  timeline shows it as "paid, nothing came of it" - and `scripts/voice_report.sh` counts them and their units.
+- **The model is `eleven_v4_turbo`** in production (the vendor's records), not `eleven_v3`: the read-aloud default
+  follows it (`voice_meter.DEFAULT_TTS_MODEL`); the streaming note below was written for v3 and is still unverified.
+
 ## Read aloud
 
 `POST /api/admin/operator/speak {message_id}`: the server reads the text of that stored message (the page never sends
@@ -52,7 +79,8 @@ The client pressed play and waited for the whole file. Three steps, cheapest fir
    2026-12-07; same text, same model, same characters). The page plays it as it arrives (MediaSource; a browser that
    cannot - iPhone Safari before 17.1 - gets the whole file as before). One making per text per instance: a second
    request meanwhile reads the same making. A stream the vendor refuses is asked once as a whole file.
-   NOT VERIFIED: that the model in use (`eleven_v3` unless `voice_tts_model` is set) can be streamed, and that the
+   NOT VERIFIED: that the model in use (`eleven_v4_turbo` unless `voice_tts_model` is set - production's model by the
+   vendor's records, 2026-12-08; this note assumed `eleven_v3` before) can be streamed, and that the
    streamed answer carries the `character-cost` header - their reference says neither. The report shows both
    (`asked whole after a refused stream`, `sent with a vendor charge figure`).
 2. **Kept per message - on the client's device.** The browser's cache (`uallak-voice-v1`), 30 days, emptied on

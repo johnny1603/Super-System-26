@@ -1019,5 +1019,79 @@ class HisOwnWords(unittest.TestCase):
             self.assertTrue(vs.holding_ok(fixed, []), fixed)            # the net itself never names a time
 
 
+class TheTurnNeverBlocks(Base):
+    """2026-12-08, the owner's root cause: the vendor ended calls with llm_error while a turn ran its work inside."""
+
+    def test_the_first_words_go_out_well_inside_the_vendors_limit(self):
+        self.assertLessEqual(vs.WAIT_SECONDS + vs.HOLD_GRACE_SECONDS, vs.FIRST_WORDS_SECONDS)
+        self.assertLess(vs.FIRST_WORDS_SECONDS, 4)                       # the nearest documented figure is 4 s
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.05)
+        self._patch(vs, "_holding_line", lambda *a: (_ for _ in ()).throw(RuntimeError("no model in a test")))
+        release = []
+
+        def slow():
+            while not release:
+                time.sleep(0.01)
+            return {"reply": "מצאתי: אתה במקום הראשון בשלושה ביטויים."}
+        self.reply = slow
+        started = self._open()
+        t0 = time.time()
+        said = self._said(self._call(started, "תבדוק איפה אני במקום הראשון בגוגל"))
+        took = time.time() - t0
+        self.assertIn(said, vs.LOOKING)
+        self.assertLess(took, vs.FIRST_WORDS_SECONDS + 0.5)
+        release.append(1)
+        job, t1 = vs._job(started["session"]), time.time()
+        while vs._busy(job) and time.time() - t1 < 5:
+            time.sleep(0.01)
+        # ...and the answer is spoken when it is ready, by the page's nudge
+        self.assertEqual(self._said(self._call(started, vs.READY, history=["תבדוק איפה אני במקום הראשון בגוגל"])),
+                         "מצאתי: אתה במקום הראשון בשלושה ביטויים.")
+
+    def _skip_call(self, started, text, tools):
+        body = {"model": "uallak-itzik", "stream": True, "elevenlabs_extra_body": {"token": started["token"]},
+                "messages": [{"role": "user", "content": text}], "tools": tools}
+        sid, row, _ = vs.authorize(vs.llm_secret(), body)
+        return list(vs.turn(sid, row, body))
+
+    def test_a_silent_turn_is_skipped_with_the_vendors_tool_when_offered(self):
+        started = self._open()
+        offered = [{"type": "function", "function": {"name": "skip_turn", "parameters": {"type": "object", "properties": {}}}}]
+        stream = self._skip_call(started, "...", offered)
+        data = [json.loads(line[6:]) for line in stream if line.startswith("data: {")]
+        calls = [c for d in data for c in d["choices"][0]["delta"].get("tool_calls") or []]
+        self.assertEqual([c["function"]["name"] for c in calls], ["skip_turn"])
+        self.assertEqual(self._said(stream), "")                          # nothing is spoken
+        self.assertEqual(data[-1]["choices"][0]["finish_reason"], "tool_calls")
+        self.assertEqual(self.asked, [])                                  # never reached the agent
+        self.assertTrue(self.store[vs.PREFIX + started["session"]]["turns"][-1].get("skipped"))
+        # not offered: the empty answer, no tool call of ours
+        plain = self._skip_call(started, "…", [])
+        self.assertFalse(any("tool_calls" in line for line in plain))
+        # a real turn is never skipped, even when the tool is offered
+        self.assertEqual(self._said(self._skip_call(started, "מה המצב?", offered)), vs.spoken(self.reply["reply"]))
+
+    def test_the_template_asks_for_the_skip_tool_and_a_set_silence_timeout(self):
+        turn = voice_agents.config("itzik")["conversation_config"]
+        self.assertEqual(turn["agent"]["prompt"]["built_in_tools"]["skip_turn"]["params"], {"system_tool_type": "skip_turn"})
+        self.assertTrue(1 <= turn["turn"]["turn_timeout"] <= 30)
+
+    def test_a_call_our_endpoint_killed_is_marked_paid_for_nothing(self):
+        failed = voice_meter._vendor_figures({"status": "done", "metadata": {
+            "cost": 505, "call_duration_secs": 69, "termination_reason": "custom_llm generation failed",
+            "error": {"code": 1002, "error_type": "llm_error"}}})
+        self.assertEqual(failed["failed"], "llm_error")
+        self.assertEqual(failed["vendor_error"], {"code": 1002, "type": "llm_error"})
+        ok = voice_meter._vendor_figures({"status": "done", "metadata": {"cost": 40, "termination_reason": "end_call tool was called."}})
+        self.assertNotIn("failed", ok)
+        src = _src("core", "voice_meter.py")
+        self.assertIn('"failed_reason"', src)                             # on the cost row the timeline reads
+        self.assertIn("failed_on_our_side", _src("scripts", "voice_report.sh"))
+
+    def test_the_read_aloud_default_is_the_production_model(self):
+        self.assertEqual(voice_meter.tts_model(), "eleven_v4_turbo")
+        self.assertNotIn("eleven_v3", _src("core", "voice_meter.py"))
+
+
 if __name__ == "__main__":
     unittest.main()

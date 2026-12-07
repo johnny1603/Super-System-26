@@ -1696,3 +1696,19 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   never approximated. **An article's media is embedded in the text** (`article_media.embed`).
   (4) **A fault anywhere reaches the operator** (`technical_escalation.fault`, wired at `agent_base.agent_alert`,
   `client_state` and the request middleware) - deduped and capped; do not add a second path.
+- **The client's activity tab (2026-12-08, `core/client_timeline.py`)**: the Control Room client view is tabbed
+  (overview / activity / organic / paid / social+media / branding / costs; nothing that was on the page was removed - a
+  test checks every panel id once). `client_timeline.build(client_id, days, subject)` is ONE read-only timeline from the
+  existing records (client_activity, agent_actions, work_requests + Itzik's queue, control-room alerts, the Social
+  queue, client_costs) - never a new store. Every activity type has plain Hebrew words in `ACTIVITY` (a test scans the
+  code for logged types: a new one needs its words). Approvals, escalations and alerts carry a state and how long they
+  took; "needs attention" = open too long, failed, or waiting on the owner. Spend worth noticing = admin setting
+  `activity_spend_notice_usd` (default 0.5) or a failed paid call. Route `GET /api/admin/control-room/{id}/timeline`
+  (admin only). Each subject tab shows its own history in place. `tests/test_client_timeline.py`.
+- **A voice turn never blocks (2026-12-08, docs/VOICE.md §The turn never blocks)**: the vendor ended calls with
+  `custom_llm generation failed` (llm_error) while a turn ran work inside it for 6 s. The first words now go out by
+  `voice_session.FIRST_WORDS_SECONDS` (2 s): the answer or "I am looking into it", the work continues outside the turn
+  and is spoken when ready. Silence turns ("...", the vendor's `user_turn_timeout`) are skipped with the vendor's
+  `skip_turn` tool when the request offers it; `turn_timeout` is set (15 s). A call killed by our endpoint is marked
+  `failed` on its cost row and counted in `scripts/voice_report.sh`. Read-aloud default model `eleven_v4_turbo`.
+  Never put slow work back inside a turn.

@@ -40,6 +40,7 @@ LOG = "voice_log"                 # app_settings: {"conversations": [...], "read
 KEEP = 400
 SPEAK_MAX_CHARS = 2500
 TTS_MODEL_SETTING = "voice_tts_model"
+DEFAULT_TTS_MODEL = "eleven_v4_turbo"
 RATE_SETTING = "voice_usd_per_credit"
 CACHE_MAX = 64
 SETTLE_TRIES = 6
@@ -155,7 +156,25 @@ def _vendor_figures(details: dict) -> dict:
         out["credits"] = meta["cost"]
     if isinstance(meta.get("cost_fiat"), (int, float)):
         out["usd"] = meta["cost_fiat"]
+    # WHY THE CALL ENDED (2026-12-08): the owner read client 27's records - six of ten calls ended
+    # termination_reason "custom_llm generation failed", error {code 1002, error_type "llm_error"}: OUR endpoint did
+    # not answer in time, and the call was charged anyway. Read wherever the record carries it (metadata or top level).
+    reason = meta.get("termination_reason") or details.get("termination_reason")
+    error = meta.get("error") if isinstance(meta.get("error"), dict) else details.get("error")
+    if isinstance(reason, str) and reason:
+        out["termination_reason"] = reason[:200]
+    if isinstance(error, dict) and (error.get("error_type") or error.get("code") is not None):
+        out["vendor_error"] = {"code": error.get("code"), "type": str(error.get("error_type") or "")[:60]}
+    if failed_on_our_side(out):
+        out["failed"] = "llm_error"
     return out
+
+
+def failed_on_our_side(figures: dict) -> bool:
+    """A call that ended because OUR custom LLM failed: paid for, and nothing came of it."""
+    error = figures.get("vendor_error") or {}
+    reason = str(figures.get("termination_reason") or "").lower()
+    return error.get("type") == "llm_error" or "custom_llm" in reason or "generation failed" in reason
 
 
 def settle() -> int:
@@ -187,7 +206,11 @@ def settle() -> int:
             usd = round(float(entry["credits"]) * usd_per_credit(), 6)
         _record_cost("voice_conversation", entry.get("client_id"), usd,
                      {"seconds": entry.get("seconds"), "vendor_seconds": entry.get("vendor_seconds"),
-                      "credits": entry.get("credits"), "agent": entry.get("agent")})
+                      "credits": entry.get("credits"), "agent": entry.get("agent"),
+                      # paid for nothing: the owner's activity timeline and voice report show it by name
+                      **({"failed": entry["failed"], "failed_reason": entry.get("termination_reason") or "llm_error",
+                          "vendor_error": entry.get("vendor_error")} if entry.get("failed") else {}),
+                      **({"termination_reason": entry["termination_reason"]} if entry.get("termination_reason") else {})})
         done += 1
     try:
         _write(log)
@@ -199,7 +222,8 @@ def settle() -> int:
 # ─── Read aloud ──────────────────────────────────────────────────────────────
 
 def tts_model() -> str:
-    return str(_setting(TTS_MODEL_SETTING, "") or "").strip() or "eleven_v3"
+    # the production model (the owner read it on the vendor's records, 2026-12-08); v3 was assumed here before
+    return str(_setting(TTS_MODEL_SETTING, "") or "").strip() or DEFAULT_TTS_MODEL
 
 
 def speak(agent: str, text: str, client_id=None) -> bytes:
@@ -480,6 +504,12 @@ def report() -> dict:
                                          if usd_rows and minutes(usd_rows) else None),
         "usd_per_minute_from_typed_rate": (round(credits * rate / minutes(measured), 4)
                                            if rate and has_credits and minutes(measured) else None),
+        # paid for nothing: calls the vendor ended because OUR endpoint failed (2026-12-08)
+        "failed_on_our_side": sum(1 for c in convs if c.get("failed")),
+        "failed_on_our_side_credits": (round(sum(float(c.get("credits") or 0) for c in convs if c.get("failed")), 2)
+                                       if any(c.get("failed") and c.get("credits") is not None for c in convs) else None),
+        "ended_by": {r: sum(1 for c in convs if c.get("termination_reason") == r)
+                     for r in sorted({c.get("termination_reason") for c in convs if c.get("termination_reason")})},
         "turns": len(ms), "turn_seconds_median": round(_median(ms) / 1000.0, 2) if ms else None,
         "turn_seconds_max": round(max(ms) / 1000.0, 2) if ms else None,
         "turns_past_the_wait": sum(int(c.get("late_turns") or 0) for c in convs),
