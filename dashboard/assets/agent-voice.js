@@ -75,7 +75,9 @@
       session.state = s; mark(session, s);
       if (s === 'thinking') session.thinkingAt = Date.now();
     }
-    session.opts.onState(s, s === 'thinking' ? { since: session.thinkingAt, alive: session.alive } : null);
+    // The page's drawing can NEVER end a call: an error in it used to escape into start() and close a working line
+    try { session.opts.onState(s, s === 'thinking' ? { since: session.thinkingAt, alive: session.alive } : null); }
+    catch (e) { mark(session, 'draw_failed'); }
   }
 
   // ONE connection of the call (a "leg"). The first carries the greeting; a reconnection carries none.
@@ -104,7 +106,7 @@
             session.gaps.push(Math.round(performance.now() - session.userAt)); session.userAt = 0;    // the first thing he said
           }
         }
-        session.opts.onMessage(user ? 'user' : 'agent', m.message);
+        try { session.opts.onMessage(user ? 'user' : 'agent', m.message); } catch (e) { mark(session, 'draw_failed'); }
         show(session);
       },
       onModeChange: function (m) {
@@ -193,19 +195,32 @@
       ready: '', bridges: [], asker: null, greeting: '', hushed: false, hushedGreeting: false,
       marks: [], state: '', speaking: false, waiting: false, alive: 'working', thinkingAt: 0, saidAt: 0, heardBack: false };
     live = session;
+    var stage = 'start';
     try {
       var d = await post('/start', { persona: opts.persona });
+      stage = 'sdk';
       session.id = d.session; session.ready = d.ready || ''; session.bridges = d.bridges || [];
       session.greeting = d.first_message || d.greeting || '';
       session.canResume = !!d.greeting;         // a line that greets by itself would greet again: it is not reconnected
       await loadSdk();
       session.timer = setTimeout(function () { finish(session, ''); }, (d.max_seconds || 900) * 1000);
       busy(1); session.counted = true;
+      stage = 'connect';
       await connect(session, d, d.greeting || '');
+      stage = 'call';
       if (session.ready) session.asker = setInterval(function () { ask(session); }, 1000);
     } catch (e) {
       var mic = e && /NotAllowed|Permission|denied/i.test(String(e.name || '') + String(e.message || ''));
-      await finish(session, mic ? 'mic' : String((e && e.message) || 'ERR_VOICE'));
+      var code = mic ? 'mic' : String((e && e.message) || 'ERR_VOICE');
+      // WHAT FAILED, never a word of the conversation: the stage and the error's own code / class, so it is fixed
+      // instead of guessed. The server keeps it (voice_trace.sh shows it) and hands it to the engineer.
+      if (!mic) {
+        try {
+          await post('/failed', { session: session.id, persona: opts.persona, stage: stage,
+                                  code: String((e && e.name && e.name !== 'Error' ? e.name + ': ' : '') + code).slice(0, 160) });
+        } catch (x) { /* the notice still says it plainly */ }
+      }
+      await finish(session, /^ERR_VOICE_(DAILY_CAP|NOT_NOW)$/.test(code) || mic ? code : 'ERR_VOICE_FAILED');
     }
   }
 

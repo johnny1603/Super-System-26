@@ -78,6 +78,12 @@ else:
     for line in c.get("not_measurable_from_here") or []:
         print(" -", line)
     print(" -", c.get("two_clocks"))
+fails = d.get("failed_to_start") or []
+print("\nCalls that did NOT start (the page's own report; stage: start=our server, sdk=the voice library, connect=the vendor line, call=after connecting):")
+for f in fails:
+    print(f"  {f.get('at')}  client {f.get('client_id')}  {f.get('persona')}  stage {f.get('stage')}  {f.get('code')}")
+if not fails:
+    print("  none recorded")
 print("\nRecent calls:")
 for r in d.get("recent") or []:
     print(f"  {r.get('session')}  client {r.get('client_id')}  {r.get('agent')}  {r.get('started_at')}  {r.get('seconds')} s")

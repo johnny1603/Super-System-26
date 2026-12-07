@@ -209,6 +209,67 @@ def compose_music(api_key: str, prompt: str, length_ms: int, instrumental: bool 
     return response.content, charged
 
 
+def _charged(response):
+    try:
+        raw = response.headers.get("character-cost")
+        return float(raw) if raw not in (None, "") else None
+    except Exception:
+        return None
+
+
+SOUND_MIN_SECONDS, SOUND_MAX_SECONDS = 0.5, 30.0
+
+
+def sound_effect(api_key: str, text: str, seconds=None, loop: bool = False, model_id: str = "") -> tuple:
+    """(MP3 bytes, charge or None). Their documented POST /v1/sound-generation (read 2026-12-07): `text`,
+    `duration_seconds` 0.5-30 (unset = guessed from the text), `loop`, `prompt_influence`, `model_id`
+    (eleven_text_to_sound_v2 default / _v3); mp3_44100_128 by default. The reference names no charge header: read
+    when present, else NOT measured. NEVER RUN LIVE."""
+    body = {"text": text, "loop": bool(loop)}
+    if seconds is not None:
+        body["duration_seconds"] = max(SOUND_MIN_SECONDS, min(SOUND_MAX_SECONDS, float(seconds)))
+    if model_id:
+        body["model_id"] = model_id
+    response = httpx.post(f"{API_BASE}/v1/sound-generation", headers={**_headers(api_key), "Content-Type": "application/json"},
+                          json=body, timeout=TIMEOUT)
+    if response.status_code != 200:
+        raise _error(response, "sound_effect")
+    return response.content, _charged(response)
+
+
+def design_voice(api_key: str, description: str, text: str = "") -> dict:
+    """A NEW voice from a description in words. Their documented POST /v1/text-to-voice/design (read 2026-12-07):
+    `voice_description` (required), `text` 100-1000 characters or `auto_generate_text`; the answer is
+    {"previews": [{"generated_voice_id", "audio_base_64", "media_type", "duration_secs", "language"}], "text"}.
+    Nothing is saved by this call (see save_designed_voice). NEVER RUN LIVE."""
+    body = {"voice_description": description}
+    if text and 100 <= len(text) <= 1000:
+        body["text"] = text
+    else:
+        body["auto_generate_text"] = True
+    response = httpx.post(f"{API_BASE}/v1/text-to-voice/design", headers={**_headers(api_key), "Content-Type": "application/json"},
+                          json=body, timeout=TIMEOUT)
+    if response.status_code != 200:
+        raise _error(response, "design_voice")
+    return response.json() or {}
+
+
+def save_designed_voice(api_key: str, name: str, description: str, generated_voice_id: str, labels: dict = None) -> str:
+    """The chosen preview becomes a saved voice: their documented POST /v1/text-to-voice (read 2026-12-07) with
+    `voice_name`, `voice_description`, `generated_voice_id`, optional `labels`; the answer carries `voice_id`."""
+    body = {"voice_name": name, "voice_description": description, "generated_voice_id": generated_voice_id}
+    if labels:
+        body["labels"] = labels
+    response = httpx.post(f"{API_BASE}/v1/text-to-voice", headers={**_headers(api_key), "Content-Type": "application/json"},
+                          json=body, timeout=TIMEOUT)
+    if response.status_code != 200:
+        raise _error(response, "save_designed_voice")
+    voice_id = str((response.json() or {}).get("voice_id") or "")
+    if not voice_id:
+        raise ElevenLabsError(response.status_code, "no_voice_id", "save_designed_voice")
+    return voice_id
+
+
 def speech_stream(api_key: str, voice_id: str, text: str, model_id: str, info: dict = None):
     """The same speech, AS IT IS MADE: yields the audio in the pieces the vendor sends (their documented
     POST /v1/text-to-speech/{voice_id}/stream, read 2026-12-07: same `text` and `model_id`, mp3 by default), so the

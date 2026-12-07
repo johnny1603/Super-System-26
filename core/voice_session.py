@@ -65,7 +65,7 @@ HOLD_GRACE_SECONDS = 1.0          # how long past WAIT_SECONDS a line that is al
 HOLD_MAX_CHARS = 160
 TRACES_KEPT = 60                  # turns of ONE call whose full timing is kept (core/voice_trace)
 MARKS_KEPT = 600                  # the page's own time marks of ONE call
-MARK_EVENTS = ("user", "agent", "speaking", "listening", "thinking", "nudge", "drop", "resume", "asked")
+MARK_EVENTS = ("user", "agent", "speaking", "listening", "thinking", "nudge", "drop", "resume", "asked", "draw_failed")
 HOLD_SYSTEM = """You write ONE short spoken line for {name}, in the middle of a live voice call with a client.
 The client just asked something that takes time to check. {name} tells them, out loud, that they are looking into it
 and will come back with the answer - nothing else.
@@ -311,6 +311,51 @@ def pending(sid: str, who: str) -> dict:
     if row.get("owed"):
         return {"state": "ready"}
     return {"state": "working" if row.get("late") and not row.get("ended_at") else "none"}
+
+
+FAILURES_KEY = "voice_log_failures"    # app_settings: the last calls that did not start, and where (numbers + codes)
+FAILURES_KEPT = 40
+FAILED_STAGES = ("start", "sdk", "connect", "call")
+
+
+def note_failure(client_id, persona: str, sid: str, stage: str, code: str) -> dict:
+    """A call that did not start, as the PAGE saw it: which stage (our /start, loading the voice library, the vendor
+    connection, the call), the error's code. Kept for the owner (scripts/voice_trace.sh) and handed to the engineer
+    (core/technical_escalation) - the client is told plainly that it failed and who has it. Never raises."""
+    stage = stage if stage in FAILED_STAGES else "start"
+    code = re.sub(r"[^A-Za-z0-9_ :./()'-]", "", str(code or ""))[:160] or "unknown"
+    entry = {"at": _now().isoformat(), "client_id": client_id, "persona": str(persona or "")[:20], "stage": stage,
+             "code": code, "session": re.sub(r"[^0-9a-f]", "", str(sid or ""))[:32]}
+    try:
+        from core import work_requests
+        kept = work_requests._read(FAILURES_KEY) or []
+        kept = (kept if isinstance(kept, list) else []) + [entry]
+        work_requests._write(FAILURES_KEY, kept[-FAILURES_KEPT:])
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] the failure was not kept ({type(e).__name__})")
+    print(f"[{SERVICE_NAME}] client {client_id}: a voice call did not start - stage {stage}, {code}")
+    escalated = False
+    try:
+        from core import technical_escalation
+        record = technical_escalation.report(
+            "johnny", client_id,
+            f"A client's VOICE CALL did not start. Client {client_id}, {entry['persona']} chat, stage {stage}: {code}. "
+            f"Stages: start = our /api/client/voice/start answered with an error; sdk = the page could not load "
+            f"/assets/vendor/voice-sdk.iife.js; connect = the vendor connection (signed address) failed; call = it "
+            f"failed after connecting. Find why and fix it; the recent failures are in app_settings {FAILURES_KEY}.")
+        escalated = record.get("status") not in ("failed", "refused")
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] the failure was not passed on ({type(e).__name__})")
+    return {"kept": True, "escalated": escalated}
+
+
+def failures(client_id=None) -> list:
+    try:
+        from core import work_requests
+        kept = work_requests._read(FAILURES_KEY) or []
+        return [f for f in kept if isinstance(f, dict) and (client_id is None or f.get("client_id") == client_id)][-15:]
+    except Exception:
+        return []
 
 
 def note_marks(sid: str, who: str, marks) -> int:

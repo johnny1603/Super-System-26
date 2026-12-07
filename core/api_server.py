@@ -9282,6 +9282,22 @@ def client_voice_pending(req: ClientVoiceCallRequest, request: Request):
     except voice_session.VoiceError as e:
         raise _voice_error(e)
 
+class ClientVoiceFailedRequest(BaseModel):
+    session: str = ""
+    persona: str = "general"
+    stage: str = ""           # start | sdk | connect | call - where the page saw it fail
+    code: str = ""            # the error's own code / class, never a word of the conversation
+
+@app.post("/api/client/voice/failed")
+def client_voice_failed(req: ClientVoiceFailedRequest, request: Request):
+    # A call that did not start: kept for the owner and handed to the engineer (core/voice_session.note_failure).
+    # The client is told plainly on the page; nothing here is a refusal.
+    client_id = _require_session(request)
+    if _admin_view_client(request) is not None:
+        return {"success": True, "data": {"kept": False}}
+    from core import voice_session
+    return {"success": True, "data": voice_session.note_failure(client_id, req.persona, req.session, req.stage, req.code)}
+
 @app.post("/api/client/voice/end")
 def client_voice_end(req: VoiceEndRequest, request: Request):
     client_id = _require_session(request)

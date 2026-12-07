@@ -24,9 +24,11 @@ a favourite; he is never asked to organise anything.
 THE PACKAGE limits how much NEW production a client gets, never how often he reuses what he has: a reuse is free and
 never counted.
 
-NOT BUILT (said, not hidden): nothing generates a sound effect yet - the sound shelf fills when something does, and a
-file the client gives Lior is not put on it automatically. A NEW character voice is not designed here: a voice item
-is words read in one of our existing voices. NEVER RUN LIVE.
+SOUNDS (core/production_house.sound): a sound effect or a bed from a description, up to 30 seconds, looping when
+asked - checked against the shelf first like music.
+A CHARACTER'S VOICE (core/production_house.character_voice): a NEW voice designed from a description of the character,
+saved on our account and put on the voice shelf with its sample; from then on that character speaks in THAT voice
+(`find_character`) - the same identity rule as the face's Element. A new design only on `new: true`. NEVER RUN LIVE.
 """
 import re
 import secrets
@@ -92,7 +94,8 @@ def get(client_id: int, item_id: str) -> dict:
 
 
 def add(client_id: int, shelf: str, file_id: str, brief: str = "", *, seconds=None, mime: str = "audio/mpeg",
-        name: str = "", made_for: str = "", voice_id: str = "", text: str = "", link: str = "") -> dict:
+        name: str = "", made_for: str = "", voice_id: str = "", text: str = "", link: str = "",
+        character: str = "", loop: bool = False) -> dict:
     """A new piece, on its shelf, named in plain language. Never raises (a piece that was made is never lost for a
     library write): {} when it was not written."""
     try:
@@ -102,7 +105,8 @@ def add(client_id: int, shelf: str, file_id: str, brief: str = "", *, seconds=No
                 "name": _plain_name(shelf, name, made_for, brief or text),
                 "made_for": " ".join(str(made_for or brief or "").split())[:MADE_FOR_MAX],
                 "brief": " ".join(str(brief or "").split())[:600], "text": str(text or "")[:2500],
-                "voice_id": str(voice_id or ""), "seconds": int(seconds) if isinstance(seconds, (int, float)) else None,
+                "voice_id": str(voice_id or ""), "character": " ".join(str(character or "").split())[:80],
+                "loop": bool(loop), "seconds": round(float(seconds), 1) if isinstance(seconds, (int, float)) else None,
                 "format": "MP3" if mime == "audio/mpeg" else (mime.split("/")[-1].upper() if mime else ""),
                 "mime": mime, "created_at": _now(), "favourite": False, "uses": 0}
         stored = _read(client_id)
@@ -125,7 +129,7 @@ def find(client_id: int, shelf: str, brief: str = "", *, seconds=None, text: str
             if shelf == "voice":
                 if text and _same_words(item.get("text"), text) and (not voice_id or item.get("voice_id") == voice_id):
                     found.append((1.0, item))
-            elif shelf == "music":
+            elif shelf in ("music", "sound"):
                 score = overlap(item.get("brief"), brief)
                 long_enough = not seconds or not item.get("seconds") or item["seconds"] >= seconds * MUSIC_MIN_SHARE
                 if score >= MUSIC_MATCH and long_enough:
@@ -135,6 +139,34 @@ def find(client_id: int, shelf: str, brief: str = "", *, seconds=None, text: str
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: library not read ({type(e).__name__})")
         return {}
+
+
+def _who(name: str) -> str:
+    return " ".join(str(name or "").split()).casefold()
+
+
+def find_character(client_id: int, character: str) -> dict:
+    """The voice this character already has - ITS identity, like a face's Element: once designed, always reused.
+    {} = none yet. Never raises."""
+    try:
+        who = _who(character)
+        if not who:
+            return {}
+        found = [i for i in _read(client_id) if i.get("shelf") == "voice" and i.get("voice_id")
+                 and _who(i.get("character")) == who and i.get("designed")]
+        found.sort(key=lambda i: (not i.get("favourite"), i.get("created_at") or ""))
+        return found[0] if found else {}
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: library not read ({type(e).__name__})")
+        return {}
+
+
+def mark_designed(client_id: int, item_id: str):
+    stored = _read(client_id)
+    for item in stored:
+        if item.get("id") == item_id:
+            item["designed"] = True
+    _write(client_id, stored)
 
 
 def used(client_id: int, item_id: str) -> dict:
@@ -189,7 +221,8 @@ def favourite(client_id: int, item_id: str, on: bool) -> dict:
     return public(item)
 
 
-PUBLIC = ("id", "shelf", "file_id", "name", "made_for", "seconds", "format", "created_at", "favourite", "uses")
+PUBLIC = ("id", "shelf", "file_id", "name", "made_for", "seconds", "format", "created_at", "favourite", "uses",
+          "character", "loop")
 
 
 def public(item: dict) -> dict:
@@ -214,6 +247,7 @@ def prompt_block(client_id: int) -> dict:
     for item in items(client_id)[:60]:
         if item.get("shelf") in out:
             out[item["shelf"]].append({"library_id": item["id"], "name": item.get("name"),
+                                       "character": item.get("character") or None,
                                        "made_for": item.get("made_for"), "seconds": item.get("seconds"),
                                        "favourite": bool(item.get("favourite")), "uses": item.get("uses") or 0})
     return out
@@ -221,7 +255,8 @@ def prompt_block(client_id: int) -> dict:
 
 RULE = """
 THE CLIENT'S MEDIA LIBRARY ('media_library': music, voice, sound - 2026-12-07). The point is reuse. Before you make
-music or a voice, look there: when something fits what is asked, USE IT (pass its library_id in the request) and say
+music, a sound or a voice, look there. A CHARACTER HAS ONE VOICE: when a character on the voice shelf already has
+one, it always speaks in it; a character without one gets a voice designed for it once, from how you describe it. when something fits what is asked, USE IT (pass its library_id in the request) and say
 so plainly ("I used the track we made for the launch video, so your videos keep one sound"). Make a new one only when
 nothing fits or the client asks for something new (then pass new: true). Every new piece is put on the shelf for you,
 named in plain words - never ask the client to save, name or organise anything; he may rename an item or mark a

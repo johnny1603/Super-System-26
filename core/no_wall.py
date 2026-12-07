@@ -19,8 +19,8 @@ sorted and will come back here with the answer (SORTING, fixed, five languages) 
   4. an answer still owed after OWED_DAYS is told to the owner once (`sweep`, inside Itzik's own sweep).
 
 A VAGUE "I CAN'T DO THAT FROM HERE" IS THE WORST OF ALL (`vague`): when the model wrote one without marking a gap
-or a refusal, code treats the turn as a gap - drops those sentences and escalates. The patterns are Hebrew and
-English (the languages the client conversations are in); a sentence they miss is still covered by the prompt.
+or a refusal, code treats the turn as a gap - drops those sentences and escalates. The patterns cover all five client
+languages (he, en, fr, ar, ru); a phrasing they miss is still covered by the prompt.
 NEVER RUN LIVE.
 """
 import re
@@ -77,6 +77,19 @@ VAGUE = re.compile("|".join((
     r"\bI (don't|do not) have (access|a way)\b",
     r"\b(check|look (it )?up|look at)\b[^.!?\n]{0,30}\byourself\b",
     r"\b(refer|point) you to the (report|document|file)\b",
+    # French
+    r"\b(je ne peux pas|je ne pourrai pas|je ne suis pas en mesure de|impossible pour moi de)\b[^.!?\n]{0,60}"
+    r"(d'ici|d’ici|pour l'instant|pour l’instant|pour le moment|encore|de mon côté)",
+    r"\bje n[’']ai pas (accès|de moyen|la possibilité)\b",
+    r"\b(vérifiez|consultez|regardez)\b[^.!?\n]{0,30}\b(vous-même|par vous-même|le rapport|le document|le fichier)\b",
+    # Arabic
+    r"(لا أستطيع|لا يمكنني|لا أقدر على|ليس بإمكاني|لا أتمكن من)[^.!؟?\n]{0,60}(من هنا|بعد|حاليًا|حاليا|الآن|من جهتي)",
+    r"ليس\s+لدي\s+(وصول|طريقة|إمكانية|صلاحية)",
+    r"(تحققوا|تحقق|راجعوا|راجع|انظروا|اطلعوا)[^.!؟?\n]{0,30}(بأنفسكم|بنفسك|في التقرير|في الملف|في المستند)",
+    # Russian
+    r"(не могу|не смогу|не в состоянии|нет возможности)[^.!?\n]{0,60}(отсюда|пока|сейчас|на данный момент|с моей стороны)",
+    r"у\s+меня\s+нет\s+(доступа|возможности|способа)",
+    r"(проверьте|посмотрите|загляните)[^.!?\n]{0,30}(сами|самостоятельно|в отч[её]те|в документе|в файле)",
 )), re.IGNORECASE)
 
 
@@ -93,7 +106,7 @@ def vague(text: str) -> bool:
 
 
 def _sentences(text: str) -> list:
-    return [p for p in re.split(r"(?<=[.!?…])\s+|\n+", text or "") if p.strip()]
+    return [p for p in re.split(r"(?<=[.!?…؟])\s+|\n+", text or "") if p.strip()]
 
 
 def without_walls(text: str) -> str:

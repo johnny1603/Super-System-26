@@ -113,6 +113,58 @@ class Production(Store):
         self.assertEqual(summary["library_name"], "launch video")
 
 
+class SoundsAndCharacters(Store):
+    def setUp(self):
+        super().setUp()
+        import base64
+        from core import elevenlabs_service
+        self.el, self.calls = elevenlabs_service, []
+        self.saved_p = (elevenlabs_service.sound_effect, elevenlabs_service.design_voice,
+                        elevenlabs_service.save_designed_voice, elevenlabs_service.speech, production_house.media_key,
+                        production_house._save_audio, production_house._meter)
+        elevenlabs_service.sound_effect = lambda *a: self.calls.append(("sound",) + a) or (b"s" * 50, None)
+        elevenlabs_service.design_voice = lambda *a: self.calls.append(("design",) + a) or {
+            "previews": [{"generated_voice_id": "g1", "audio_base_64": base64.b64encode(b"v" * 40).decode(),
+                          "duration_secs": 6.5}], "text": "sample"}
+        elevenlabs_service.save_designed_voice = lambda *a, **k: self.calls.append(("save",) + a) or "VOICE-1"
+        elevenlabs_service.speech = lambda key, voice_id, text, model: self.calls.append(("speech", voice_id)) or (b"n", None)
+        production_house.media_key = lambda: "k"
+        production_house._save_audio = lambda cid, folder, name, content: {"id": f"{folder}-{len(self.calls)}", "webViewLink": "L"}
+        production_house._meter = lambda *a: None
+
+    def tearDown(self):
+        super().tearDown()
+        (self.el.sound_effect, self.el.design_voice, self.el.save_designed_voice, self.el.speech,
+         production_house.media_key, production_house._save_audio, production_house._meter) = self.saved_p
+
+    def test_sounds_fill_the_shelf_and_are_reused(self):
+        first = production_house.sound(27, {"brief": "soft door chime bright shop entrance", "seconds": 3})
+        self.assertEqual(first["kind"], "sound")
+        self.assertEqual(audio_library.view(27)["shelves"]["sound"][0]["file_id"], first["file_id"])
+        again = production_house.sound(27, {"brief": "bright soft shop entrance door chime"})
+        self.assertTrue(again["reused"])
+        self.assertEqual(sum(1 for c in self.calls if c[0] == "sound"), 1)
+        production_house.sound(27, {"brief": "x", "seconds": 99})
+        self.assertEqual(self.calls[-1][3], 30.0)                                 # the vendor's 30-second ceiling
+
+    def test_a_character_gets_one_voice_and_keeps_it(self):
+        made = production_house.character_voice(27, {"character": "Dana", "description": "warm woman in her forties"})
+        self.assertEqual((made["voice_id"], made["reused"]), ("VOICE-1", False))
+        self.assertEqual(sum(1 for c in self.calls if c[0] == "design"), 1)
+        again = production_house.character_voice(27, {"character": " dana ", "description": "anything"})
+        self.assertTrue(again["reused"])
+        self.assertEqual(again["voice_id"], "VOICE-1")
+        self.assertEqual(sum(1 for c in self.calls if c[0] == "design"), 1)       # never designed twice
+        line = production_house.voice(27, {"text": "Welcome to the shop", "character": "Dana"})
+        self.assertTrue(line["success"])
+        self.assertEqual(self.calls[-1], ("speech", "VOICE-1"))                    # read in HER voice
+        self.assertEqual(production_house.voice(27, {"text": "hi", "character": "Noa"})["status"],
+                         "character_has_no_voice")
+        self.assertEqual(production_house.character_voice(28, {"character": "Dana"})["status"], "no_description")
+        shelf = audio_library.view(27)["shelves"]["voice"]
+        self.assertTrue(any(i["character"] == "Dana" for i in shelf))
+
+
 class Wiring(unittest.TestCase):
     def test_routes_parity_and_admin_view(self):
         api = _read("core", "api_server.py")

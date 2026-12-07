@@ -182,10 +182,13 @@ def _picked(client_id, params: dict, shelf: str, kind: str) -> dict:
         return _fail("not_in_library", f"no {shelf} item {wanted} in this client's library")
     if params.get("new") is True:
         return {}
+    voice_id = str(params.get("voice_id") or "").strip()
+    if shelf == "voice" and not voice_id and params.get("character"):
+        voice_id = str(audio_library.find_character(int(client_id), str(params["character"])).get("voice_id") or "")
     item = (audio_library.find(int(client_id), "voice", text=" ".join(str(params.get("text") or "").split()),
-                               voice_id=str(params.get("voice_id") or _setting(VOICE_SETTING, "") or "").strip())
+                               voice_id=voice_id or str(_setting(VOICE_SETTING, "") or "").strip())
             if shelf == "voice" else
-            audio_library.find(int(client_id), "music", str(params.get("brief") or ""), seconds=params.get("seconds")))
+            audio_library.find(int(client_id), shelf, str(params.get("brief") or ""), seconds=params.get("seconds")))
     if not item:
         return {}
     audio_library.used(int(client_id), item["id"])
@@ -227,6 +230,98 @@ def music(client_id, params: dict) -> dict:
             "reused": False, "library_id": item.get("id"), "library_name": item.get("name")}
 
 
+SOUND_MODEL_SETTING = "media_sound_model"          # admin setting; unset = the vendor's default
+DESIGN_SAMPLE_MIN, DESIGN_SAMPLE_MAX = 100, 1000    # the vendor's documented preview text range (read 2026-12-07)
+
+
+def sound(client_id, params: dict) -> dict:
+    """A sound effect or a bed from a description (up to 30 s, `loop` for a bed that repeats smoothly). The shelf
+    first, like music; every new one goes on it."""
+    from core import elevenlabs_service
+    prompt = " ".join(str(params.get("brief") or "").split())[:1000]
+    if not prompt and not params.get("library_id"):
+        return _fail("no_brief", "describe the sound: what is heard, how long, whether it loops")
+    picked = _picked(client_id, params, "sound", "sound")
+    if picked:
+        return picked
+    key = media_key()
+    if not key:
+        return _fail("media_key_not_set", f"{MEDIA_KEY_ENV} is not set: bash scripts/set_elevenlabs_media_key.sh")
+    seconds = params.get("seconds")
+    try:
+        seconds = None if seconds in (None, "") else max(elevenlabs_service.SOUND_MIN_SECONDS,
+                                                         min(elevenlabs_service.SOUND_MAX_SECONDS, float(seconds)))
+    except (TypeError, ValueError):
+        seconds = None
+    loop = params.get("loop") is True
+    try:
+        audio, charged = elevenlabs_service.sound_effect(key, prompt, seconds, loop,
+                                                         str(_setting(SOUND_MODEL_SETTING, "") or ""))
+    except elevenlabs_service.ElevenLabsError as e:
+        return _fail("vendor_refused", f"{e.status} {e.code}".strip())
+    _meter("media_sound", client_id, charged, {"seconds": seconds, "loop": loop, "agent": "lior"})
+    saved = _save_audio(client_id, "sound", f"sound-{_stamp()}.mp3", audio)
+    from core import audio_library
+    item = audio_library.add(int(client_id), "sound", saved.get("id"), prompt, seconds=seconds, loop=loop,
+                             name=str(params.get("name") or ""), made_for=str(params.get("made_for") or ""),
+                             link=saved.get("webViewLink", ""))
+    return {"success": True, "kind": "sound", "file_id": saved.get("id"), "link": saved.get("webViewLink", ""),
+            "seconds": seconds, "price_measured": charged is not None,
+            "reused": False, "library_id": item.get("id"), "library_name": item.get("name")}
+
+
+def character_voice(client_id, params: dict) -> dict:
+    """A character's OWN voice. The character already has one on the shelf -> that one (its identity; nothing is
+    designed). Otherwise a new voice is designed from `description`, the first preview is saved on our account, its
+    sample goes on the voice shelf with the voice id, and every later line of this character is read in it."""
+    import base64
+    from core import audio_library, elevenlabs_service
+    character = " ".join(str(params.get("character") or "").split())[:80]
+    if not character:
+        return _fail("no_character", "name the character whose voice this is")
+    if params.get("new") is not True:
+        have = audio_library.find_character(int(client_id), character)
+        if have:
+            audio_library.used(int(client_id), have["id"])
+            return {**audio_library.reused(have, "character_voice"), "voice_id": have.get("voice_id"),
+                    "character": character}
+    description = " ".join(str(params.get("description") or "").split())[:1000]
+    if not description:
+        return _fail("no_description", "describe how the character sounds: age, gender, accent, pace, warmth")
+    key = media_key()
+    if not key:
+        return _fail("media_key_not_set", f"{MEDIA_KEY_ENV} is not set: bash scripts/set_elevenlabs_media_key.sh")
+    sample = " ".join(str(params.get("sample_text") or "").split())
+    sample = sample if DESIGN_SAMPLE_MIN <= len(sample) <= DESIGN_SAMPLE_MAX else ""
+    try:
+        designed = elevenlabs_service.design_voice(key, description, sample)
+        previews = [p for p in designed.get("previews") or [] if p.get("generated_voice_id")]
+        if not previews:
+            return _fail("no_preview", "the voice design returned no preview")
+        chosen = previews[0]
+        voice_id = elevenlabs_service.save_designed_voice(
+            key, f"uallak c{int(client_id)} {character}"[:100], description, chosen["generated_voice_id"],
+            labels={"client": str(int(client_id)), "character": character[:40]})
+    except elevenlabs_service.ElevenLabsError as e:
+        return _fail("vendor_refused", f"{e.status} {e.code}".strip())
+    _meter("media_voice_design", client_id, None, {"character": character, "agent": "lior"})
+    try:
+        audio = base64.b64decode(chosen.get("audio_base_64") or "")
+    except Exception:
+        audio = b""
+    saved = _save_audio(client_id, "voice", f"voice-{_stamp()}.mp3", audio) if audio else {}
+    item = audio_library.add(int(client_id), "voice", saved.get("id") or f"voice:{voice_id}", description,
+                             seconds=chosen.get("duration_secs"), name=str(params.get("name") or character),
+                             made_for=str(params.get("made_for") or ""), voice_id=voice_id,
+                             text=str(designed.get("text") or "")[:1000], character=character,
+                             link=saved.get("webViewLink", ""))
+    if item:
+        audio_library.mark_designed(int(client_id), item["id"])
+    return {"success": True, "kind": "character_voice", "voice_id": voice_id, "character": character,
+            "file_id": saved.get("id"), "link": saved.get("webViewLink", ""), "price_measured": False,
+            "reused": False, "library_id": item.get("id"), "library_name": item.get("name")}
+
+
 def voice(client_id, params: dict) -> dict:
     """A narration: the given words, read in one of OUR voices. Never a clone of a person (that is the client's own
     consented clone, on the client's own connection - agents/avatar_agent)."""
@@ -242,7 +337,13 @@ def voice(client_id, params: dict) -> dict:
     key = media_key()
     if not key:
         return _fail("media_key_not_set", f"{MEDIA_KEY_ENV} is not set: bash scripts/set_elevenlabs_media_key.sh")
-    voice_id = str(params.get("voice_id") or _setting(VOICE_SETTING, "") or "").strip()
+    voice_id = str(params.get("voice_id") or "").strip()
+    if not voice_id and params.get("character"):
+        from core import audio_library
+        voice_id = str(audio_library.find_character(int(client_id), str(params["character"])).get("voice_id") or "")
+        if not voice_id:
+            return _fail("character_has_no_voice", "design the character's voice first (character_voice)")
+    voice_id = voice_id or str(_setting(VOICE_SETTING, "") or "").strip()
     if not voice_id:
         return _fail("no_voice_chosen", f"no voice named and the admin setting {VOICE_SETTING} is empty")
     model = str(_setting(VOICE_MODEL_SETTING, "") or "eleven_multilingual_v2")
@@ -304,7 +405,7 @@ def edit_image(client_id, params: dict) -> dict:
 def _summary(output: dict) -> dict:
     return {k: output.get(k) for k in ("success", "kind", "status", "code", "file_id", "link", "source_asked",
                                        "seconds", "chars", "price_measured", "source_file_id", "done", "not_done",
-                                       "reused", "library_id", "library_name")
+                                       "reused", "library_id", "library_name", "voice_id", "character")
             if output.get(k) is not None}
 
 
@@ -319,9 +420,16 @@ def register_kinds():
                 "is checked first and a track that fits is used again (library_id picks one; new: true asks for a new "
                 "one; name / made_for name it in plain words)", music,
                 estimate=lambda cid, p: 0 if p.get("library_id") else None, summary=_summary)
-    wr.register("lior", "voice", "a narration of given words in one of our voices. The same words in the same voice "
+    wr.register("lior", "voice", "a narration of given words, in a character's own voice (character) or one of ours. "
+                "The same words in the same voice "
                 "already in the library are used again (library_id picks one; new: true asks for a new one)", voice,
                 estimate=lambda cid, p: 0 if p.get("library_id") else None, summary=_summary)
+    wr.register("lior", "sound", "a sound effect or a bed from a description, up to 30 seconds, looping when asked. The "
+                "client's library is checked first (library_id picks one; new: true asks for a new one)", sound,
+                estimate=lambda cid, p: 0 if p.get("library_id") else None, summary=_summary)
+    wr.register("lior", "character_voice", "a character's OWN voice: the one it already has, or a new voice designed "
+                "once from a description of the character (character, description; new: true redesigns)",
+                character_voice, estimate=lambda cid, p: None, summary=_summary)
     wr.register("lior", "avatar", "a short presenter clip of the client's own character", avatar, summary=_summary)
     wr.register("lior", "edit_video", "the client's own video EDITED into a new file: trimmed, cut, dead air removed, "
                 "fitted to a format, sound levelled, music or narration added, clips joined", edit_video,

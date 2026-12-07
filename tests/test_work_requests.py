@@ -278,9 +278,11 @@ class TheThreeStops(unittest.TestCase):
 class ProductionHouse(Base):
     def test_lior_produces_the_five_kinds_and_only_he_does(self):
         team = wr.domains()
-        self.assertEqual(sorted(team["lior"]["does"]), ["avatar", "edit_image", "edit_video", "image", "music", "video", "voice"])
+        self.assertEqual(sorted(team["lior"]["does"]), ["avatar", "character_voice", "edit_image", "edit_video", "image",
+                                                        "music", "sound", "video", "voice"])
         for agent in ("maya", "yoav", "uri"):
-            self.assertFalse(set(team[agent]["does"]) & {"image", "video", "music", "voice", "avatar"})
+            self.assertFalse(set(team[agent]["does"]) & {"image", "video", "music", "voice", "avatar", "sound",
+                                                         "character_voice"})
 
     def test_no_media_key_means_nothing_is_sent(self):
         old = os.environ.pop(production_house.MEDIA_KEY_ENV, None)

@@ -163,7 +163,7 @@ class Identity(Base):
         block = api.split("# ─── Voice for the CLIENT agents", 1)[1].split("def _voice_llm", 1)[0]
         self.assertNotIn("client_id: int =", block)                                          # no client id in any request body
         self.assertNotIn("agent: str", block.split("class ClientVoiceStartRequest", 1)[1].split("def _client_voice(", 1)[0])
-        self.assertEqual(block.count("client_id = _require_session(request)"), 5)            # the client is the session's
+        self.assertEqual(block.count("client_id = _require_session(request)"), 6)            # the client is the session's (+ /failed, 2026-12-08)
         self.assertIn("voice_agents.open_for_client(client_id)", block)
 
     def test_a_client_agents_turn_is_its_own_chat_turn_and_decides_nothing(self):

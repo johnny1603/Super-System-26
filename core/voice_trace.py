@@ -117,6 +117,12 @@ def breakdown(row: dict) -> dict:
 
 def latest(client_id=None, session: str = "") -> dict:
     """The breakdown of one call: the named one, or the client's (or anyone's) latest ended call. Reads only."""
+    out = _latest(client_id, session)
+    out["failed_to_start"] = vs.failures(client_id)       # calls that never started, and where (the page's report)
+    return out
+
+
+def _latest(client_id=None, session: str = "") -> dict:
     try:
         recent = _sessions(client_id)
     except Exception as e:

@@ -84,13 +84,24 @@ class Guard(unittest.TestCase):
         for text in ("זה משהו שאני לא יכול להריץ מכאן עדיין. תבדקו בדוח מה-5 בדצמבר.",
                      "את זה עוד אין לי דרך לעשות מכאן.",
                      "That's not something I can check from here yet.",
-                     "You can look it up yourself in the report."):
+                     "You can look it up yourself in the report.",
+                     "Je ne peux pas vérifier cela d'ici pour le moment.",
+                     "Consultez le rapport du 5 décembre.",
+                     "لا أستطيع التحقق من ذلك من هنا بعد.",
+                     "راجعوا بأنفسكم التقرير.",
+                     "Я пока не могу проверить это отсюда.",
+                     "Посмотрите сами в отчёте."):
             result = {}
             no_wall.guard(27, "website", "q", text, result, "he")
             self.assertTrue(result.get("capability_gap"), text)
         result = {}
         no_wall.guard(27, "website", "q", "You are on page one for 7 phrases.", result, "en")
         self.assertFalse(result.get("capability_gap"))
+        for fine in ("Vous êtes en première page pour 7 expressions.", "أنتم في الصفحة الأولى لسبع عبارات.",
+                     "Вы на первой странице по 7 фразам.", "אתם בעמוד הראשון על 7 ביטויים."):
+            result = {}
+            no_wall.guard(27, "website", "q", fine, result, "fr")
+            self.assertFalse(result.get("capability_gap"), fine)
 
     def test_the_sorting_line_replaces_the_wall(self):
         out = no_wall.with_sorting("Your site has 12 pages. I can't run that from here yet.", "en")

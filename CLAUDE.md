@@ -1507,7 +1507,12 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   asks the same agent again and posts the answer; still owed after 2 days -> the owner once. `core/search_positions.py` =
   Uri's live page one / moved / just off from Search Console (two cached windows). `core/audio_library.py` = music / voice /
   sound shelves (`audio_library:<client>`); `production_house.music/voice` check it first (`library_id`, `new: true`),
-  write every new piece; routes `/api/client/audio-library*`; no sound generator and no new-voice design exist.
+  write every new piece; routes `/api/client/audio-library*`. `production_house.sound` (vendor /v1/sound-generation, <=30 s,
+  loop) and `character_voice` (vendor /v1/text-to-voice/design + /v1/text-to-voice, saved once per character, then
+  `find_character` = its identity; `voice(character=...)` reads in it). Deletion/departure never removes media:
+  `tests/test_departure_keeps_media.py` walks the call graph. A voice call that does not start: the page posts stage +
+  code to `/api/client/voice/failed` -> `voice_session.note_failure` (kept in `voice_log_failures`, shown by
+  voice_trace.sh, escalated to Itzik); the page's drawing can never end a call.
   `core/media_export.py` + `/api/client/media-export`: every produced file, videos from Drive never through us; the closing
   emails carry the media folder; terms s9_p4. `tests/test_no_wall.py`, `tests/test_audio_library.py`.
 - **Work requests between the agents (2026-12-07, `core/work_requests.py`, docs/WORK-REQUESTS.md, NEVER RUN LIVE)**:
