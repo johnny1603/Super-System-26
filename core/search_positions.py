@@ -81,6 +81,7 @@ def block(client_id: int) -> dict:
     """What Uri reads. Raises what the Search Console read raises."""
     from core import search_console_service
     provider = _provider()
+    from core import voice_mode
     if not provider.is_connected(client_id):
         return {"connected": False}
     lag, days = provider.DATA_LAG_DAYS, provider.WINDOW_DAYS
@@ -88,6 +89,7 @@ def block(client_id: int) -> dict:
     before_end = end - timedelta(days=days)
     provider.get_positions(client_id, [])
     now = (provider._cache.get((client_id, end.isoformat())) or (0, {}))[1]
+    voice_mode.narrate("search_phrases", n=len(_clean(now)))   # in a call: said while he works (nothing outside one)
     try:
         provider.get_positions(client_id, [], as_of=before_end.isoformat())
         before = (provider._cache.get((client_id, before_end.isoformat())) or (0, {}))[1]
@@ -95,6 +97,7 @@ def block(client_id: int) -> dict:
         print(f"[{SERVICE_NAME}] client {client_id}: the previous window was not read ({type(e).__name__})")
         before = {}
     out = compare(now, before)
+    voice_mode.narrate("page_one", n=out.get("on_page_one") or 0)
     return {"connected": True, "source": "Google Search Console, read live for this conversation",
             "position_is": "Google's AVERAGE position over the window, searches in Israel",
             "window": {"from": (end - timedelta(days=days - 1)).isoformat(), "to": end.isoformat()},

@@ -1,0 +1,205 @@
+"""How a voice call FEELS (the owner, 2026-12-08: "the problem is not the wait, it is the silence"; docs/VOICE.md
+§How the call feels): the question is answered, not met with a question; he names it before going to work; he says
+the work while it happens, only what a reader really found; the microphone is closed while he speaks; the screen shows
+the client's own question; what the client adds while he works joins the same answer.
+
+    python tests/test_voice_feel.py
+"""
+import os
+import sys
+import threading
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from test_voice import Base, _src  # noqa: E402
+from core import voice_mode, voice_session as vs  # noqa: E402
+
+QUESTION = "בוקר טוב, אורי. אתה יכול בבקשה להגיד לי באיזה ביטויים האתר שלי נמצא במקום הראשון?"
+HOLD = {"line": "באילו ביטויים אתה בעמוד הראשון - בוא נראה, אני נכנס לנתוני החיפוש של גוגל.",
+        "topic": "באילו ביטויים אתה בעמוד הראשון"}
+
+
+class WhatHeSaysWhileHeWorks(unittest.TestCase):
+    def test_a_line_only_for_a_question_it_answers_and_only_the_readers_own_count(self):
+        self.assertEqual(voice_mode.narration_line("search_phrases", {"n": 109}, "he", QUESTION),
+                         "יש פה 109 ביטויים שהאתר שלך מופיע בהם בגוגל.")
+        self.assertEqual(voice_mode.narration_line("page_one", {"n": 3}, "he", QUESTION), "3 מהם בעמוד הראשון.")
+        self.assertEqual(voice_mode.narration_line("page_one", {"n": 1}, "he", QUESTION), "אחד מהם כבר בעמוד הראשון.")
+        self.assertEqual(voice_mode.narration_line("page_one", {"n": 0}, "he", QUESTION), "בעמוד הראשון אין עדיין אף אחד מהם.")
+        # Uri reads positions on EVERY turn: asked for an article, he does not recite them
+        self.assertEqual(voice_mode.narration_line("search_phrases", {"n": 109}, "he", "תכתוב לי מאמר על עוגות"), "")
+        self.assertEqual(voice_mode.narration_line("search_phrases", {"n": 0}, "he", QUESTION), "")     # nothing read
+        self.assertEqual(voice_mode.narration_line("unknown_key", {"n": 3}, "he", QUESTION), "")
+        for key, spec in voice_mode.NARRATION.items():
+            for form, table in spec["forms"].items():
+                for lang in ("he", "en", "fr", "ar", "ru"):
+                    self.assertIn("{n}" if form == "many" else "", table[lang], (key, form, lang))
+
+    def test_outside_a_call_nothing_happens_and_inside_each_fact_is_said_once(self):
+        voice_mode.narrate("page_one", n=3)                                          # no call: nothing, no error
+        heard = []
+        said = []
+        with voice_mode.narrating(lambda key, facts: heard.append((key, facts)), said):
+            voice_mode.narrate("page_one", n=3)
+            voice_mode.narrate("page_one", n=4)                                      # once per key per turn
+            from core import parallel                                                # the readers run in their own threads
+            parallel.gather({"positions": lambda: voice_mode.narrate("search_phrases", n=109)})
+            said.append("x")
+            self.assertEqual(voice_mode.for_model(), {})                             # not a spoken turn: no voice block
+            with voice_mode.on():
+                self.assertEqual(voice_mode.for_model()["said_while_you_worked"], ["x"])
+        self.assertEqual(heard, [("page_one", {"n": 3}), ("search_phrases", {"n": 109})])
+        self.assertIn("said_while_you_worked", voice_mode.NOTE)
+
+    def test_the_positions_reader_narrates_what_it_read(self):
+        src = _src("core", "search_positions.py")
+        self.assertIn('voice_mode.narrate("search_phrases", n=len(_clean(now)))', src)
+        self.assertIn('voice_mode.narrate("page_one", n=out.get("on_page_one") or 0)', src)
+
+
+class NeverAQuestionBack(unittest.TestCase):
+    def test_a_question_back_is_taken_out_and_the_rest_is_kept(self):
+        self.assertEqual(vs.no_counter_question("בוקר טוב, ג'וני. מה שלומך? מה על הפרק היום?"), "בוקר טוב, ג'וני.")
+        self.assertEqual(vs.no_counter_question("Good morning. How can I help you today?"), "Good morning.")
+        kept = "שלושה ביטויים בעמוד הראשון. הכי חזק הוא עוגות יום הולדת."
+        self.assertEqual(vs.no_counter_question(kept), kept)
+
+    def test_small_talk_in_a_call_gets_no_question_back(self):
+        self.assertIn("NO question of any kind", voice_mode.SMALL_TALK_NOTE)
+        src = _src("agents", "support_agent.py")
+        self.assertIn("voice_mode.SMALL_TALK_NOTE if voice_mode.active() else chat_route.SIMPLE_NOTE", src)
+        self.assertIn("Never greet again", voice_mode.SPOKEN_RULE)
+        self.assertIn("When the client asked something concrete, your reply IS the answer", voice_mode.NOTE)
+
+
+class TheCall(Base):
+    def _idle(self, started):
+        job, t0 = vs._job(started["session"]), time.time()
+        while vs._busy(job) and time.time() - t0 < 5:
+            time.sleep(0.01)
+
+    def _row(self, started):
+        return self.store[vs.PREFIX + started["session"]]
+
+    def test_he_names_the_question_says_what_he_finds_and_comes_back_with_one_answer(self):
+        self._patch(vs, "WAIT_SECONDS", 0.3)
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.05)
+        self._patch(vs, "GREETING_BEAT_SECONDS", 0.05)
+        self._patch(vs, "_holding_line", lambda *a: dict(HOLD))
+        step, done = threading.Event(), threading.Event()
+
+        def brain(agent, text, who, cid):
+            self.asked.append(text)
+            voice_mode.narrate("search_phrases", n=109)                    # read before he said he is looking
+            step.wait(5)
+            voice_mode.narrate("page_one", n=3)                            # read after: OWED, the page nudges for it
+            done.wait(5)
+            return {"reply": "עוגות יום הולדת, עוגות מעוצבות ועוגות טבעוניות."}
+        self._patch(vs, "_brain", brain)
+        started = self._open()
+        first = self._said(self._call(started, QUESTION))
+        self.assertEqual(first, HOLD["line"] + " יש פה 109 ביטויים שהאתר שלך מופיע בהם בגוגל.")
+        time.sleep(0.1)
+        self.assertEqual(vs.pending(started["session"], "admin-1")["now"]["topic"], HOLD["topic"])   # the screen's heading
+        step.set()
+        t0 = time.time()
+        while not self._row(started).get("owed") and time.time() - t0 < 3:
+            time.sleep(0.01)
+        state = vs.pending(started["session"], "admin-1")
+        self.assertEqual(state["state"], "ready")
+        self.assertEqual(state["now"]["steps"][-1], "3 מהם בעמוד הראשון.")
+        self.assertEqual(self._said(self._call(started, vs.READY, history=[QUESTION])), "3 מהם בעמוד הראשון.")
+        self.assertEqual(vs.pending(started["session"], "admin-1")["state"], "working")     # still at it: never "none"
+        said = vs._job(started["session"])["said_now"]
+        self.assertEqual(said[0], HOLD["line"])                                              # what the answer must not repeat
+        done.set()
+        self._idle(started)
+        self.assertEqual(self._said(self._call(started, vs.READY, history=[QUESTION, vs.READY])),
+                         "עוגות יום הולדת, עוגות מעוצבות ועוגות טבעוניות.")
+        self.assertEqual(self.asked, [QUESTION])
+
+    def test_ok_while_he_works_is_not_a_second_turn(self):
+        self._patch(vs, "WAIT_SECONDS", 0.15)
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.03)
+        release = threading.Event()
+
+        def slow():
+            release.wait(5)
+            return {"reply": "יש שלושה."}
+        self.reply = slow
+        started = self._open()
+        self.assertTrue(self._said(self._call(started, "כמה לידים נכנסו השבוע?")))
+        self.assertEqual(self._said(self._call(started, "אוקיי, תודה", history=["כמה לידים נכנסו השבוע?"])), "")
+        release.set()
+        self._idle(started)
+        self.assertEqual(len(self.asked), 1)                                                 # nothing restarted or queued
+        self.assertTrue(any(t.get("folded") for t in self._row(started)["turns"]))
+
+    def test_what_he_adds_while_he_works_is_one_answer(self):
+        self._patch(vs, "WAIT_SECONDS", 0.15)
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.03)
+        release = threading.Event()
+        answers = iter(["בגוגל נכנסו ארבעה.", "ובפייסבוק שניים."])
+
+        def slow():
+            release.wait(5)
+            return {"reply": next(answers)}
+        self.reply = slow
+        started = self._open()
+        self._said(self._call(started, "כמה לידים נכנסו מגוגל?"))
+        self.assertEqual(self._said(self._call(started, "וגם מפייסבוק", history=["כמה לידים נכנסו מגוגל?"])), "")
+        release.set()
+        self._idle(started)
+        self.assertEqual(self._said(self._call(started, vs.READY, history=["a", "b"])),
+                         "בגוגל נכנסו ארבעה. ובפייסבוק שניים.")                             # ONE answer, nothing competing
+
+    def test_a_greeting_followed_by_the_question_is_not_answered_on_its_own(self):
+        self._patch(vs, "GREETING_BEAT_SECONDS", 0.6)
+        out = {}
+        started = self._open()
+        greet = threading.Thread(target=lambda: out.__setitem__("g", self._said(self._call(started, "בוקר טוב, אורי"))))
+        greet.start()
+        time.sleep(0.15)
+        answer = self._said(self._call(started, "באיזה ביטויים אני במקום הראשון?", history=["בוקר טוב, אורי"]))
+        greet.join(3)
+        self.assertEqual(out["g"], "")
+        self.assertTrue(answer)
+        self.assertEqual([a[1] for a in self.asked], ["באיזה ביטויים אני במקום הראשון?"])
+
+    def test_his_answer_never_turns_the_question_back(self):
+        self.reply = {"reply": "בוקר טוב! מה שלומך? מה על הפרק היום?"}
+        started = self._open()
+        self.assertEqual(self._said(self._call(started, "תבדוק לי משהו בקמפיין")), "בוקר טוב!")
+
+    def test_the_line_is_asked_to_name_the_question_and_where_he_looks(self):
+        self.assertIn("Name the thing", vs.HOLD_SYSTEM)
+        self.assertIn('"topic"', vs.HOLD_SYSTEM)
+        self.assertIn("{sources}", vs.HOLD_SYSTEM)
+        for persona in ("website", "google", "meta", "media", "general"):
+            self.assertIn(persona, vs.SOURCES)
+
+
+class ThePage(unittest.TestCase):
+    def test_the_microphone_is_closed_while_he_speaks_and_the_turn_is_signalled(self):
+        js = _src("dashboard", "assets", "agent-voice.js")
+        self.assertIn("mic(session, !speaking);", js)
+        self.assertIn("session.conv.setMicMuted(!open)", js)
+        self.assertIn("if (s === 'listening' && before) yourTurn(session);", js)
+        self.assertIn("/muted state/i.test(", js)                    # a failed mute never ends or reconnects the call
+        self.assertIn("if (d.state === 'ready' && session.speaking)", js)     # never nudged over his own sentence
+        self.assertNotIn("(?<=", js)                                 # no lookbehind: an older browser would not load the file
+
+    def test_the_thinking_line_shows_the_clients_own_question(self):
+        page = _src("dashboard", "client", "index.html")
+        self.assertIn("(info.topic || info.question || '')", page)
+        self.assertIn("vc_checking_m:", page)
+        self.assertIn("vc_checking_f:", page)
+        self.assertIn("w.persona = id;", page)
+        self.assertIn('"your_turn"', _src("core", "voice_session.py"))            # the page's marks are kept
+
+
+if __name__ == "__main__":
+    unittest.main()

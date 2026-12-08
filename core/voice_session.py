@@ -79,22 +79,41 @@ SKIP_TURN = "skip_turn"
 HOLD_MAX_CHARS = 160
 TRACES_KEPT = 60                  # turns of ONE call whose full timing is kept (core/voice_trace)
 MARKS_KEPT = 600                  # the page's own time marks of ONE call
-MARK_EVENTS = ("user", "agent", "speaking", "listening", "thinking", "nudge", "drop", "resume", "asked", "draw_failed")
+MARK_EVENTS = ("user", "agent", "speaking", "listening", "thinking", "nudge", "drop", "resume", "asked", "draw_failed",
+               "your_turn", "mic_failed")
 HOLD_SYSTEM = """You write ONE short spoken line for {name}, in the middle of a live voice call with a client.
-The client just asked something that takes time to check. {name} tells them, out loud, that they are looking into it
-and will come back with the answer - nothing else.
+The client just asked something that takes time to check. {name} shows, out loud, that the question was heard and
+understood EXACTLY, and says where they are looking - the way a professional on the phone says "which phrases you are
+on page one for - let me see, I am going into the search data now". Never a bare "one moment, checking": that is a
+machine noise. Name the thing.
 
 {name}'s character (how they sound - follow it, do not describe it):
 {character}
 
+Where {name} looks for this kind of question (say it in plain words, only if it fits the question): {sources}
+
 Rules:
 - ONE sentence or two very short ones, at most {max} characters, natural spoken language, the SAME language the client
-  spoke. It may touch what they asked about in a word or two, so it fits this moment.
+  spoke. First the client's own question, restated in a few words (no greeting, no "you asked"), then what you are
+  opening now.
 - Never name or hint at a length of time: no minutes, seconds, hours, "shortly in N", no number at all.
-- No answer, no fact, no guess about the result, no promise about what will be found, no name of a tool or a company.
+- No answer, no fact, no guess about the result, no promise about what will be found, no name of a tool or a company
+  other than Google, Facebook, Instagram, TikTok or YouTube.
 - Not a greeting, not an introduction, no question to the client.
 - `already_said` are lines said earlier in THIS call: do not repeat them or their opening words; say it differently.
-Return JSON only: {{"line": "..."}}"""
+- "topic": the client's question as a short heading in THEIR language and THEIR words, at most 60 characters, no
+  greeting, no politeness, no question mark (it is shown on the screen while you work: "which phrases you are on page
+  one for").
+Return JSON only: {{"line": "...", "topic": "..."}}"""
+# Where each agent looks, in plain words for the line above (never a product name the client does not know)
+SOURCES = {
+    "website": "the site's own Google search data (which searches it appears for and where), the site itself",
+    "google": "the client's Google Ads account",
+    "meta": "the client's Facebook and Instagram accounts",
+    "media": "the client's media library and what was made for them",
+    "general": "the whole account: the campaigns, the site, the social channels",
+}
+TOPIC_MAX_CHARS = 60
 _DURATION = re.compile(r"\d|דקה|דקות|שניה|שנייה|שניות|שעה|שעות|minute|second|hour|\bmin\b|\bsec\b|seconde|heure|"
                        r"دقيقة|دقائق|دقيقتين|ثانية|ثوان|ساعة|минут|секунд|час", re.I)
 ITZIK_CHARACTER = "Dry, direct, a technician talking to the owner he works for. Few words. No ceremony."
@@ -322,9 +341,11 @@ def resume(sid: str, who: str, reason: str = "") -> dict:
 def pending(sid: str, who: str) -> dict:
     """What the page asks while an answer is late: ready (an answer waits to be spoken) / working / none."""
     sid, row = _mine(sid, who)
+    # `now` = the client's question as a heading and what he said on the way: the page shows it while he works
+    now = {k: v for k, v in (row.get("now") or {}).items() if k in ("topic", "steps")}
     if row.get("owed"):
-        return {"state": "ready"}
-    return {"state": "working" if row.get("late") and not row.get("ended_at") else "none"}
+        return {"state": "ready", **({"now": now} if now else {})}
+    return {"state": "working" if row.get("late") and not row.get("ended_at") else "none", **({"now": now} if now else {})}
 
 
 FAILURES_KEY = "voice_log_failures"    # app_settings: the last calls that did not start, and where (numbers + codes)
@@ -568,7 +589,85 @@ def _job(sid: str) -> dict:
     in order; `answers` = what the agent said and nobody has spoken yet."""
     with _lock:
         return _running.setdefault(sid, {"queue": [], "keys": set(), "answers": [], "running": False,
-                                         "late_said": False, "holding": False, "traces": []})
+                                         "late_said": False, "holding": False, "traces": [], "seq": 0,
+                                         "narration": [], "said_now": [], "carry": []})
+
+
+# ─── How the call FEELS (the owner, 2026-12-08: "the problem is not the wait, it is the silence") ──────────────
+# A greeting is said once, by the line, when the call opens. A client who says "good morning, Uri" is usually one
+# breath from the question: a greeting-only turn waits this long for the rest before it is answered on its own.
+GREETING_BEAT_SECONDS = 1.0
+# He never turns the question back on the client: a sentence of his answer that asks how the client is or what he
+# wants is taken out (nothing is rewritten) - the client just told him.
+_COUNTER_QUESTION = re.compile(
+    r"מה שלומך|מה שלומכם|מה נשמע|מה העניינים|מה על הפרק|מה בא לך|"
+    r"(במה|איך) (אני )?(יכול|יכולה|אוכל|נוכל) (ל)?עזור|מה (תרצה|תרצי|תרצו|אתה רוצה|את רוצה) (ש|ל)|על מה (תרצה|תרצי|נדבר)|"
+    r"how are you|how('s| is) it going|what can i (do|help)|how can i help|what('s| is) on your mind|"
+    r"what would you like (me )?to|comment (allez-vous|vas-tu|ça va)|que puis-je|de quoi voulez-vous|"
+    r"كيف حالك|كيف يمكنني مساعدت|بماذا يمكنني|как дела|чем (я )?могу помочь|о чём (хотите|поговорим)", re.I)
+
+
+def no_counter_question(say: str) -> str:
+    """Every sentence that asks the client how he is / what he wants, taken out. "" = nothing is left."""
+    parts = re.split(r"(?<=[.!?؟])\s+", str(say or "").strip())
+    return " ".join(p for p in parts if p and not _COUNTER_QUESTION.search(p))
+
+
+def _small_talk(text: str) -> str:
+    try:
+        from core import chat_route
+        return chat_route.small_talk(text)
+    except Exception:
+        return ""
+
+
+def _lang_of(client_id) -> str:
+    if not client_id:
+        return "he"
+    try:
+        from core import client_language
+        return client_language.resolve(int(client_id)) or "he"
+    except Exception:
+        return "he"
+
+
+def _note_now(sid: str, topic: str = "", step: str = "", reset: bool = False):
+    """What the page shows while he works: the client's question as a heading, and what he said on the way."""
+    def change(r):
+        now = {} if reset else dict(r.get("now") or {})
+        if topic:
+            now["topic"] = topic
+        if step:
+            now["steps"] = (now.get("steps") or [])[-5:] + [step]
+        r["now"] = now
+    try:
+        _change(sid, change)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] what he is working on was not noted ({type(e).__name__})")
+
+
+def _teller(sid: str, job: dict, heard_text: str, client_id):
+    """THE WORK, SAID WHILE IT HAPPENS: a reader of the turn learned a real fact (core/voice_mode.narrate). Before he
+    said he is looking into it, the line waits to be said right after that sentence; after it, it is OWED and the page
+    nudges the line to say it. Never a fact the reader did not produce."""
+    lang = []
+
+    def tell(key, facts):
+        if not lang:
+            lang.append(_lang_of(client_id))
+        from core import voice_mode
+        line = voice_mode.narration_line(key, facts, lang[0], heard_text)
+        if not line:
+            return
+        with _lock:
+            job["said_now"].append(line)
+            owe = job["late_said"]
+            if not owe:
+                job["narration"].append(line)
+        if owe:
+            _change(sid, lambda r: (r.setdefault("owed", []).append(line), r.__setitem__("late", True)))
+        _note_now(sid, step=line)
+    return tell
 
 
 def _busy(job: dict) -> bool:
@@ -599,9 +698,16 @@ def _drain(sid: str, agent, who, client_id):
                 job["running"] = False
                 return
             item = job["queue"].pop(0)
+            fresh_question = not job["carry"]
+            if fresh_question:
+                job["said_now"], job["narration"] = [], []
         text, failed, began = item["text"], False, time.time()
+        if fresh_question:
+            threading.Thread(target=_note_now, args=(sid,), kwargs={"reset": True}, daemon=True).start()
         try:
-            out = _brain(agent, text, who, client_id) or {}
+            from core import voice_mode
+            with voice_mode.narrating(_teller(sid, job, text, client_id), job["said_now"]):
+                out = _brain(agent, text, who, client_id) or {}
         except Exception as e:
             print(f"[{SERVICE_NAME}] the brain failed in a voice turn ({type(e).__name__})")
             out, failed = {}, True
@@ -617,8 +723,24 @@ def _drain(sid: str, agent, who, client_id):
         say = no_second_greeting(say, agent)
         if said_whole and say != said_whole:
             print(f"[{SERVICE_NAME}] a greeting in the middle of a call was not spoken ({agent})")
+        if say and not failed:
+            asked_back = say
+            say = no_counter_question(say)
+            if say != asked_back:
+                print(f"[{SERVICE_NAME}] a question back to the client was not spoken ({agent})")
         if failed:
             say = TROUBLE                                # his side failed. Never "I did not hear": the client was heard
+        with _lock:
+            # SAID WHILE HE WORKED (the owner's point 6): what the client added while this was being answered is in
+            # line behind it. It is answered as ONE answer: this part waits and is spoken together with the next.
+            if job["queue"]:
+                if say:
+                    job["carry"].append(say)
+                trace["folded"] = True
+                job["traces"].append(trace)
+                continue
+            say = " ".join(job["carry"] + ([say] if say else []))
+            job["carry"] = []
         if not say:
             continue                                     # the whole answer was a second greeting: nothing is said
         with _lock:
@@ -651,11 +773,12 @@ def _inside(timing) -> dict:
 
 
 def _take_owed(sid: str) -> list:
-    taken = []
+    taken, job = [], _job(sid)
 
     def take(row):
         taken.extend(row.get("owed") or [])
-        row["owed"], row["late"] = [], False
+        # a line said on the way (`_teller`) is owed while the work goes on: the page keeps seeing "working"
+        row["owed"], row["late"] = [], _busy(job)
     try:
         if (_session(sid) or {}).get("owed"):
             _change(sid, take)
@@ -760,6 +883,27 @@ def turn(sid: str, row: dict, body: dict):
     job, real = _job(sid), heard(text) and not nudge
     with _lock:
         pending = bool(job["running"] or job["queue"] or job["answers"]) or bool(row.get("owed"))
+        working = bool(job["running"] or job["queue"])
+        job["seq"] += 1
+        mine = job["seq"]
+    small = _small_talk(text) if real else ""
+    folded = False
+    if small and working:
+        # "ok" / "thanks" / "hello" said WHILE HE WORKS is not a second turn: nothing restarts, nothing is queued,
+        # nobody is answered twice. The answer under way is the answer (the owner's point 6).
+        real, folded = False, True
+    elif small == "greeting" and not pending:
+        # "Good morning, Uri ..." - the rest of the sentence is usually on its way. A beat to let it arrive: a newer
+        # turn of this call means the greeting was only its opening, and it is not answered on its own.
+        t_beat = time.time()
+        while time.time() - t_beat < GREETING_BEAT_SECONDS:
+            time.sleep(POLL_SECONDS)
+            with _lock:
+                newer = job["seq"] != mine
+            if newer:
+                _record_turn(sid, row, {"k": key, "spoken": "", "ms": 0, "chars": 0, "fixed": True, "folded": True})
+                yield from _quiet(body, model)
+                return
     if nudge and not pending:
         yield from _quiet(body, model)                   # the page asked, and nothing is waiting to be said
         return
@@ -780,8 +924,8 @@ def turn(sid: str, row: dict, body: dict):
     try:
         while _busy(job) and time.time() - t0 < WAIT_SECONDS:
             time.sleep(POLL_SECONDS)
-            if hold is None and real and not job["late_said"] and time.time() - t0 >= min(HOLD_AT_SECONDS, WAIT_SECONDS * 0.4):
-                hold = _start_holding(agent, text, row, client_id)     # his own words, written while the turn runs
+            if hold is None and real and not small and not job["late_said"] and time.time() - t0 >= min(HOLD_AT_SECONDS, WAIT_SECONDS * 0.4):
+                hold = _start_holding(agent, text, row, client_id, sid)   # his own words, written while the turn runs
             if time.time() - beat >= KEEPALIVE_SECONDS:
                 beat = time.time()
                 yield ": working\n\n"                    # a stream comment: nothing is spoken
@@ -802,23 +946,34 @@ def turn(sid: str, row: dict, body: dict):
     with _lock:
         answers, job["answers"] = owed + job["answers"], []
         still = bool(job["running"] or job["queue"])
-        first = not answers and still and not job["late_said"]
+        first = not answers and still and not job["late_said"] and not folded
         if not answers and still:
             job["late_said"] = True                      # from here the answer is OWED: `_drain` keeps it to be spoken
+        seen_on_the_way = job["narration"] if first else []
+        if first:
+            job["narration"] = []
     if still:
         _hold(sid)
     ms = int((time.time() - t0) * 1000)
     if not answers and not still:
+        if folded:
+            _record_turn(sid, row, {"k": key, "spoken": "", "ms": ms, "chars": 0, "fixed": True, "folded": True})
         yield from _silent(model)                        # another call of this conversation already spoke the answer
         return
     if not answers:
-        # It takes time. He SAYS so at once, in a call's own words, ONCE per wait - and comes back and speaks the
-        # result: the page is told an answer is waiting and nudges this conversation (`pending`, `READY`).
+        # It takes time. He SAYS so at once - the client's own question named and where he is looking, in his own
+        # words, ONCE per wait - followed by what the readers already found on the way (`_teller`), and comes back
+        # and speaks the result: the page is told an answer is waiting and nudges this conversation (`pending`, `READY`).
         if first:
             own, why = _own_words(hold)
             line = own or LOOKING[len(row.get("turns") or []) % len(LOOKING)]
+            with _lock:
+                job["said_now"].insert(0, line)
+            line = " ".join([line] + seen_on_the_way)
             yield from _fixed(sid, row, key, line, model, flag="late", ms=ms, late=True, own=bool(own), why=why, t0=t0)
         else:
+            if folded:
+                _record_turn(sid, row, {"k": key, "spoken": "", "ms": ms, "chars": 0, "fixed": True, "folded": True})
             yield from _silent(model)
         return
     with _lock:
@@ -892,30 +1047,38 @@ def _holding_line(agent: str, heard_text: str, said_before: list, client_id) -> 
     model (tests/test_chat_voices.py): the standard tier. The tests replace this seam."""
     from core.claude_json import safe_claude_json_call
     from core.model_routing import TIER_MODELS
+    from core import voice_agents
     name, character = _character(agent)
-    system = HOLD_SYSTEM.format(name=name, character=character, max=HOLD_MAX_CHARS)
+    sources = SOURCES.get(voice_agents.persona_of(agent) or "", "the systems and the code it runs on")
+    system = HOLD_SYSTEM.format(name=name, character=character, max=HOLD_MAX_CHARS, sources=sources)
     user = json.dumps({"the_client_just_said": str(heard_text or "")[:400], "already_said": list(said_before or [])[-6:]},
                       ensure_ascii=False)
-    out = safe_claude_json_call(system, user, max_tokens=200, model=TIER_MODELS["standard"], client_id=client_id,
+    out = safe_claude_json_call(system, user, max_tokens=260, model=TIER_MODELS["standard"], client_id=client_id,
                                 cost_category="voice", retry_empty=False, json_retry=False, timeout=4) or {}
-    return " ".join(str(out.get("line") or "").split())
+    return {"line": " ".join(str(out.get("line") or "").split()),
+            "topic": " ".join(str(out.get("topic") or "").split()).rstrip("?؟ ")[:TOPIC_MAX_CHARS]}
 
 
-def _start_holding(agent, heard_text, row, client_id) -> dict:
-    """Writes his line BEHIND the turn; the turn never waits on it past the grace."""
-    hold = {"line": "", "done": threading.Event(), "error": "", "ms": None,
+def _start_holding(agent, heard_text, row, client_id, sid: str = "") -> dict:
+    """Writes his line BEHIND the turn; the turn never waits on it past the grace. The TOPIC it writes beside the line
+    (the client's question as a heading) goes to the page at once (`pending` -> "Uri is checking: ...")."""
+    hold = {"line": "", "topic": "", "done": threading.Event(), "error": "", "ms": None,
             "before": [t.get("spoken") for t in (row.get("turns") or []) if t.get("late") and t.get("spoken")]}
 
     def write():
         began = time.time()
         try:
-            hold["line"] = _holding_line(agent, heard_text, hold["before"], client_id)
+            got = _holding_line(agent, heard_text, hold["before"], client_id)
+            got = got if isinstance(got, dict) else {"line": str(got or "")}
+            hold["line"], hold["topic"] = got.get("line") or "", got.get("topic") or ""
         except Exception as e:
             hold["error"] = type(e).__name__
             print(f"[{SERVICE_NAME}] his holding line was not written ({type(e).__name__})")
         finally:
             hold["ms"] = int((time.time() - began) * 1000)
             hold["done"].set()
+        if hold["topic"] and sid:
+            _note_now(sid, topic=hold["topic"])          # after the line is handed over: the turn never waits on it
     threading.Thread(target=write, daemon=True).start()
     return hold
 

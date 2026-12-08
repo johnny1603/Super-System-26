@@ -54,7 +54,7 @@
   function busy(delta) { window.__uallakBusy = Math.max(0, (window.__uallakBusy || 0) + delta); }   // no reload mid-conversation
 
   var RESUME_MIN_MS = 4000;      // a line that drops again sooner than this is not reconnected a second time in a row
-  var ASK_AFTER_MS = 5000, ASK_EVERY_MS = 2500;
+  var ASK_AFTER_MS = 2500, ASK_EVERY_MS = 2500;   // early: the screen shows his heading of the question (`now`) sooner
   var QUIET_GIVE_UP_MS = 20000;  // our server says nothing is in work for this long after his last word: back to listening
 
   // THE PAGE'S OWN TIME MARKS of the call (its clock; event names and numbers only, never a word): what the owner's
@@ -72,12 +72,48 @@
   function show(session) {
     var s = session.speaking ? 'speaking' : (session.waiting ? 'thinking' : 'listening');
     if (s !== session.state) {
+      var before = session.state;
       session.state = s; mark(session, s);
       if (s === 'thinking') session.thinkingAt = Date.now();
+      if (s === 'listening' && before) yourTurn(session);      // the turn passes to the client: a clear, soft signal
     }
+    // THINKING SHOWS THE CLIENT HIS OWN QUESTION (the owner, 2026-12-08): his heading of it from the server (`topic`),
+    // until then the client's own words; and what he said on the way (`steps`). Never generic dots alone.
+    var info = s === 'thinking' ? { since: session.thinkingAt, alive: session.alive, question: session.question,
+                                    topic: (session.now && session.now.topic) || '', steps: (session.now && session.now.steps) || [] }
+                                : (s === 'listening' ? { turn: true } : null);
     // The page's drawing can NEVER end a call: an error in it used to escape into start() and close a working line
-    try { session.opts.onState(s, s === 'thinking' ? { since: session.thinkingAt, alive: session.alive } : null); }
+    try { session.opts.onState(s, info); }
     catch (e) { mark(session, 'draw_failed'); }
+  }
+  // THE MICROPHONE IS CLOSED WHILE HE SPEAKS (the owner's point 4): his own voice is never transcribed as the client,
+  // and the client is not pushed to talk over the answer he asked for. It opens the moment he stops.
+  function mic(session, open) {
+    if (!session.conv || session.micOpen === open) return;
+    try { session.conv.setMicMuted(!open); session.micOpen = open; } catch (e) { mark(session, 'mic_failed'); }
+  }
+  // Two short soft notes: "your turn". WebAudio only - no file, no request. Silent where audio is not allowed.
+  function yourTurn(session) {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      var ctx = session.chime || (session.chime = new Ctx());
+      [[660, 0], [880, 0.11]].forEach(function (n) {
+        var o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + n[1];
+        o.type = 'sine'; o.frequency.value = n[0];
+        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.05, at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+        o.connect(g); g.connect(ctx.destination); o.start(at); o.stop(at + 0.18);
+      });
+      mark(session, 'your_turn');
+    } catch (e) { /* a signal only */ }
+  }
+  // The client's question as the screen shows it before his heading arrives: a greeting in front of it is left out
+  function question(text) {
+    var parts = String(text || '').replace(/([.!?,،])\s+/g, '$1\n').split('\n');
+    while (parts.length > 1 && parts[0].split(/\s+/).length <= 3) parts.shift();
+    var q = parts.join(' ').replace(/[?؟]+\s*$/, '').trim();
+    return q.length > 90 ? q.slice(0, 88) + '…' : q;
   }
 
   // ONE connection of the call (a "leg"). The first carries the greeting; a reconnection carries none.
@@ -98,6 +134,8 @@
         }
         mark(session, user ? 'user' : 'agent', String(m.message).length);
         if (user) {
+          // Said while he works: the same question goes on (it is folded into the answer under way, on the server)
+          if (!session.waiting) { session.question = question(m.message); session.now = null; }
           session.userAt = performance.now(); session.askAt = Date.now() + ASK_AFTER_MS;
           session.waiting = true; session.alive = 'working'; session.saidAt = Date.now(); session.heardBack = false;
         } else {
@@ -116,15 +154,23 @@
         // he stopped speaking: ask at once whether more is owed (a holding line is followed by the real answer)
         if (session.speaking && !speaking) session.askAt = Date.now();
         session.speaking = !!speaking;
+        mic(session, !speaking);
         show(session);
       },
       onDisconnect: function (details) { if (mine()) dropped(session, (details && (details.reason || details.message)) || 'closed'); },
-      onError: function (message) { if (mine()) dropped(session, 'error ' + String(message || '').slice(0, 40)); },
+      onError: function (message) {
+        if (!mine()) return;
+        // The SDK reports a failed mute through this same handler ("Failed to set input muted state"): the line is
+        // fine, so it is NEVER treated as a drop - the microphone simply stays as it was.
+        if (/muted state/i.test(String(message || ''))) { session.micOpen = null; mark(session, 'mic_failed'); return; }
+        dropped(session, 'error ' + String(message || '').slice(0, 40));
+      },
     };
     if (greeting) { config.overrides = {}; config.overrides['agent'] = { firstMessage: greeting }; }   // words only: who speaks is the server's
     var conv = await window.ElevenLabsClient.Conversation.startSession(config);
     if (!mine()) { try { conv.endSession(); } catch (e) { /* closed */ } return; }
-    session.conv = conv;
+    session.conv = conv; session.micOpen = null;
+    mic(session, !session.speaking);                 // the greeting may already be playing: closed until he finishes
     if (!greeting && leg > 1) {
       // THE GREETING IS SAID ONCE A CALL. This is a reconnection: if the line greets by itself anyway, nobody hears it.
       session.hushed = true; session.hushedGreeting = false;
@@ -166,7 +212,10 @@
       var gaps = session.gaps.splice(0, session.gaps.length), marks = session.marks.splice(0, session.marks.length);
       var d = await post('/pending', { session: session.id, gaps: gaps, marks: marks });
       mark(session, 'asked');
-      if (d.state === 'ready' && session.conv && !session.ended) {
+      if (d.now && session.waiting) session.now = d.now;
+      if (d.state === 'ready' && session.speaking) {
+        session.askAt = Date.now() + 400;            // never nudged over his own sentence: right after it ends
+      } else if (d.state === 'ready' && session.conv && !session.ended) {
         mark(session, 'nudge');
         session.waiting = true; session.alive = 'working';
         session.conv.sendUserMessage(session.ready); session.askAt = Date.now() + 6000;
@@ -193,7 +242,8 @@
     var session = { persona: opts.persona, id: '', conv: null, ended: false, timer: null, counted: false, opts: opts, leg: 0,
       canResume: false, resuming: false, quickDrops: 0, connectedAt: 0, gaps: [], userAt: 0, askAt: 0, asking: false,
       ready: '', bridges: [], asker: null, greeting: '', hushed: false, hushedGreeting: false,
-      marks: [], state: '', speaking: false, waiting: false, alive: 'working', thinkingAt: 0, saidAt: 0, heardBack: false };
+      marks: [], state: '', speaking: false, waiting: false, alive: 'working', thinkingAt: 0, saidAt: 0, heardBack: false,
+      micOpen: null, question: '', now: null, chime: null };
     live = session;
     var stage = 'start';
     try {
@@ -230,6 +280,7 @@
     if (session.timer) clearTimeout(session.timer);
     if (session.asker) clearInterval(session.asker);
     if (session.counted) busy(-1);
+    try { if (session.chime) session.chime.close(); } catch (e) { /* a signal only */ }
     var conversationId = '';
     try { if (session.conv) { conversationId = session.conv.getId() || ''; await session.conv.endSession(); } } catch (e) { /* already closed */ }
     if (live === session) live = null;

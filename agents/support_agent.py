@@ -1685,7 +1685,8 @@ def _light_payload(payload: dict, message: str, history: list) -> None:
     from core import chat_route
     payload["client_message"] = message
     payload["conversation_history"] = history[-chat_route.SIMPLE_HISTORY_TURNS:]
-    payload["turn_note"] = chat_route.SIMPLE_NOTE
+    from core import voice_mode
+    payload["turn_note"] = voice_mode.SMALL_TALK_NOTE if voice_mode.active() else chat_route.SIMPLE_NOTE
     _turn_flags(payload, message)
 
 

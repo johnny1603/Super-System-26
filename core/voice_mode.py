@@ -12,16 +12,34 @@ The model is also TOLD it is speaking (`for_model`), so it answers the way a per
 is only as good as a prompt; the four points above do not depend on it.
 """
 import contextvars
+import re
 from contextlib import contextmanager
 
 _on = contextvars.ContextVar("uallak_voice_turn", default=False)
+# THE WORK, SAID WHILE IT HAPPENS (2026-12-08, the owner: "the problem is not the wait, it is the silence"). While a
+# spoken turn runs, a reader that learns a real fact on the way (how many search phrases it found, how many are on
+# page one) calls `narrate(key, **facts)`; core/voice_session turns it into his spoken line and says it while he works.
+# Only what actually happened: a reader narrates what it READ, never what it hopes to find. Once per key per turn.
+_narrator = contextvars.ContextVar("uallak_voice_narrator", default=None)
 
 NOTE = ("THIS TURN IS SPOKEN: the client is talking to you in a live voice conversation and your reply is read aloud, "
         "word for word. Answer the way a person speaks: two or three short sentences, no lists, no headings, no symbols, "
         "no web addresses, numbers said simply. Nothing is approved, cancelled, stopped or started by voice: if the "
         "client says yes, approve, cancel or stop, tell them in one sentence that this is done in writing, with the "
         "button on the card in the chat, and never say that something was approved or started because of what they "
-        "said. Return no card_decision. What the client said reached you as a TRANSCRIPTION of speech: see SPOKEN TURNS.")
+        "said. Return no card_decision. What the client said reached you as a TRANSCRIPTION of speech: see SPOKEN TURNS. "
+        "When the client asked something concrete, your reply IS the answer to it: no greeting, no 'how are you', no "
+        "'what is on your mind' - he just told you. 'said_while_you_worked' are the lines you ALREADY said aloud in "
+        "this turn while you were checking (what you were looking at, what you saw on the way): never repeat them and "
+        "never say again that you are checking - continue from them straight into the answer.")
+
+# A greeting / thanks / "ok" said IN A CALL (replaces chat_route.SIMPLE_NOTE there). The call already opened with his
+# greeting, and a client who says "good morning, Uri" is usually one breath away from his question: a question back
+# ("how are you? what's on the agenda?") talks over it and sends him round a loop (the owner's call of 2026-12-08).
+SMALL_TALK_NOTE = ("This message is small talk said in a LIVE CALL that already opened with your greeting. Answer in "
+                   "a few words, warmly, in the client's language: return the greeting once, or take the thanks "
+                   "lightly. NO question of any kind - never 'how are you', never 'what's on the agenda', never 'how "
+                   "can I help': the client is about to tell you. No facts about the account, no offer, no card.")
 
 # HOW A TURN ARRIVED is a property of the turn itself: client_communications.via = "voice" (agents/client_agent.
 # log_communication sets it for everything stored while a voice turn runs; a typed turn has none). The audio is NOT
@@ -74,8 +92,85 @@ def on():
 
 
 def for_model() -> dict:
-    """The block the chat payload carries during a voice turn; {} otherwise."""
-    return {"voice_conversation": NOTE} if active() else {}
+    """The block the chat payload carries during a voice turn; {} otherwise. `said_while_you_worked` is the LIVE list
+    of what was said aloud in this turn: it is read when the payload is sent, after the reads narrated."""
+    if not active():
+        return {}
+    narrator = _narrator.get()
+    return {"voice_conversation": NOTE, **({"said_while_you_worked": narrator["said"]} if narrator else {})}
+
+
+@contextmanager
+def narrating(say, said: list):
+    """While a spoken turn runs: `say(key, facts)` receives what the readers learn; `said` is what was spoken."""
+    token = _narrator.set({"say": say, "said": said, "keys": set()})
+    try:
+        yield
+    finally:
+        _narrator.reset(token)
+
+
+# What he says while a reader works, per key: `about` = what the client's question must touch for the line to be worth
+# saying (a positions read runs on every turn of Uri's - he does not recite it when the client asked for an article);
+# `forms` by count. Every number is the reader's own count; nothing here is ever estimated.
+_ABOUT_SEARCH = re.compile(r"ביטוי|מילות? מפתח|מילים|גוגל|חיפוש|עמוד (ה)?ראשון|מקום|דירוג|מדורג|ממוקם|מופיע|"
+                           r"keyword|phrase|rank|position|google|search|page one|first page|"
+                           r"mots?[- ]cl|classement|recherche|position|"
+                           r"كلم|ترتيب|جوجل|غوغل|بحث|الصفحة الأولى|"
+                           r"ключев|позици|поиск|гугл|google|первой страниц", re.I)
+NARRATION = {
+    "search_phrases": {"about": _ABOUT_SEARCH, "forms": {
+        "many": {"he": "יש פה {n} ביטויים שהאתר שלך מופיע בהם בגוגל.",
+                 "en": "There are {n} search phrases your site shows up for on Google.",
+                 "fr": "Il y a {n} expressions pour lesquelles votre site apparaît sur Google.",
+                 "ar": "هناك {n} عبارة بحث يظهر لها موقعك في جوجل.",
+                 "ru": "Есть {n} поисковых фраз, по которым ваш сайт появляется в Google."}}},
+    "page_one": {"about": _ABOUT_SEARCH, "forms": {
+        "none": {"he": "בעמוד הראשון אין עדיין אף אחד מהם.",
+                 "en": "None of them is on page one yet.",
+                 "fr": "Aucune n'est encore en première page.",
+                 "ar": "لا توجد أي منها في الصفحة الأولى بعد.",
+                 "ru": "Ни одной из них пока нет на первой странице."},
+        "one": {"he": "אחד מהם כבר בעמוד הראשון.",
+                "en": "One of them is already on page one.",
+                "fr": "L'une d'elles est déjà en première page.",
+                "ar": "واحدة منها في الصفحة الأولى بالفعل.",
+                "ru": "Одна из них уже на первой странице."},
+        "many": {"he": "{n} מהם בעמוד הראשון.",
+                 "en": "{n} of them are on page one.",
+                 "fr": "{n} d'entre elles sont en première page.",
+                 "ar": "{n} منها في الصفحة الأولى.",
+                 "ru": "{n} из них на первой странице."}}},
+}
+
+
+def narration_line(key: str, facts: dict, lang: str, heard: str) -> str:
+    """The spoken line for one thing a reader learned; "" when it is not worth saying for THIS question."""
+    spec = NARRATION.get(key)
+    if not spec or not spec["about"].search(str(heard or "")):
+        return ""
+    n = facts.get("n")
+    if n is None:
+        form = "many"
+    else:
+        n = int(n)
+        if key == "search_phrases" and n <= 0:
+            return ""                                   # nothing read: there is nothing to say
+        form = "none" if n == 0 else "one" if n == 1 else "many"
+    table = spec["forms"].get(form) or spec["forms"]["many"]
+    return (table.get(lang) or table["he"]).format(n=n)
+
+
+def narrate(key: str, **facts) -> None:
+    """A reader learned something real on the way. Nothing outside a spoken turn; never raises; once per key."""
+    narrator = _narrator.get()
+    if not narrator or key in narrator["keys"]:
+        return
+    narrator["keys"].add(key)
+    try:
+        narrator["say"](key, facts)
+    except Exception as e:
+        print(f"[voice_mode] a narration was not passed on ({type(e).__name__})")
 
 
 def in_writing(lang: str) -> str:

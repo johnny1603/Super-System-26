@@ -299,3 +299,39 @@ while it waits, and at the moment he stops speaking.
 drawn differently. Thinking counts the seconds since the client stopped (measured) and, past a few seconds, says
 whether our server confirms the work is alive, is silent about it, or the connection itself dropped. A wordless
 transcript is not shown and starts no wait.
+
+## How the call feels (2026-12-08, the owner's design brief)
+
+The voice works; what is designed here is how it FEELS. The governing idea: the problem is not the wait, it is the
+silence. A professional on the phone does not vanish while he checks: he names what he is opening, says what he sees,
+and comes back with the answer.
+
+1. **The question is the turn.** A greeting is said once, by the line, when the call opens. Small talk said in a call
+   gets `voice_mode.SMALL_TALK_NOTE` (a few warm words, NO question) instead of the chat's "say how you are and ask
+   back"; every spoken turn tells the model that a concrete question IS the turn (`voice_mode.NOTE`), and in code
+   `voice_session.no_counter_question` takes out any sentence of his answer that asks how the client is or what he
+   wants (removed, never rewritten). "Good morning, Uri" is usually one breath from the question: a greeting-only turn
+   waits `GREETING_BEAT_SECONDS` for the rest, and a newer turn of the call means it is not answered on its own.
+2. **He names the question before going to work.** The holding line (`HOLD_SYSTEM`) restates the client's own question
+   in a few words and says where he is looking (`SOURCES`, per agent, in plain words) - never a bare "one moment". The
+   same call writes a `topic`: the question as a heading, for the screen.
+3. **The work, said while it happens.** A reader that learns a real fact calls `voice_mode.narrate(key, **facts)`
+   (today: Uri's live positions - how many phrases, how many on page one). Only when the client's question is about it
+   (`NARRATION[key]["about"]`), once per key per turn, in the client's language, with the reader's own count - never
+   an estimate. Before he said he is looking into it, the line is said right after that sentence; after it, it is OWED
+   and the page nudges the line to say it. The answer's model is given `said_while_you_worked` and never repeats it.
+   Nothing outside a call narrates. A new reader narrates by adding a row to `NARRATION` and one call where it READ
+   the fact.
+4. **The microphone is closed while he speaks** (`mic` in agent-voice.js, the SDK's `setMicMuted`): his own voice is
+   never transcribed as the client, and the client is not pushed to talk over the answer. It opens the moment he
+   stops; when the turn passes to the client, two soft notes (WebAudio, no file) and "your turn to talk" on screen.
+   A failed mute is reported by the SDK through the call's error handler - it is NEVER treated as a drop. The page
+   never nudges over his own sentence.
+5. **The thinking state shows the client his own question** - "Uri is checking: which phrases you are on page one
+   for" (`/pending` returns `now`: his `topic` and the `steps` he said; until it arrives, the client's own words with
+   the greeting left out), the steps beneath it.
+6. **What the client says while he works joins the same answer.** "ok" / "thanks" said while he works is folded:
+   nothing is queued, nothing restarts (`folded` on the turn). A real addition waits in line behind the question and
+   its answer is spoken TOGETHER with the first one (`carry` in `_drain`) - one answer, never a competing second turn.
+
+`tests/test_voice_feel.py`.

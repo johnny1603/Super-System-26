@@ -559,6 +559,14 @@ body {
 .vc-state.vc-thinking .vc-mark i:nth-child(3) { animation-delay: 0.36s; }
 .vc-state.vc-thinking.vc-quiet { color: #8C8780; }
 .vc-state.vc-thinking.vc-quiet .vc-mark i { animation-duration: 2.4s; }
+/* while he works: the client's own question, then what he found on the way */
+.vc-state.vc-thinking { flex-wrap: wrap; }
+.vc-state .vc-asked { color: var(--text, #2A2622); flex: 1 1 auto; min-width: 0; }
+.vc-state .vc-asked b { font-weight: 600; }
+.vc-state .vc-steps { flex: 1 0 100%; display: flex; flex-direction: column; gap: 2px; padding-inline-start: 28px; }
+.vc-state .vc-step { font-size: 0.85em; color: var(--text-muted, #6B655E); }
+.vc-state .vc-step::before { content: '✓ '; color: #5FCF8A; }
+.vc-state .vc-still { flex: 1 0 100%; padding-inline-start: 28px; font-size: 0.85em; color: var(--text-muted, #6B655E); }
 .vc-state.vc-speaking .vc-mark i { width: 4px; height: 14px; border-radius: 2px; animation: personWave 0.7s ease-in-out infinite; }
 .vc-state.vc-speaking .vc-mark i:nth-child(2) { animation-delay: 0.15s; }
 .vc-state.vc-speaking .vc-mark i:nth-child(3) { animation-delay: 0.3s; }
@@ -4318,7 +4326,9 @@ const DASH_I18N = {
   vc_start: { he:'שיחה קולית', en:'Voice conversation', fr:'Conversation vocale', ar:'محادثة صوتية', ru:'Голосовой разговор' },
   vc_end: { he:'סיום השיחה הקולית', en:'End the voice conversation', fr:'Terminer la conversation vocale', ar:'إنهاء المحادثة الصوتية', ru:'Завершить голосовой разговор' },
   vc_connecting: { he:'מתחבר…', en:'Connecting…', fr:'Connexion…', ar:'جارٍ الاتصال…', ru:'Соединение…' },
-  vc_listening: { he:'מקשיב… אישורים נשארים בכתב, בכרטיס שבצ\'אט.', en:'Listening… approvals stay in writing, on the card in the chat.', fr:'J\'écoute… les validations restent écrites, sur la carte du chat.', ar:'أستمع… الموافقات تبقى كتابةً، على البطاقة في المحادثة.', ru:'Слушаю… одобрения остаются письменными, на карточке в чате.' },
+  vc_listening: { he:'תורך לדבר, אני מקשיב. אישורים נשארים בכתב, בכרטיס שבצ\'אט.', en:'Your turn to talk, I\'m listening. Approvals stay in writing, on the card in the chat.', fr:'À vous de parler, j\'écoute. Les validations restent écrites, sur la carte du chat.', ar:'دورك في الكلام، أنا أستمع. الموافقات تبقى كتابةً، على البطاقة في المحادثة.', ru:'Ваша очередь говорить, я слушаю. Одобрения остаются письменными, на карточке в чате.' },
+  vc_checking_m: { he:'{name} בודק:', en:'{name} is checking:', fr:'{name} vérifie :', ar:'{name} يتحقق من:', ru:'{name} проверяет:' },
+  vc_checking_f: { he:'{name} בודקת:', en:'{name} is checking:', fr:'{name} vérifie :', ar:'{name} تتحقق من:', ru:'{name} проверяет:' },
   vc_speaking: { he:'מדבר…', en:'Speaking…', fr:'Je parle…', ar:'يتحدث…', ru:'Говорю…' },
   vc_thinking: { he:'חושב על זה…', en:'Thinking it over…', fr:'J\'y réfléchis…', ar:'أفكّر في ذلك…', ru:'Думаю над этим…' },
   vc_thinking_long: { he:'עדיין עובד על זה, וחוזר אליך עם התשובה.', en:'Still working on it, and coming back to you with the answer.', fr:'J\'y travaille encore, et je reviens vers vous avec la réponse.', ar:'ما زلت أعمل على ذلك، وسأعود إليك بالإجابة.', ru:'Всё ещё работаю над этим и вернусь к вам с ответом.' },
@@ -8027,6 +8037,7 @@ function addVoiceCall(id, area) {
 async function toggleVoiceCall(id, b, label) {
   const V = uallakAgentVoice, w = CHAT_WINDOWS[id];
   if (!w) return;
+  w.persona = id;                                   // whose call it is: the thinking line names him
   if (V.live()) { await V.stop(); return; }
   voiceStop();
   b.disabled = true;
@@ -8067,8 +8078,29 @@ function drawVoiceState(w, note, state, info) {
     note.textContent = '';
     const mark = document.createElement('span'); mark.className = 'vc-mark'; mark.setAttribute('aria-hidden', 'true');
     mark.appendChild(document.createElement('i')); mark.appendChild(document.createElement('i')); mark.appendChild(document.createElement('i'));
-    const words = document.createElement('span'); words.textContent = uallakI18n.t(key);
+    const words = document.createElement('span');
+    // THINKING SHOWS THE CLIENT HIS OWN QUESTION: "Uri is checking: which phrases you are on page one for", then what
+    // he said on the way. The generic line stays only for a moment with no words of the client (a nudge).
+    const asked = state === 'thinking' && info && key !== 'vc_offline' ? (info.topic || info.question || '') : '';
+    if (asked) {
+      const meta = personaMeta(w.persona || 'general');
+      const female = w.persona === 'meta' || (w.persona === 'general' && MANAGER && MANAGER.gender === 'female');
+      words.className = 'vc-asked';
+      words.textContent = uallakI18n.t(female ? 'vc_checking_f' : 'vc_checking_m').replace('{name}', meta.name) + ' ';
+      const q = document.createElement('b'); q.textContent = asked; words.appendChild(q);
+    } else {
+      words.textContent = uallakI18n.t(key);
+    }
     note.appendChild(mark); note.appendChild(words);
+    if (asked && info.steps && info.steps.length) {
+      const steps = document.createElement('span'); steps.className = 'vc-steps';
+      info.steps.slice(-3).forEach(s => { const li = document.createElement('span'); li.className = 'vc-step'; li.textContent = s; steps.appendChild(li); });
+      note.appendChild(steps);
+    }
+    if (asked && seconds >= VC_LONG_AFTER_S && key !== 'vc_thinking') {
+      const more = document.createElement('span'); more.className = 'vc-still'; more.textContent = uallakI18n.t(key);
+      note.appendChild(more);
+    }
     if (state === 'thinking' && seconds >= VC_LONG_AFTER_S) {
       const since = document.createElement('span'); since.className = 'vc-since';
       since.textContent = uallakI18n.t('vc_seconds').replace('{n}', seconds);
