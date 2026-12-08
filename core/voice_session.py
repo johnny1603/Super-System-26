@@ -345,7 +345,10 @@ def pending(sid: str, who: str) -> dict:
     now = {k: v for k, v in (row.get("now") or {}).items() if k in ("topic", "steps")}
     if row.get("owed"):
         return {"state": "ready", **({"now": now} if now else {})}
-    return {"state": "working" if row.get("late") and not row.get("ended_at") else "none", **({"now": now} if now else {})}
+    # WORKING while an answer (or its next piece) is owed OR the line of work is running on ANY instance: the page
+    # keeps the microphone closed and never says "your turn" while he is still at it
+    working = row.get("late") or time.time() - float(row.get("working_at") or 0) < WORKING_BELIEVED_SECONDS
+    return {"state": "working" if working and not row.get("ended_at") else "none", **({"now": now} if now else {})}
 
 
 FAILURES_KEY = "voice_log_failures"    # app_settings: the last calls that did not start, and where (numbers + codes)
@@ -600,7 +603,9 @@ GREETING_BEAT_SECONDS = 1.0
 # He never turns the question back on the client: a sentence of his answer that asks how the client is or what he
 # wants is taken out (nothing is rewritten) - the client just told him.
 _COUNTER_QUESTION = re.compile(
-    r"מה שלומך|מה שלומכם|מה נשמע|מה העניינים|מה על הפרק|מה בא לך|"
+    r"מה שלומך|מה שלומכם|מה נשמע|מה העניינים|מה על הפרק|מה בא לך|מה איתך|מה קורה איתך|איך אתה( מרגיש)?\?|איך את( מרגישה)?\?|"
+    r"איך הולך( לך)?\?|איך עובר (עליך|היום)|הכול טוב\?|הכל טוב\?|מקווה שאתה בטוב|מקווה שהכול טוב|על מה נדבר|"
+    r"how have you been|how('s| is) your day|hope you('re| are) (well|doing well)|"
     r"(במה|איך) (אני )?(יכול|יכולה|אוכל|נוכל) (ל)?עזור|מה (תרצה|תרצי|תרצו|אתה רוצה|את רוצה) (ש|ל)|על מה (תרצה|תרצי|נדבר)|"
     r"how are you|how('s| is) it going|what can i (do|help)|how can i help|what('s| is) on your mind|"
     r"what would you like (me )?to|comment (allez-vous|vas-tu|ça va)|que puis-je|de quoi voulez-vous|"
@@ -631,8 +636,9 @@ def _lang_of(client_id) -> str:
         return "he"
 
 
-def _note_now(sid: str, topic: str = "", step: str = "", reset: bool = False):
-    """What the page shows while he works: the client's question as a heading, and what he said on the way."""
+def _note_now(sid: str, topic: str = "", step: str = "", reset: bool = False, working: bool = False):
+    """What the page shows while he works: the client's question as a heading, and what he said on the way.
+    `working` stamps the STORED row: the conversation's line of work is running (any instance reads it, `pending`)."""
     def change(r):
         now = {} if reset else dict(r.get("now") or {})
         if topic:
@@ -640,10 +646,24 @@ def _note_now(sid: str, topic: str = "", step: str = "", reset: bool = False):
         if step:
             now["steps"] = (now.get("steps") or [])[-5:] + [step]
         r["now"] = now
+        if working:
+            r["working_at"] = time.time()
     try:
         _change(sid, change)
     except Exception as e:
         print(f"[{SERVICE_NAME}] what he is working on was not noted ({type(e).__name__})")
+
+
+# How long a "working" stamp is believed without the line of work ending it: a crashed instance never leaves the
+# client's microphone closed for good
+WORKING_BELIEVED_SECONDS = 240
+
+
+def _mark_working(sid: str, on: bool):
+    try:
+        _change(sid, lambda r: r.__setitem__("working_at", time.time()) if on else r.pop("working_at", None))
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] the line of work was not marked ({type(e).__name__})")
 
 
 def _teller(sid: str, job: dict, heard_text: str, client_id):
@@ -694,20 +714,33 @@ def _drain(sid: str, agent, who, client_id):
     job = _job(sid)
     while True:
         with _lock:
-            if not job["queue"]:
+            item = job["queue"].pop(0) if job["queue"] else None
+            if item is None:
                 job["running"] = False
-                return
-            item = job["queue"].pop(0)
+        if item is None:
+            starter = job.get("starter")
+            if starter is not None:
+                starter.join(5)                          # its "working" stamp lands BEFORE this one clears it
+            _mark_working(sid, False)
+            with _lock:
+                again = job["running"]                   # a new turn started meanwhile: its line of work is on
+            if again:
+                _mark_working(sid, True)
+            return
+        with _lock:
             fresh_question = not job["carry"]
             if fresh_question:
                 job["said_now"], job["narration"] = [], []
         text, failed, began = item["text"], False, time.time()
-        if fresh_question:
-            threading.Thread(target=_note_now, args=(sid,), kwargs={"reset": True}, daemon=True).start()
+        job["starter"] = threading.Thread(target=_note_now, args=(sid,), kwargs={"reset": fresh_question, "working": True},
+                                           daemon=True)
+        job["starter"].start()
+        more = None
         try:
             from core import voice_mode
-            with voice_mode.narrating(_teller(sid, job, text, client_id), job["said_now"]):
+            with voice_mode.narrating(_teller(sid, job, text, client_id), job["said_now"]) as state:
                 out = _brain(agent, text, who, client_id) or {}
+            more = state.get("more")
         except Exception as e:
             print(f"[{SERVICE_NAME}] the brain failed in a voice turn ({type(e).__name__})")
             out, failed = {}, True
@@ -743,22 +776,67 @@ def _drain(sid: str, agent, who, client_id):
             job["carry"] = []
         if not say:
             continue                                     # the whole answer was a second greeting: nothing is said
-        with _lock:
-            late = job["late_said"]
-            if not late:
-                job["answers"].append(say)
-                job["traces"].append(trace)
-        if late:
-            # He said he would come back: the answer is kept on the STORED row, so whichever call comes next - on
-            # any instance - speaks it, and the page is told one is waiting (`pending`).
-            trace["owed"] = True
+        _publish(sid, job, say, trace)
+        # A LONG ANSWER IS SPOKEN IN PIECES (the owner, 2026-12-08): the first piece is out; each next one is written
+        # NOW, while the one before is being spoken, from the same prompt and data (core/voice_mode.next_piece).
+        if failed or not more:
+            continue
+        from core import voice_mode
+        heard_so_far, pieces = [say], 1
+        while more and pieces < voice_mode.MAX_PIECES:
+            t_piece = time.time()
             try:
-                _change(sid, lambda r: (r.setdefault("owed", []).append(say),
-                                        r.__setitem__("traces", ((r.get("traces") or []) + [trace])[-TRACES_KEPT:])))
+                got = voice_mode.next_piece(more, heard_so_far)
             except Exception as e:
-                print(f"[{SERVICE_NAME}] a late answer was not kept to be spoken ({type(e).__name__})")
-                with _lock:
-                    job["answers"].append(say)
+                print(f"[{SERVICE_NAME}] the next spoken piece was not written ({type(e).__name__})")
+                break
+            piece = _clean_piece(got.get("reply"), agent, client_id)
+            if not piece:
+                break
+            try:
+                _brain_note(agent, piece, who, client_id)    # in the chat, like every line he speaks
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] a spoken piece was not stored ({type(e).__name__})")
+            pieces += 1
+            heard_so_far.append(piece)
+            _publish(sid, job, piece, {"k": item["key"], "piece": pieces, "brain_ms": int((time.time() - t_piece) * 1000),
+                                       "ready": round(time.time(), 3)})
+            more = more if got.get("more") else None
+
+
+def _clean_piece(text, agent, client_id) -> str:
+    """A next piece reaches the client through the same nets as every spoken word of ours: what cannot be said,
+    a second greeting, a question back, vendor names, the platform-words backstop (blocked = the answer stops)."""
+    say = no_counter_question(no_second_greeting(spoken(text), agent))
+    if not say or not client_id:
+        return say
+    try:
+        from core import client_speech, vendor_names, voice_agents
+        say = vendor_names.scrub(say, _lang_of(client_id))
+        return client_speech.outbound(say, where="voice_piece", client_id=int(client_id),
+                                      agent=voice_agents.persona_of(agent) or "")
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] a spoken piece was not checked; it is not spoken ({type(e).__name__})")
+        return ""
+
+
+def _publish(sid: str, job: dict, say: str, trace: dict):
+    """An answer (or a piece of one) is ready to be spoken: to the call that is waiting on this instance, or - when he
+    already said he would come back - kept on the STORED row for whichever call comes next (`pending` says ready)."""
+    with _lock:
+        late = job["late_said"]
+        if not late:
+            job["answers"].append(say)
+            job["traces"].append(trace)
+    if late:
+        trace["owed"] = True
+        try:
+            _change(sid, lambda r: (r.setdefault("owed", []).append(say),
+                                    r.__setitem__("traces", ((r.get("traces") or []) + [trace])[-TRACES_KEPT:])))
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] a late answer was not kept to be spoken ({type(e).__name__})")
+            with _lock:
+                job["answers"].append(say)
 
 
 def _inside(timing) -> dict:
@@ -946,9 +1024,14 @@ def turn(sid: str, row: dict, body: dict):
     with _lock:
         answers, job["answers"] = owed + job["answers"], []
         still = bool(job["running"] or job["queue"])
-        first = not answers and still and not job["late_said"] and not folded
-        if not answers and still:
-            job["late_said"] = True                      # from here the answer is OWED: `_drain` keeps it to be spoken
+        # A thanks / "got it" / a greeting never gets "I am looking into it": nothing is being looked into. If its few
+        # words are not ready yet they are simply spoken when they are (owed + the page's nudge).
+        first = not answers and still and not job["late_said"] and not folded and not small
+        if still:
+            # from here what is still being written (the answer, or its NEXT PIECE) is OWED: `_drain` keeps it on the
+            # stored row, the page sees "working" - microphone closed - and nudges the line to speak it
+            job["late_said"] = True
+        more_coming = bool(answers) and still
         seen_on_the_way = job["narration"] if first else []
         if first:
             job["narration"] = []
@@ -979,6 +1062,11 @@ def turn(sid: str, row: dict, body: dict):
     with _lock:
         if not (job["running"] or job["queue"]):
             job["late_said"] = False
+    if more_coming:
+        try:
+            _change(sid, lambda r: r.__setitem__("late", True))      # before he speaks: the page must never see "done"
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] the rest of the answer was not marked as owed ({type(e).__name__})")
     say, handed = " ".join(answers), False
     try:
         for chunk in _chunks(say, model):
@@ -993,6 +1081,7 @@ def turn(sid: str, row: dict, body: dict):
         traces, job["traces"] = job["traces"], []
     _record_turn(sid, row, {"k": key, "spoken": say, "ms": ms, "chars": len(say), "heard_chars": len(text) if real else 0,
                             "in": round(t0, 3), "at": round(time.time(), 3), **({"nudge": True} if nudge else {}),
+                            **({"more_coming": True} if more_coming else {}),
                             **({"came_back": True} if owed else {}), **({"traces": traces} if traces else {})})
 
 
@@ -1118,7 +1207,7 @@ def _record_turn(sid: str, row: dict, entry: dict):
             stored["turns"] = (stored.get("turns") or [])[-199:] + [entry]
             if row.get("time_up_said"):
                 stored["time_up_said"] = True
-            if entry.get("late"):
+            if entry.get("late") or entry.get("more_coming"):
                 stored["late"] = True                    # an answer is owed from here (cleared when it is spoken)
         fresh = _change(sid, add)
         row["turns"] = fresh.get("turns") or (row.get("turns") or []) + [entry]

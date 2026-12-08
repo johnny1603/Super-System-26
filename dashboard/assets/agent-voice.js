@@ -77,6 +77,9 @@
       if (s === 'thinking') session.thinkingAt = Date.now();
       if (s === 'listening' && before) yourTurn(session);      // the turn passes to the client: a clear, soft signal
     }
+    // THE MICROPHONE IS OPEN ONLY ON THE CLIENT'S TURN: closed from his question until the WHOLE answer is spoken -
+    // through the holding line, the work and every piece of a long answer - never between two pieces
+    mic(session, s === 'listening');
     // THINKING SHOWS THE CLIENT HIS OWN QUESTION (the owner, 2026-12-08): his heading of it from the server (`topic`),
     // until then the client's own words; and what he said on the way (`steps`). Never generic dots alone.
     var info = s === 'thinking' ? { since: session.thinkingAt, alive: session.alive, question: session.question,
@@ -86,8 +89,8 @@
     try { session.opts.onState(s, info); }
     catch (e) { mark(session, 'draw_failed'); }
   }
-  // THE MICROPHONE IS CLOSED WHILE HE SPEAKS (the owner's point 4): his own voice is never transcribed as the client,
-  // and the client is not pushed to talk over the answer he asked for. It opens the moment he stops.
+  // The microphone (the owner, 2026-12-08): his own voice is never transcribed as the client, and the client never
+  // finds himself talking into the middle of an answer. It opens once, when the whole answer is finished.
   function mic(session, open) {
     if (!session.conv || session.micOpen === open) return;
     try { session.conv.setMicMuted(!open); session.micOpen = open; } catch (e) { mark(session, 'mic_failed'); }
@@ -154,7 +157,6 @@
         // he stopped speaking: ask at once whether more is owed (a holding line is followed by the real answer)
         if (session.speaking && !speaking) session.askAt = Date.now();
         session.speaking = !!speaking;
-        mic(session, !speaking);
         show(session);
       },
       onDisconnect: function (details) { if (mine()) dropped(session, (details && (details.reason || details.message)) || 'closed'); },
@@ -170,7 +172,7 @@
     var conv = await window.ElevenLabsClient.Conversation.startSession(config);
     if (!mine()) { try { conv.endSession(); } catch (e) { /* closed */ } return; }
     session.conv = conv; session.micOpen = null;
-    mic(session, !session.speaking);                 // the greeting may already be playing: closed until he finishes
+    mic(session, false);                             // closed until the greeting is over and it is the client's turn
     if (!greeting && leg > 1) {
       // THE GREETING IS SAID ONCE A CALL. This is a reconnection: if the line greets by itself anyway, nobody hears it.
       session.hushed = true; session.hushedGreeting = false;

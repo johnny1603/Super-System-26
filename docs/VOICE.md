@@ -335,3 +335,27 @@ and comes back with the answer.
    its answer is spoken TOGETHER with the first one (`carry` in `_drain`) - one answer, never a competing second turn.
 
 `tests/test_voice_feel.py`.
+
+### The second round (2026-12-08, the owner's own solution)
+
+- **One spoken piece is at most 240 characters** (`voice_mode.CHUNK_MAX_CHARS`): two or three short sentences, about 15
+  seconds heard in Hebrew, written by the model in a second or two. The point is the WAIT: he opens his mouth after
+  one short piece, not after a monologue. When the answer needs more the model sets `voice_more`; `voice_mode.remember`
+  keeps the turn's own prompt and data, and `_drain` writes each next piece (`voice_mode.next_piece`, one model call,
+  nothing read again) WHILE the one before is spoken - at most `MAX_PIECES` (5) in one answer. Each piece passes the
+  same nets as every spoken word (`_clean_piece`: what cannot be said, a second greeting, a question back, vendor
+  names, the platform-words backstop) and is stored in the chat. Itzik is not split (his own voice path).
+- **While he works: one bar in continuous motion** under the client's question, kept across redraws; it is gone the
+  moment he speaks or the turn is the client's. "Your turn" is never shown while work is running: `/pending` says
+  `working` while an answer or its next piece is owed OR the line of work is running on ANY instance (`working_at`
+  on the stored row, believed for at most `WORKING_BELIEVED_SECONDS` so a crashed instance never locks the
+  microphone).
+- **The microphone is open ONLY on the client's turn** (`mic(session, s === 'listening')`): closed from his question
+  until the whole answer is out - through the holding line, the work and every piece. It opens once, with the signal.
+  This replaces point 6 of the first round: the client can no longer add words while he works.
+- **No social question, ever.** The greetings are a few warm words with no question ("היי, אני אורי. אני כאן.");
+  `no_counter_question` also takes out "מה איתך", "על מה נדבר", "הכול טוב?" and the like (only as questions - a
+  sentence like "here is how you can improve it" is never touched).
+- **A thanks ends the topic.** In a call an acknowledgement is never read as a yes to an offer (`chat_route.classify`:
+  voice approves nothing anyway) and is routed as small talk; `SMALL_TALK_NOTE` forbids saying he will check anything;
+  and a small-talk turn never gets "I am looking into it" - its few words are spoken when they are ready.

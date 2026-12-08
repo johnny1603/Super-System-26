@@ -146,6 +146,12 @@ def classify(message: str, last_reply: str = "", frustrated: bool = False,
     if social == "greeting":
         return dict(out("simple", "small talk"), small_talk=True)   # never a yes to anything
     if social == "ack" or ACK_RX.match(text):
+        # In a VOICE CALL an acknowledgement ends a topic: nothing is approved by voice (core/voice_mode), so it is
+        # never read as a yes to an offer and never starts work (the owner, 2026-12-08: "thanks, Uri" sent him off
+        # to research something nobody asked for)
+        from core import voice_mode
+        if voice_mode.active():
+            return dict(out("simple", "acknowledgement in a call"), small_talk=bool(social))
         if _asked_something(last_reply):
             return out("work", "acknowledges an offer")      # may be a yes: go up
         return dict(out("simple", "greeting or acknowledgement"), small_talk=bool(social))

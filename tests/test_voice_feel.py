@@ -182,10 +182,105 @@ class TheCall(Base):
             self.assertIn(persona, vs.SOURCES)
 
 
+class SpokenInPieces(Base):
+    def _idle(self, started):
+        job, t0 = vs._job(started["session"]), time.time()
+        while vs._busy(job) and time.time() - t0 < 5:
+            time.sleep(0.01)
+
+    def test_one_piece_is_short_and_the_next_is_written_while_it_is_spoken(self):
+        self.assertEqual(voice_mode.CHUNK_MAX_CHARS, 240)
+        self.assertIn(f"at most {voice_mode.CHUNK_MAX_CHARS} characters", voice_mode.NOTE)
+        self.assertIn(f"at most {voice_mode.CHUNK_MAX_CHARS} characters", voice_mode.NEXT_PIECE)
+        self._patch(vs, "WAIT_SECONDS", 0.4)
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.05)
+        gate = threading.Event()
+        pieces = iter([{"reply": "השני: עוגות מעוצבות.", "more": True}, {"reply": "והשלישי: עוגות טבעוניות.", "more": False}])
+        written = []
+
+        def piece(more, said):
+            written.append((more["system"], list(said)))
+            gate.wait(5)
+            return next(pieces)
+        self._patch(voice_mode, "next_piece", piece)
+
+        def brain(agent, text, who, cid):
+            self.asked.append(text)
+            with voice_mode.on():
+                voice_mode.remember({"voice_more": True}, "the same prompt", "the same data", "model-x", cid)
+            return {"reply": "שלושה ביטויים בעמוד הראשון. הראשון: עוגות יום הולדת."}
+        self._patch(vs, "_brain", brain)
+        started = self._open()
+        sid = started["session"]
+        self.assertEqual(self._said(self._call(started, "באילו ביטויים אני בעמוד הראשון?")),
+                         "שלושה ביטויים בעמוד הראשון. הראשון: עוגות יום הולדת.")       # the first piece, at once
+        self.assertEqual(vs.pending(sid, "admin-1")["state"], "working")              # the rest is on its way: mic closed
+        gate.set()
+        self._idle(started)
+        self.assertEqual(written[0], ("the same prompt", ["שלושה ביטויים בעמוד הראשון. הראשון: עוגות יום הולדת."]))
+        self.assertEqual(vs.pending(sid, "admin-1")["state"], "ready")
+        self.assertEqual(self._said(self._call(started, vs.READY, history=["q"])),
+                         "השני: עוגות מעוצבות. והשלישי: עוגות טבעוניות.")
+        self.assertIn("השני: עוגות מעוצבות.", self.notes)                               # every piece is in the chat
+        self.assertEqual(vs.pending(sid, "admin-1")["state"], "none")                 # the whole answer is out: his turn
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_working_stamp_from_any_instance_keeps_the_page_waiting_and_never_forever(self):
+        started = self._open()
+        sid = started["session"]
+        vs._mark_working(sid, True)
+        self.assertEqual(vs.pending(sid, "admin-1")["state"], "working")
+        vs._change(sid, lambda r: r.__setitem__("working_at", time.time() - vs.WORKING_BELIEVED_SECONDS - 1))
+        self.assertEqual(vs.pending(sid, "admin-1")["state"], "none")                 # a crashed instance never locks the mic
+        vs._mark_working(sid, True)
+        vs._mark_working(sid, False)
+        self.assertEqual(vs.pending(sid, "admin-1")["state"], "none")
+
+
+class AThanksEndsTheTopic(Base):
+    def test_in_a_call_a_thanks_is_never_a_yes_and_never_work(self):
+        from core import chat_route
+        offer = "רוצה שאבדוק גם את הקמפיינים?"
+        self.assertEqual(chat_route.classify("קיבלתי. תודה רבה אורי.", offer)["kind"], "work")    # in writing: may be a yes
+        with voice_mode.on():
+            self.assertEqual(chat_route.classify("קיבלתי. תודה רבה אורי.", offer)["kind"], "simple")
+        self.assertIn("ENDS the topic", voice_mode.SMALL_TALK_NOTE)
+
+    def test_a_thanks_never_gets_i_am_looking_into_it(self):
+        self._patch(vs, "WAIT_SECONDS", 0.15)
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.03)
+        release = threading.Event()
+
+        def slow():
+            release.wait(5)
+            return {"reply": "בכיף."}
+        self.reply = slow
+        started = self._open()
+        said = self._said(self._call(started, "קיבלתי. תודה רבה אורי."))
+        self.assertEqual(said, "")                                                     # never "let me check it properly"
+        self.assertNotIn(vs.LOOKING[2], self.notes)
+        release.set()
+        job, t0 = vs._job(started["session"]), time.time()
+        while vs._busy(job) and time.time() - t0 < 5:
+            time.sleep(0.01)
+        self.assertEqual(self._said(self._call(started, vs.READY, history=["x"])), "בכיף.")
+
+    def test_no_social_question_anywhere_in_a_call(self):
+        from core import voice_agents
+        for name, spec in voice_agents.AGENTS.items():
+            self.assertNotIn("?", spec["first_message"], name)                       # a few warm words, no question
+        for asked in ("מה איתך?", "על מה נדבר?", "הכל טוב?", "How have you been?"):
+            self.assertEqual(vs.no_counter_question("בוקר טוב. " + asked), "בוקר טוב.", asked)
+        kept = "הנה איך אתה יכול לשפר את הדירוג."
+        self.assertEqual(vs.no_counter_question(kept), kept)                          # content is never taken out
+
+
 class ThePage(unittest.TestCase):
     def test_the_microphone_is_closed_while_he_speaks_and_the_turn_is_signalled(self):
         js = _src("dashboard", "assets", "agent-voice.js")
-        self.assertIn("mic(session, !speaking);", js)
+        # open ONLY on the client's turn: closed through the work and between the pieces of one answer
+        self.assertIn("mic(session, s === 'listening');", js)
+        self.assertNotIn("mic(session, !speaking)", js)
         self.assertIn("session.conv.setMicMuted(!open)", js)
         self.assertIn("if (s === 'listening' && before) yourTurn(session);", js)
         self.assertIn("/muted state/i.test(", js)                    # a failed mute never ends or reconnects the call
@@ -198,6 +293,11 @@ class ThePage(unittest.TestCase):
         self.assertIn("vc_checking_m:", page)
         self.assertIn("vc_checking_f:", page)
         self.assertIn("w.persona = id;", page)
+        # one bar in continuous motion while he works, kept across redraws, gone when he speaks or it is the client's turn
+        self.assertIn("note._bar.className = 'vc-bar'", page)
+        self.assertIn("if (state !== 'thinking' && note._bar)", page)
+        self.assertIn("@keyframes vcBar", page)
+        self.assertIn("if (n !== note._bar) n.remove();", page)
         self.assertIn('"your_turn"', _src("core", "voice_session.py"))            # the page's marks are kept
 
 

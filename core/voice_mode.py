@@ -31,7 +31,22 @@ NOTE = ("THIS TURN IS SPOKEN: the client is talking to you in a live voice conve
         "When the client asked something concrete, your reply IS the answer to it: no greeting, no 'how are you', no "
         "'what is on your mind' - he just told you. 'said_while_you_worked' are the lines you ALREADY said aloud in "
         "this turn while you were checking (what you were looking at, what you saw on the way): never repeat them and "
-        "never say again that you are checking - continue from them straight into the answer.")
+        "never say again that you are checking - continue from them straight into the answer. "
+        "ONE SPOKEN PIECE: `reply` is at most " + "240" + " characters - two or three short sentences, the heart of "
+        "the answer first. When the answer truly needs more, stop at the end of a sentence and set \"voice_more\": "
+        "true: you will be asked for the next piece while this one is being spoken. Never a question about how the "
+        "client is, never a social opener - answer and keep moving.")
+# THE LENGTH OF ONE SPOKEN PIECE (2026-12-08, the owner's own solution): the point is a shorter WAIT - he opens his
+# mouth after writing one short piece, not after assembling a monologue. 240 characters = two or three short
+# sentences, about 15 seconds heard in Hebrew; written by the model in a second or two. A longer answer comes as
+# consecutive pieces, each written while the one before is spoken (`next_piece`), at most MAX_PIECES in one answer.
+CHUNK_MAX_CHARS = 240
+MAX_PIECES = 5
+NEXT_PIECE = ("CONTINUE THE SPOKEN ANSWER. `already_said` is what you have said aloud in this answer so far. Write ONLY "
+              "the next piece in `reply`: at most 240 characters, two or three short sentences, continuing naturally "
+              "from where you stopped - never repeating, never re-introducing the subject, never a question to the "
+              "client. Set \"voice_more\": true only if yet another piece is truly needed after this one. No cards, "
+              "no proposed_action, no card_decision, nothing else changes.")
 
 # A greeting / thanks / "ok" said IN A CALL (replaces chat_route.SIMPLE_NOTE there). The call already opened with his
 # greeting, and a client who says "good morning, Uri" is usually one breath away from his question: a question back
@@ -39,7 +54,9 @@ NOTE = ("THIS TURN IS SPOKEN: the client is talking to you in a live voice conve
 SMALL_TALK_NOTE = ("This message is small talk said in a LIVE CALL that already opened with your greeting. Answer in "
                    "a few words, warmly, in the client's language: return the greeting once, or take the thanks "
                    "lightly. NO question of any kind - never 'how are you', never 'what's on the agenda', never 'how "
-                   "can I help': the client is about to tell you. No facts about the account, no offer, no card.")
+                   "can I help': the client is about to tell you. A thanks, 'got it' or 'ok' ENDS the topic: answer "
+                   "in a few words and stop - never say you will check, look into or research anything, start "
+                   "nothing. No facts about the account, no offer, no card.")
 
 # HOW A TURN ARRIVED is a property of the turn itself: client_communications.via = "voice" (agents/client_agent.
 # log_communication sets it for everything stored while a voice turn runs; a typed turn has none). The audio is NOT
@@ -103,11 +120,34 @@ def for_model() -> dict:
 @contextmanager
 def narrating(say, said: list):
     """While a spoken turn runs: `say(key, facts)` receives what the readers learn; `said` is what was spoken."""
-    token = _narrator.set({"say": say, "said": said, "keys": set()})
+    state = {"say": say, "said": said, "keys": set(), "more": None}
+    token = _narrator.set(state)
     try:
-        yield
+        yield state
     finally:
         _narrator.reset(token)
+
+
+def remember(result, system, data, model, client_id):
+    """Called with the chat turn's model answer: in a spoken turn whose answer says `voice_more`, what is needed to
+    write the next piece is kept (the same prompt and data - nothing is read again). Returns the result unchanged."""
+    state = _narrator.get()
+    if state is not None and active() and isinstance(result, dict):
+        state["more"] = ({"system": system, "data": data, "model": model, "client_id": client_id}
+                         if result.get("voice_more") else None)
+    return result
+
+
+def next_piece(more: dict, already_said: list) -> dict:
+    """{"reply", "more"}: the next spoken piece, written from the SAME prompt and data as the answer it continues.
+    One model call; raises what the call raises (the caller stops the answer there)."""
+    import json
+    from core.claude_json import safe_claude_json_call
+    data = str(more["data"]) + "\n\n" + json.dumps({"voice_next_piece": NEXT_PIECE, "already_said": list(already_said)},
+                                                   ensure_ascii=False)
+    out = safe_claude_json_call(more["system"], data, max_tokens=700, model=more["model"], client_id=more["client_id"],
+                                cost_category="claude_support", retry_empty=False, json_retry=False) or {}
+    return {"reply": str(out.get("reply") or ""), "more": bool(out.get("voice_more"))}
 
 
 # What he says while a reader works, per key: `about` = what the client's question must touch for the line to be worth

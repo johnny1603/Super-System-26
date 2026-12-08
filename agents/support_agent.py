@@ -75,6 +75,7 @@ from agents.client_agent import get_client, get_activity, get_communications, lo
 from agents.onboarding_agent import LANGUAGE_RULE
 from core.client_language import REPLY_LANGUAGE_RULE
 from core.voice_mode import SPOKEN_RULE
+from core import voice_mode
 from core import chat_approval, chat_automation, destinations
 from core import manager_identity
 from core import model_routing
@@ -1960,6 +1961,11 @@ def _answer_support_question(client_id: int, message: str, help_connection: str 
                     cost_category="claude_support", retry_empty=last_try),
                 message=message, client_id=client_id, decision=decision),
         )
+        # In a voice call the answer is ONE short spoken piece; `remember` keeps what the next piece is written from
+        # (the same prompt and data) when the model says there is more (core/voice_mode; nothing outside a call)
+        if voice_mode.active():
+            voice_mode.remember(result, cached_system(_with_governance(SYSTEM + manager_line, light)), user_message,
+                                decision.get("model"), client_id)
     except Exception as e:
         # ANY failure — unparseable JSON, but also the API timeouts/overloads
         # that the old `except ClaudeJSONError` let through as a bare 500
@@ -3272,6 +3278,10 @@ def _answer_persona_question(client_id: int, persona_id: str, persona: dict, mes
                     max_tokens=CHAT_TURN_MAX_TOKENS, model=model, effort=CHAT_TURN_EFFORT,
                     client_id=client_id, cost_category="claude_support", retry_empty=last_try),
                 message=message, recent=history, client_id=client_id, decision=decision))
+        # a voice call's next spoken piece is written from the same prompt and data (core/voice_mode)
+        if voice_mode.active():
+            voice_mode.remember(result, cached_system(system), _model_data(payload=payload, client=client), decision.get("model"),
+                                client_id)
     except Exception as e:
         return _technical_failure(client_id, persona_id, message, "persona_llm_call", e)
     if light:

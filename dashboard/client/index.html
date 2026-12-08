@@ -566,6 +566,12 @@ body {
 .vc-state .vc-steps { flex: 1 0 100%; display: flex; flex-direction: column; gap: 2px; padding-inline-start: 28px; }
 .vc-state .vc-step { font-size: 0.85em; color: var(--text-muted, #6B655E); }
 .vc-state .vc-step::before { content: '✓ '; color: #5FCF8A; }
+.vc-state .vc-bar { flex: 1 0 100%; display: block; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(232, 80, 42, 0.15); }
+.vc-state .vc-bar i { display: block; width: 35%; height: 100%; border-radius: 2px; background: currentColor; animation: vcBar 1.3s ease-in-out infinite; }
+@keyframes vcBar { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
+[dir="rtl"] .vc-state .vc-bar i { animation-name: vcBarRtl; }
+@keyframes vcBarRtl { 0% { transform: translateX(110%); } 100% { transform: translateX(-300%); } }
+@media (prefers-reduced-motion: reduce) { .vc-state .vc-bar i { animation-duration: 3s; } }
 .vc-state .vc-still { flex: 1 0 100%; padding-inline-start: 28px; font-size: 0.85em; color: var(--text-muted, #6B655E); }
 .vc-state.vc-speaking .vc-mark i { width: 4px; height: 14px; border-radius: 2px; animation: personWave 0.7s ease-in-out infinite; }
 .vc-state.vc-speaking .vc-mark i:nth-child(2) { animation-delay: 0.15s; }
@@ -8066,8 +8072,16 @@ function drawVoiceState(w, note, state, info) {
   if (note._tick) { clearInterval(note._tick); note._tick = null; }
   ['listening', 'thinking', 'speaking'].forEach(k => { w.root.classList.toggle('cw-' + k, k === state); note.classList.toggle('vc-' + k, k === state); });
   note.classList.remove('vc-quiet');
+  // WHILE HE WORKS, ONE BAR IN CONTINUOUS MOTION (the owner, 2026-12-08): the other side is thinking. Kept across
+  // redraws (a re-created bar would restart and jump); gone the moment he speaks or it is the client's turn.
+  if (state !== 'thinking' && note._bar) { note._bar.remove(); note._bar = null; }
   if (!state) return;
   note.classList.add('vc-state');
+  if (state === 'thinking' && !note._bar) {
+    note._bar = document.createElement('span'); note._bar.className = 'vc-bar'; note._bar.setAttribute('aria-hidden', 'true');
+    note._bar.appendChild(document.createElement('i')); note.appendChild(note._bar);
+  }
+  const put = el => note.insertBefore(el, note._bar || null);
   note.setAttribute('role', 'status'); note.setAttribute('aria-live', 'polite');
   const paint = () => {
     const seconds = state === 'thinking' && info && info.since ? Math.max(0, Math.round((Date.now() - info.since) / 1000)) : 0;
@@ -8075,7 +8089,7 @@ function drawVoiceState(w, note, state, info) {
     if (state === 'thinking' && info && info.alive === 'offline') key = 'vc_offline';
     else if (state === 'thinking' && seconds >= VC_LONG_AFTER_S) key = info && info.alive === 'working' ? 'vc_thinking_long' : 'vc_thinking_quiet';
     note.classList.toggle('vc-quiet', key === 'vc_thinking_quiet' || key === 'vc_offline');
-    note.textContent = '';
+    Array.from(note.childNodes).forEach(n => { if (n !== note._bar) n.remove(); });
     const mark = document.createElement('span'); mark.className = 'vc-mark'; mark.setAttribute('aria-hidden', 'true');
     mark.appendChild(document.createElement('i')); mark.appendChild(document.createElement('i')); mark.appendChild(document.createElement('i'));
     const words = document.createElement('span');
@@ -8091,20 +8105,20 @@ function drawVoiceState(w, note, state, info) {
     } else {
       words.textContent = uallakI18n.t(key);
     }
-    note.appendChild(mark); note.appendChild(words);
+    put(mark); put(words);
     if (asked && info.steps && info.steps.length) {
       const steps = document.createElement('span'); steps.className = 'vc-steps';
       info.steps.slice(-3).forEach(s => { const li = document.createElement('span'); li.className = 'vc-step'; li.textContent = s; steps.appendChild(li); });
-      note.appendChild(steps);
+      put(steps);
     }
     if (asked && seconds >= VC_LONG_AFTER_S && key !== 'vc_thinking') {
       const more = document.createElement('span'); more.className = 'vc-still'; more.textContent = uallakI18n.t(key);
-      note.appendChild(more);
+      put(more);
     }
     if (state === 'thinking' && seconds >= VC_LONG_AFTER_S) {
       const since = document.createElement('span'); since.className = 'vc-since';
       since.textContent = uallakI18n.t('vc_seconds').replace('{n}', seconds);
-      note.appendChild(since);
+      put(since);
     }
   };
   paint();

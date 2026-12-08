@@ -30,21 +30,21 @@ SOFT_TIMEOUT_SECONDS = -1
 
 AGENTS = {
     "itzik":  {"voice_id": "gO1BelrHumqvhEQhR5eo", "audience": "owner", "name": "uallak - Itzik",
-               "first_message": "היי, אני איציק. מה קורה?"},
+               "first_message": "היי, אני איציק. אני כאן."},
     "johnny": {"voice_id": "rnJHph3Xoi3TM0HQ6D3C", "audience": "client", "name": "uallak - Johnny",
-               "first_message": "היי, אני ג׳וני. על מה נדבר?"},
+               "first_message": "היי, אני ג׳וני. אני כאן."},
     "nissim": {"voice_id": "3127MrgX9FYDd2e8R2aa", "audience": "client", "name": "uallak - Nissim",
-               "first_message": "היי, אני ניסים. על מה נדבר?"},
+               "first_message": "היי, אני ניסים. אני כאן."},
     "elinor": {"voice_id": "Dedwlgg5dKEIOUaCKC3l", "audience": "client", "name": "uallak - Elinor",
-               "first_message": "היי, אני אלינור. על מה נדבר?"},
+               "first_message": "היי, אני אלינור. אני כאן."},
     "uri":    {"voice_id": "TjmbECNKhs6TWi6qkDNQ", "audience": "client", "name": "uallak - Uri",
-               "first_message": "היי, אני אורי. על מה נדבר?"},
+               "first_message": "היי, אני אורי. אני כאן."},
     "yoav":   {"voice_id": "FKpFOSrbMaCTBKeQXMGM", "audience": "client", "name": "uallak - Yoav",
-               "first_message": "היי, אני יואב. על מה נדבר?"},
+               "first_message": "היי, אני יואב. אני כאן."},
     "maya":   {"voice_id": "D8QJ2omN9dwWjqKcr2tO", "audience": "client", "name": "uallak - Maya",
-               "first_message": "היי, אני מאיה. על מה נדבר?"},
+               "first_message": "היי, אני מאיה. אני כאן."},
     "lior":   {"voice_id": "viKUfvi5zuqFykR2CBa8", "audience": "client", "name": "uallak - Lior",
-               "first_message": "היי, אני ליאור. על מה נדבר?"},
+               "first_message": "היי, אני ליאור. אני כאן."},
 }
 OPEN_CLIENTS_SETTING = "voice_open_client_ids"
 OPEN_CLIENTS_DEFAULT = "27"          # the owner's own test account; nobody else until the privacy policy covers voice
