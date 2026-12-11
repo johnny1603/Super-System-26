@@ -57,6 +57,17 @@ REFUSAL = {
         "ru": "Ваши кредиты на этот вид работы израсходованы.",
     },
 }
+# A CLIENT IS NEVER TOLD WORK IS UNDERWAY WHEN IT IS NOT (the owner, 2026-12-12). SORTING is a promise, and it is
+# said ONLY when Itzik's request is PROVEN open (`open_gap` -> "opened": the work request came back `waiting`, or the
+# same problem is already with him). When the request was refused, failed or could not be recorded, the client reads
+# NOT_YET instead - no promise, no "being handled" - and the owner is told at once that nothing stands behind it.
+NOT_YET = {
+    "he": "את זה אני עדיין לא יודע לעשות, ואני לא אבטיח לכם מועד שאין לי.",
+    "en": "This is something I can't do yet, and I won't promise you a date I don't have.",
+    "fr": "C'est quelque chose que je ne sais pas encore faire, et je ne vous promettrai pas une date que je n'ai pas.",
+    "ar": "هذا شيء لا أستطيع فعله بعد، ولن أعدكم بموعد لا أملكه.",
+    "ru": "Этого я пока не умею, и не стану обещать срок, которого у меня нет.",
+}
 BACK = {
     "he": "חזרתי עם התשובה לשאלה ששאלתם: «{q}»",
     "en": "I'm back with the answer to your question: “{q}”",
@@ -149,6 +160,19 @@ def with_sorting(reply: str, lang: str) -> str:
     return f"{kept}\n\n{line}".strip()
 
 
+def with_not_yet(reply: str, lang: str) -> str:
+    """A gap whose request did NOT open: what was useful stays, the wall goes, and the closing line promises nothing."""
+    line = NOT_YET[_lang(lang)]
+    promise = SORTING[_lang(lang)]
+    kept = " ".join(p for p in _sentences(without_walls(reply)) if p.strip() not in (line, promise)).strip()
+    return f"{kept}\n\n{line}".strip()
+
+
+def closing(reply: str, item: dict, lang: str) -> str:
+    """The reply of a gap turn: the promise only when the request behind it is proven open."""
+    return with_sorting(reply, lang) if (item or {}).get("opened") else with_not_yet(reply, lang)
+
+
 def guard(client_id: int, persona_id: str, message: str, reply: str, result: dict, lang: str) -> str:
     """Every chat turn, before its follow-up is decided. A marked refusal that stands -> the exact words. A marked
     refusal that does not stand, or a vague wall with nothing marked -> the turn becomes a gap (escalated by the
@@ -185,6 +209,17 @@ def _write(client_id: int, items: list):
     work_requests._write(f"{PREFIX}{int(client_id)}", items[-KEEP:])
 
 
+def clients_with_items() -> list:
+    """Client ids that have an owed-answers record (the owner's and the operator's views). Never raises."""
+    try:
+        from core import work_requests
+        rows = (work_requests._db().table("app_settings").select("key").like("key", PREFIX + "%").execute().data) or []
+        return sorted(int(r["key"][len(PREFIX):]) for r in rows if str(r.get("key") or "")[len(PREFIX):].isdigit())
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] the owed-answer records were not listed ({type(e).__name__})")
+        return []
+
+
 def owed(client_id: int) -> list:
     try:
         return [i for i in _read(client_id) if i.get("status") == "owed"]
@@ -195,8 +230,36 @@ def owed(client_id: int) -> list:
 _coming_back = {}            # thread-free marker: the question being re-asked -> True when it was a gap again
 
 
+def _is_open(record: dict) -> bool:
+    """Is Itzik's request really with him? `waiting` = queued for his sweep; `done` with `already_reported` = the
+    same problem is already in his hands. Refused, failed, or no record id = no."""
+    record = record if isinstance(record, dict) else {}
+    if not record.get("id"):
+        return False
+    if record.get("status") == "waiting":
+        return True
+    state = str(((record.get("output") or {}).get("state")) or ((record.get("result") or {}).get("state")) or "")
+    return record.get("status") == "done" and state == "already_reported"
+
+
+def _not_opened(client_id: int, persona_id: str, item: dict, why: str):
+    """The owner hears it now, once per question: a client asked, the agent could not do it, and NOTHING is open."""
+    try:
+        from core import chat_fallback
+        chat_fallback.alert_once(
+            "owed_answer", client_id, f"gap_not_opened:{item.get('key') or item.get('id')}",
+            f"[GAP WITH NOTHING BEHIND IT] client {client_id} asked the {persona_id} chat: "
+            f"\"{str(item.get('question') or '')[:300]}\". The agent could not do it ({item.get('gap') or 'no reason given'}) "
+            f"and the request to Itzik did NOT open ({why}). The client was told plainly that it cannot be done yet - "
+            f"no promise was made. Nothing is being worked on until you act.", days=7)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: the owner was not told a gap has nothing behind it ({type(e).__name__})")
+
+
 def open_gap(client_id: int, persona_id: str, message: str, gap: str, lang: str = "he") -> dict:
-    """The question is owed and Itzik has it. The same question already owed -> nothing new. Never raises."""
+    """The question is owed and Itzik has it. The same question already owed -> nothing new. Never raises.
+    The returned item carries "opened": True ONLY when his request is proven open (`_is_open`) - the caller says the
+    promise on that and on nothing else. {} / "opened" False = no promise."""
     try:
         if not client_id:
             return {}
@@ -208,7 +271,7 @@ def open_gap(client_id: int, persona_id: str, message: str, gap: str, lang: str 
         items = _read(client_id)
         same = next((i for i in items if i.get("status") == "owed" and i.get("key") == key), None)
         if same:
-            return same
+            return {**same, "opened": bool(same.get("request_id"))}
         item = {"id": secrets.token_hex(4), "key": key, "persona": persona_id, "lang": _lang(lang),
                 "question": str(message or "")[:600], "gap": str(gap or "")[:300], "at": _now().isoformat(),
                 "status": "owed", "tries": 0}
@@ -220,12 +283,29 @@ def open_gap(client_id: int, persona_id: str, message: str, gap: str, lang: str 
             f"Find out why the agent could not do this and fix it (a read that is not reaching the chat, a missing "
             f"tool, a broken connection) so the same question can be answered. The client will be asked again "
             f"automatically when you are done.")
+        if not _is_open(record):
+            why = (f"{record.get('status') or 'no record'}"
+                   + (f": {record.get('refusal')}" if record.get("refusal") else "")
+                   + (f": {record.get('error')}" if record.get("error") else ""))
+            item.update(status="not_opened", why=why[:200])
+            _not_opened(client_id, persona_id, item, why)
+            try:
+                items.append(item)
+                _write(client_id, items)
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] client {client_id}: the unopened gap was not recorded ({type(e).__name__})")
+            return {**item, "opened": False}
         item["request_id"] = record.get("id") or ""
         items.append(item)
-        _write(client_id, items)
-        return item
+        _write(client_id, items)                   # not written = not owed = nobody comes back: then no promise either
+        return {**item, "opened": True}
     except Exception as e:
         print(f"[{SERVICE_NAME}] client {client_id}: the owed answer was not recorded ({type(e).__name__})")
+        try:
+            _not_opened(client_id, persona_id, {"key": "unrecorded", "question": message, "gap": gap},
+                        f"the owed answer could not be recorded ({type(e).__name__})")
+        except Exception:
+            pass
         return {}
 
 

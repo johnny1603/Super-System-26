@@ -131,3 +131,26 @@ written at most once a minute per instance) and shown on `/admin/team/` beside `
 3. **Sweep every alert call site** (381 lines call an alert; about 25 were declared `business(...)` / `broken(...)`,
    found by search). An undeclared business alert is labelled by its wording and can reach the operator as a fault or
    unclassified - noise, not silence. Go through all of them once.
+
+## 2026-12-12: a promise only with a request behind it; the operator's desk is visible
+
+Client 27 asked the media agent for a theme song. He answered that he had no action for music, told the client "it is
+in my hands now and I will come back with the answer", and nothing was being worked on.
+
+- **The gap itself is closed**: the media agent has the client card `create_music` (`core/music_actions.py`), which runs
+  `production_house.music` - the function the kind `lior/music` already ran for the other agents. The vendor call has
+  not run live; the first click is its first call.
+- **The promise is conditional.** `no_wall.open_gap` returns `opened: True` only when the request to the operator is
+  proven open: the work request came back `waiting` (queued for his sweep) or `done` with `already_reported` (the same
+  problem is already with him). Refused, failed, no record, or the owed answer could not be written -> `opened` is
+  false, the item is stored `not_opened`, the client reads `no_wall.NOT_YET` (no promise), and the owner gets one alert
+  saying nothing stands behind it. `support_agent._follow_up` closes the turn with `no_wall.closing`.
+- **Why the owner saw only an alert**: a `capability_gap` alert is a list of what to build; it never enters the
+  operator's queue (`BUSINESS_SOURCES`). Only the work request does. Whether client 27's request opened, was folded
+  into an earlier one, or waited behind the daily cap is NOT known from the code - read it:
+  `bash scripts/owed_answers.sh 27`.
+- **The operator can look**: tools `requests_to_me` (requests addressed to him, his queue, owed answers),
+  `my_history`, and `what_is_connected` (what each connected vendor key already does - names and set / not set only),
+  which he must read before recommending any new vendor, account or payment.
+- **The owner can look**: `/admin/operator/` -> "what he did, when and with whom" (`core/operator_history.py`,
+  `GET /api/admin/operator/history`), filter: with the owner / with the agents / system alerts.

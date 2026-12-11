@@ -277,6 +277,55 @@ ORGANIC_LANE_LINE = {
 }
 
 
+# ─── 5. a standing direction is the client's, with the account manager (2026-12-12) ──────────────
+# ליאור told client 27 a song would be "הצליל הקבוע של SHIN SEKAI בכל סרטון". A specialist delivers a piece; what the
+# business will ALWAYS do (its sound, look, tone) is a brand decision. A sentence in which a specialist states one as
+# settled is removed - a QUESTION to the client ("רוצים ש...?") is not a statement and stays.
+_THING = {
+    "he": r"צליל|סאונד|מנגינ|ג'ינגל|שיר|מוזיק|מראה|סגנון|עיצוב|צבע|פלטה|גופן|פונט|לוגו|טון|סלוגן|חתימה|שפה",
+    "en": r"sound|jingle|song|music|look|style|design|colou?r|palette|font|typeface|logo|tone|slogan|signature",
+    "fr": r"son|jingle|chanson|musique|style|design|couleur|palette|police|logo|ton|slogan|signature",
+    "ar": r"صوت|لحن|أغنية|موسيق|مظهر|أسلوب|تصميم|لون|خط|شعار|نبرة|توقيع",
+    "ru": r"звук|джингл|песн|музык|стил|дизайн|цвет|палитр|шрифт|логотип|тон|слоган|подпись",
+}
+# "permanent / from now on / in every video" - counts ONLY in a sentence that also names a brand THING
+# ("our regular customers" and "from now on I send drafts here" are not brand decisions)
+STANDING = {
+    "he": (r"ה?קבוע(?:ה|ים|ות)?(?![א-ת])|(?:מעכשיו|מהיום)(?:\s+והלאה)?|בכל\s+(?:סרטון|פוסט|פרסום|תוכן|מודעה)"),
+    "en": (r"\b(?:permanent(?:ly)?|signature|official|standing)\b|\bfrom now on\b|\bgoing forward\b|"
+           r"\bin (?:every|all (?:your|the)) (?:videos?|posts?|ads?|pieces?)\b"),
+    "fr": (r"\b(?:permanente?s?|officiel(?:le)?s?|attitrée?s?)\b|désormais|dorénavant|"
+           r"dans (?:chaque|toutes? (?:les|vos)) (?:vidéos?|publications?)"),
+    "ar": r"دائم|ثابت|رسمي|من الآن فصاعد|في كل (?:فيديو|منشور)",
+    "ru": r"постоянн|фирменн|официальн|отныне|с этого момента|в каждом (?:видео|ролике|посте)",
+}
+_QUESTION = re.compile(r"[?؟]\s*$")
+
+
+def is_standing_claim(sentence: str) -> bool:
+    """A statement (not a question) that fixes a standing direction for the business: a standing word AND a brand
+    thing in the same sentence."""
+    s = (sentence or "").strip()
+    if not s or _QUESTION.search(s):
+        return False
+    return any(re.search(STANDING[lang], s, re.IGNORECASE) and re.search(_THING[lang], s, re.IGNORECASE)
+               for lang in STANDING)
+
+
+def drop_standing_claims(reply: str) -> tuple:
+    """(reply, [the removed sentences]). When every sentence would go the reply is the removed list's remainder:
+    empty - the caller's fixed line is then all the client reads about it."""
+    removed = []
+
+    def kill(sentence):
+        if is_standing_claim(sentence):
+            removed.append(sentence.strip())
+            return True
+        return False
+    out, dropped = _drop(reply or "", kill)
+    return (out, removed) if dropped else (reply, [])
+
+
 def lane_payload(persona_id: str, part: dict) -> dict:
     """The account data without what belongs to another specialist's lane:
     the paid-search specialist is not handed the organic plan or the organic

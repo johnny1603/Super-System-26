@@ -108,8 +108,31 @@ class Guard(unittest.TestCase):
         self.assertEqual(out, "Your site has 12 pages.\n\n" + no_wall.SORTING["en"])
         for table in (no_wall.SORTING, no_wall.BACK, *no_wall.REFUSAL.values()):
             self.assertEqual(set(table), {"he", "en", "fr", "ar", "ru"})
-        from core import chat_fallback
-        self.assertIs(chat_fallback._GAP_FALLBACK, no_wall.SORTING)
+        self.assertEqual(set(no_wall.NOT_YET), {"he", "en", "fr", "ar", "ru"})
+
+    def test_the_promise_is_said_only_with_an_open_request_behind_it(self):
+        # the owner, 2026-12-12: ליאור told client 27 "זה בטיפול שלי עכשיו" and nothing was being handled
+        said = "Your site has 12 pages. I can't run that from here yet."
+        self.assertEqual(no_wall.closing(said, {"opened": True}, "en"), "Your site has 12 pages.\n\n" + no_wall.SORTING["en"])
+        for nothing in ({}, None, {"opened": False}, {"request_id": "r1"}):
+            out = no_wall.closing(said, nothing, "en")
+            self.assertEqual(out, "Your site has 12 pages.\n\n" + no_wall.NOT_YET["en"])
+        # a promise the model or an earlier step already wrote is taken out with it
+        out = no_wall.closing(no_wall.SORTING["he"], {}, "he")
+        self.assertEqual(out, no_wall.NOT_YET["he"])
+        for lang, line in no_wall.NOT_YET.items():
+            self.assertNotIn(no_wall.SORTING[lang], line)
+        for record, is_open in (({"id": "r1", "status": "waiting"}, True),
+                                ({"id": "r1", "status": "done", "output": {"state": "already_reported"}}, True),
+                                ({"id": "r1", "status": "done", "output": {}}, False),
+                                ({"id": "r1", "status": "refused", "refusal": "loop"}, False),
+                                ({"id": "r1", "status": "failed"}, False), ({"status": "failed"}, False), ({}, False)):
+            self.assertEqual(no_wall._is_open(record), is_open, record)
+        sa = _read("agents", "support_agent.py")
+        follow = sa[sa.index("def _follow_up("):sa.index("def _no_wall(")]
+        self.assertIn("no_wall.closing(", follow)
+        self.assertNotIn("with_sorting", follow)
+        self.assertNotIn("SORTING", _read("core", "chat_fallback.py"))
 
 
 class Owed(unittest.TestCase):
@@ -120,21 +143,46 @@ class Owed(unittest.TestCase):
         self.saved = (work_requests._read, work_requests._write, technical_escalation.report, no_wall._ask_again)
         work_requests._read = lambda key: self.store.get(key)
         work_requests._write = lambda key, value: self.store.__setitem__(key, value)
-        technical_escalation.report = lambda agent, cid, what: self.reports.append((agent, cid, what)) or {"id": "r1"}
+        technical_escalation.report = lambda agent, cid, what: (self.reports.append((agent, cid, what))
+                                                                or {"id": "r1", "status": "waiting"})
         self.saved_post = no_wall._post
         no_wall._post = lambda *a: self.posts.append(a)
+        from core import chat_fallback
+        self.cf, self.saved_once, self.told = chat_fallback, chat_fallback.alert_once, []
+        chat_fallback.alert_once = lambda *a, **k: self.told.append(a) or True
 
     def tearDown(self):
         self.wr._read, self.wr._write, self.te.report, no_wall._ask_again = self.saved
         no_wall._post = self.saved_post
+        self.cf.alert_once = self.saved_once
+
+    def test_a_request_that_did_not_open_is_not_a_promise_and_the_owner_hears_now(self):
+        for record in ({"id": "r9", "status": "refused", "refusal": "loop"}, {"status": "failed"}):
+            self.store.clear()
+            self.told.clear()
+            self.te.report = lambda agent, cid, what, r=record: r
+            item = no_wall.open_gap(27, "media", "תכין לי שיר נושא למותג", "no action creates music", "he")
+            self.assertFalse(item.get("opened"), record)
+            self.assertEqual(no_wall.owed(27), [])                              # nobody will "come back": it is not owed
+            self.assertEqual(self.store["owed_answers:27"][0]["status"], "not_opened")
+            self.assertEqual(len(self.told), 1)
+            self.assertIn("did NOT open", self.told[0][3])
+            self.assertIn("no promise was made", self.told[0][3])
+        # the record could not even be written: no promise either
+        self.te.report = lambda agent, cid, what: {"id": "r1", "status": "waiting"}
+        self.wr._write = lambda key, value: (_ for _ in ()).throw(RuntimeError("down"))
+        self.store.clear()
+        self.assertFalse(no_wall.open_gap(27, "media", "another question entirely", "x", "he").get("opened"))
 
     def test_a_gap_goes_to_itzik_and_the_answer_comes_back(self):
         item = no_wall.open_gap(27, "website", "על אילו ביטויים אני בעמוד הראשון?", "live positions", "he")
         self.assertEqual(self.reports[0][0], "uri")
         self.assertIn("A CLIENT IS WAITING", self.reports[0][2])
         self.assertEqual(item["request_id"], "r1")
-        no_wall.open_gap(27, "website", "על אילו ביטויים אני בעמוד הראשון?", "live positions", "he")
-        self.assertEqual(len(self.reports), 1)                                   # the same question: once
+        self.assertTrue(item["opened"])                                          # proven open: the promise may be said
+        self.assertEqual(self.told, [])
+        self.assertTrue(no_wall.open_gap(27, "website", "על אילו ביטויים אני בעמוד הראשון?", "live positions", "he")["opened"])
+        self.assertEqual(len(self.reports), 1)                                  # the same question: once
         no_wall._ask_again = lambda cid, it: "אתם בעמוד הראשון על 7 ביטויים."
         self.assertTrue(no_wall.settled(27, "r1", "done", {"answer": "fixed the read"}))
         self.assertEqual(self.posts[0][1], "website")

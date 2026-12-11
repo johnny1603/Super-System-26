@@ -462,10 +462,14 @@ class CapabilityGapReply(unittest.TestCase):
         self.assertNotIn("ידני", clean)
         self.assertIn("מה שכן אפשר עכשיו", clean)
 
-    def test_nothing_left_gets_a_plain_next_step(self):
+    def test_nothing_left_promises_nothing(self):
+        # 2026-12-12: an emptied reply used to become "I'll come back to you here with the answer" - a promise made
+        # with nothing behind it. It is empty now; the caller closes the turn (core/no_wall.closing)
         clean = chat_fallback.strip_team_routing("The team will handle it manually.", "en")
-        self.assertIsNone(TEAM.search(clean))
-        self.assertIn("come back to you here with the answer", clean)     # no wall (core/no_wall, 2026-12-07)
+        self.assertEqual(clean, "")
+        from core import no_wall
+        self.assertEqual(no_wall.closing(clean, {"opened": True}, "en"), no_wall.SORTING["en"])
+        self.assertEqual(no_wall.closing(clean, {}, "en"), no_wall.NOT_YET["en"])
 
     def test_clean_reply_is_untouched(self):
         reply = "את זה עוד אין לי דרך לעשות מכאן. אפשר לשכתב את הדף עכשיו."

@@ -233,6 +233,91 @@ def request(client_id: int, from_persona: str, ask: str = "", card: str = "", me
     return {"queued": True, "id": item["id"]}
 
 
+# ─── A standing direction a specialist PROPOSES: the manager raises it, the client decides (2026-12-12) ──────
+# A specialist does the work in his field and reports it. What the business will ALWAYS do - the brand's sound, its
+# look, its tone - is a brand decision: the client's, settled with the account manager. The specialist's sentence
+# that announced one is removed (core/reply_guards.drop_standing_claims) and what he proposed lands here; the manager
+# opens it in the main chat in FIXED words that state whose proposal it is and that nothing is decided.
+DIRECTION_LINE = {
+    "he": "אם זה יהפוך לדבר קבוע במותג שלכם, זו החלטה שלכם. העברתי את ההצעה למנהל הלקוח שלכם, והוא יעלה אותה מולכם.",
+    "en": "Whether this becomes a permanent part of your brand is your decision. I've passed the suggestion to your account manager, and he will raise it with you.",
+    "fr": "Que cela devienne un élément permanent de votre marque, c'est votre décision. J'ai transmis la suggestion à votre responsable de compte, qui vous en parlera.",
+    "ar": "أن يصبح هذا جزءًا دائمًا من علامتكم التجارية هو قراركم. نقلت الاقتراح إلى مدير حسابكم، وسيطرحه عليكم.",
+    "ru": "Станет ли это постоянной частью вашего бренда, решаете вы. Я передал предложение вашему менеджеру, он обсудит его с вами.",
+}
+DIRECTION_OPENING = {
+    "he": "{who} העביר אליי הצעה שנוגעת למותג שלכם: «{proposal}»\nכלום לא נקבע. מה שהופך לקבוע במותג הוא החלטה שלכם, ואני זה שסוגר אותה איתכם. רוצים שנקבע את זה, או שזה נשאר לפעם הזאת?",
+    "en": "{who} passed me a suggestion about your brand: “{proposal}”\nNothing has been decided. What becomes permanent in your brand is your decision, and I am the one who settles it with you. Would you like to make it permanent, or keep it for this one time?",
+    "fr": "{who} m'a transmis une suggestion concernant votre marque : « {proposal} »\nRien n'est décidé. Ce qui devient permanent dans votre marque est votre décision, et c'est avec moi que cela se règle. Souhaitez-vous le rendre permanent, ou le garder pour cette fois ?",
+    "ar": "نقل إليّ {who} اقتراحًا يخص علامتكم التجارية: «{proposal}»\nلم يُقرَّر شيء. ما يصبح دائمًا في علامتكم هو قراركم، وأنا من يحسمه معكم. هل تريدون اعتماده بشكل دائم، أم يبقى لهذه المرة فقط؟",
+    "ru": "Мне передали предложение о вашем бренде ({who}): «{proposal}»\nНичего не решено. Что становится постоянным в вашем бренде, решаете вы, и согласую это с вами я. Сделать это постоянным или оставить на этот раз?",
+}
+DIRECTION_NAMES = {**SPECIALISTS, "media": {"he": "ליאור", "en": "Lior", "fr": "Lior", "ar": "ليئور", "ru": "Лиор"},
+                   "google": {"he": "יואב", "en": "Yoav", "fr": "Yoav", "ar": "يوآف", "ru": "Йоав"},
+                   "meta": {"he": "מאיה", "en": "Maya", "fr": "Maya", "ar": "مايا", "ru": "Майя"},
+                   "website": {"he": "אורי", "en": "Uri", "fr": "Uri", "ar": "أوري", "ru": "Ури"}}
+
+
+def with_direction_line(reply: str, lang: str = "he") -> str:
+    line = DIRECTION_LINE.get(lang) or DIRECTION_LINE["he"]
+    reply = (reply or "").strip()
+    if line in reply:
+        return reply
+    return f"{reply}\n\n{line}" if reply else line
+
+
+def direction_proposed(client_id: int, from_persona: str, proposal: str, message: str = "", now: datetime = None) -> dict:
+    """Record that a specialist proposed a standing direction and the manager owes the client the question.
+    {"queued": True, "id"} | {"queued": False, "why"} (the same proposal already waiting or raised within DEDUP_DAYS
+    - the promise line is still true then). Raises when it cannot be stored: the caller must NOT promise."""
+    now = now or _now()
+    proposal = " ".join(str(proposal or "").split())[:400]
+    if not proposal:
+        raise ValueError("no proposal")
+    topic = "direction:" + _topic("", proposal)[4:]
+    with _lock:
+        value = _read(client_id)
+        items = list(value.get("items") or [])
+        for item in items:
+            if item.get("topic") != topic:
+                continue
+            if item.get("state") in ("waiting", "opening"):
+                return {"queued": False, "why": "already_waiting", "id": item.get("id")}
+            if item.get("state") == "opened" and _age(item.get("opened_at") or "", now) < DEDUP_DAYS * 86400:
+                return {"queued": False, "why": "already_opened", "id": item.get("id")}
+        item = {"id": uuid.uuid4().hex[:12], "kind": "direction", "topic": topic, "ask": proposal,
+                "from": from_persona or "", "message": (message or "")[:600], "state": "waiting",
+                "promised_at": now.isoformat(), "tries": 0}
+        value["items"] = (items + [item])[-KEEP:]
+        _write(client_id, value)
+    print(f"[{SERVICE_NAME}] client {client_id}: {from_persona} proposed a standing direction; the manager raises it")
+    return {"queued": True, "id": item["id"]}
+
+
+def specialist_reply(client_id: int, persona_id: str, message: str, reply: str, proposed: str, lang: str) -> tuple:
+    """(reply, state, proposal) for a SPECIALIST's turn. A sentence announcing a standing direction as settled is
+    removed; what he proposed (the model's field, else the removed sentence) is recorded for the manager; the line
+    that says the manager will raise it is added ONLY when it was recorded. state: "" (nothing proposed) |
+    "recorded" | "not_recorded" (the caller alerts; the client is promised nothing)."""
+    from core import reply_guards
+    reply, removed = reply_guards.drop_standing_claims(reply)
+    proposal = " ".join(str(proposed or "").split())[:400] or (removed[0][:400] if removed else "")
+    if not proposal:
+        return reply, "", ""
+    try:
+        direction_proposed(client_id, persona_id, proposal, message)
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] client {client_id}: the {persona_id} chat's proposal was not recorded ({type(e).__name__})")
+        return reply, "not_recorded", proposal
+    return with_direction_line(reply, lang), "recorded", proposal
+
+
+def _direction_opening(item: dict, lang: str) -> str:
+    names = DIRECTION_NAMES.get(item.get("from")) or TEAM
+    return (DIRECTION_OPENING.get(lang) or DIRECTION_OPENING["he"]).format(
+        who=names.get(lang) or names["en"], proposal=str(item.get("ask") or "").strip(" .«»\"“”"))
+
+
 # ─── A delivery promise: kept by the thing itself reaching the client ────────
 
 def promise_made(client_id: int, topic: str, from_persona: str, told: str, due_seconds: int, remedy: str = "",
@@ -452,6 +537,9 @@ def _broken_words(client_id: int, item: dict) -> str:
     if item.get("kind") == "characterization":
         return (f"the {item.get('from')} chat's research is stopped by the missing characterization "
                 f"({', '.join(item.get('missing') or [])}) and the account manager was to open it with the client")
+    if item.get("kind") == "direction":
+        return (f"the {item.get('from')} chat told the client the account manager would raise a standing brand "
+                f"direction it proposed (\"{item.get('ask')}\")")
     return (f"the {item.get('from')} chat told the client the account manager would come back with pricing for "
             f"\"{item.get('ask') or item.get('card')}\"")
 
@@ -586,6 +674,11 @@ def _open(client_id: int, item: dict) -> dict:
         if not _post(client_id, _characterization_opening(client_id, client, item, lang)):
             raise RuntimeError("the opening question was not stored")
         return {"kind": "characterization"}
+    if item.get("kind") == "direction":
+        # fixed words, no model, no card: whose proposal it is, that nothing is decided, and the one question
+        if not _post(client_id, _direction_opening(item, lang)):
+            raise RuntimeError("the proposal was not stored")
+        return {"kind": "direction"}
     opening = _opening(client_id, client, item, lang)
     if item.get("card"):
         from core import agent_actions

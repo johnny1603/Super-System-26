@@ -9135,6 +9135,13 @@ def admin_work_requests(client_id: int = None, limit: int = 100):
     from core import work_requests
     return {"success": True, "data": {"requests": work_requests.listing(client_id, limit), "team": work_requests.domains()}}
 
+@app.get("/api/admin/owed-answers", dependencies=[Depends(_require_admin_key)])
+def admin_owed_answers(client_id: int = None):
+    # scripts/owed_answers.sh: what agents told clients they are sorting out, and whether a request really stands
+    # behind each one (core/operator_history.desk). Reads only.
+    from core import operator_history
+    return {"success": True, "data": operator_history.desk(client_id)}
+
 @app.get("/api/admin/operator/work-requests")
 def operator_work_requests(request: Request, client_id: int = None, limit: int = 100):
     # the admin page /admin/team/ (the admin session)
@@ -9455,6 +9462,13 @@ def operator_action(name: str, req: OperatorActionRequest, request: Request):
         raise _operator_error(e)
     except operator_actions.AuditUnavailable:
         raise HTTPException(status_code=503, detail={"code": "ERR_AUDIT_UNAVAILABLE"})
+
+@app.get("/api/admin/operator/history")
+def operator_history_view(request: Request, whom: str = "", client_id: int = None, limit: int = 150):
+    # What the operator did, when and with whom (core/operator_history): read only, the admin session
+    _operator_admin(request)
+    from core import operator_history
+    return {"success": True, "data": operator_history.view(limit, whom, client_id)}
 
 @app.get("/api/admin/operator/audit")
 def operator_audit(request: Request):

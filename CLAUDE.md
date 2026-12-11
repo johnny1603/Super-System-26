@@ -1730,6 +1730,24 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   claim the record does not prove (a created campaign is "ready to switch on"). `GET /api/client/team-work`; drawn on
   the home page and, per subject, on the organic / paid / social / media / landing pages (`loadTeamDid`). A new kind of
   finished work = one `WORK` entry + its whitelist line. `tests/test_team_work.py`.
+- **Four problems of 2026-12-12 (client 27's theme song; `tests/test_four_problems.py`)**:
+  (1) MUSIC FROM THE CHAT: `core/music_actions.py` = the client card `create_music` (media + manager), running the same
+  `production_house.music` the other agents ask for; library first, the file to the media folder, nothing published,
+  one calm refusal + an alert on failure. The vendor call HAS NOT RUN LIVE - the first click is its first call.
+  (2) A PROMISE ONLY WITH SOMETHING BEHIND IT: `no_wall.open_gap` returns `opened` only when the operator's request is
+  proven open (`_is_open`: `waiting`, or already with him); `no_wall.closing` says `SORTING` on that alone, else
+  `NOT_YET` (no promise) and the owner hears at once (`_not_opened`). `chat_fallback.strip_team_routing` returns ""
+  when nothing is left - never the promise. A capability_gap ALERT is not work; only the request is.
+  (3) THE OPERATOR IS VISIBLE: `core/operator_history.py` (read only) = one time line of requests to him, his queue,
+  code changes, actions and reports, each WITH WHOM (owner / agent + name / system); `GET /api/admin/operator/history`,
+  the first wide card on `/admin/operator/`. His tools `what_is_connected` (capability -> key NAME + set / not set,
+  never a value), `requests_to_me`, `my_history`; SYSTEM: never recommend a vendor, account or payment before
+  `what_is_connected` + a code search. Owner: `bash scripts/owed_answers.sh [client]`.
+  (4) A STANDING DIRECTION IS THE CLIENT'S, WITH THE MANAGER: a specialist delivers a piece and may only PROPOSE what
+  becomes permanent (the brand's sound, look, tone). Prompt rule + field `standing_proposal`; a sentence announcing one
+  is removed (`reply_guards.drop_standing_claims`: a standing word AND a brand thing, questions kept);
+  `manager_initiative.specialist_reply` records it (kind `direction`) and the manager opens it in fixed words
+  ("nothing has been decided"). The specialist's closing line is added only when it was recorded.
 - **One name, one function in `agent-voice.js` (2026-12-08)**: a second `function show(...)` silently replaced the
   call's own and the page hung up on every call (docs/VOICE.md §The page hung up). `tests/test_voice_page_calls.py`.
 - **How a voice call feels (2026-12-08, docs/VOICE.md §How the call feels)**: the question is the turn (small talk in a call gets `voice_mode.SMALL_TALK_NOTE`, no question back; `voice_session.no_counter_question` removes any "how are you / what can I do" sentence; a greeting-only turn waits `GREETING_BEAT_SECONDS` for the rest); the holding line names the client's question and where he looks (`HOLD_SYSTEM`, `SOURCES`) and writes a `topic` for the screen; readers say real facts while he works through `voice_mode.narrate` (a row in `NARRATION`, only when the question is about it, the reader's own count, owed after the holding line); the page closes the microphone while he speaks (a failed mute is never a drop) and signals the client's turn; thinking shows "X is checking: <question>" + steps from `/pending` `now`; "ok" while he works is folded, a real addition is answered TOGETHER with the question (`carry`). SECOND ROUND (same day): one spoken piece <= `voice_mode.CHUNK_MAX_CHARS` (240); a longer answer = `voice_more` -> `next_piece` written while the previous is spoken (same prompt and data, `remember`; <= `MAX_PIECES`, each through `_clean_piece`); the microphone is open ONLY on the client's turn (closed for the whole answer); a moving bar while he works; `/pending` says working while `working_at` is fresh on ANY instance; greetings carry no question; a thanks in a call is never a yes and never work. `tests/test_voice_feel.py`.

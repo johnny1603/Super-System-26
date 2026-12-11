@@ -272,11 +272,17 @@ class ChatHandoffs(Base):
         from core import no_wall
         gaps, saved, owed, saved_open = [], chat_fallback.alert_capability_gap, [], no_wall.open_gap
         chat_fallback.alert_capability_gap = lambda *a, **k: gaps.append(a)
-        no_wall.open_gap = lambda *a, **k: owed.append(a) or {}
+        no_wall.open_gap = lambda *a, **k: owed.append(a) or {"opened": True}
         try:
             out = sa._follow_up(40, "media", "תעלו את הסרטון לאינסטגרם", "את זה עוד אין לי איך לעשות מכאן.",
                                 {"needs_human_followup": True, "handoff_topic": "manual_task",
                                  "capability_gap": "post to Instagram"}, out_of_scope=False)
+            # 2026-12-12 (client 27): the request to the operator did NOT open -> no "it is being handled"
+            no_wall.open_gap = lambda *a, **k: {"opened": False}
+            unopened = sa._follow_up(40, "media", "תעלו את הסרטון לאינסטגרם", "את זה עוד אין לי איך לעשות מכאן.",
+                                     {"capability_gap": "post to Instagram"}, out_of_scope=False)
+            self.assertEqual(unopened["reply"], no_wall.NOT_YET["he"])
+            self.assertNotIn(no_wall.SORTING["he"], unopened["reply"])
         finally:
             chat_fallback.alert_capability_gap = saved
             no_wall.open_gap = saved_open
@@ -285,7 +291,7 @@ class ChatHandoffs(Base):
         self.assertFalse(out["needs_human_followup"])
         self.assertEqual(out["reply"], no_wall.SORTING["he"])          # no wall: getting it sorted (core/no_wall)
         self.assertEqual(owed, [(40, "media", "תעלו את הסרטון לאינסטגרם", "post to Instagram", "he")])
-        self.assertEqual(gaps, [(40, "media", "תעלו את הסרטון לאינסטגרם", "post to Instagram")])
+        self.assertEqual(gaps[0], (40, "media", "תעלו את הסרטון לאינסטגרם", "post to Instagram"))
 
     def test_a_team_topic_still_opens_the_tracked_request(self):
         out = sa._follow_up(40, "general", "חויבתי פעמיים", "זה לצוות.",

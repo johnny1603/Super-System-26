@@ -5666,6 +5666,9 @@ ACTIONS.update(_seo_report_actions.build(_sys.modules[__name__]))
 # The client's own video or photo, edited into a new file (core/media_edit_actions, docs/MEDIA-EDIT.md)
 from core import media_edit_actions as _media_edit_actions
 ACTIONS.update(_media_edit_actions.build(_sys.modules[__name__]))
+# Music on the client's ask, from the media agent's own chat (core/music_actions -> production_house.music)
+from core import music_actions as _music_actions
+ACTIONS.update(_music_actions.build(_sys.modules[__name__]))
 # The weekly content plan as ONE approval card (מאיה plans, ליאור produces) — core/content_team_actions
 from core import content_team_actions as _content_team_actions
 ACTIONS.update(_content_team_actions.build(_sys.modules[__name__]))
@@ -6974,7 +6977,8 @@ STOP_DISCARD = {"advance_organic_plan", "approve_organic_keywords", "build_seo_r
 STOP_JOB = {"send_tiktok_to_inbox"}
 STOP_FINISH = {"configure_conversion", "revert_conversion", "publish_youtube_from_media", "update_site_items",
                "update_site_items_without_backup", "clone_voice", "make_presenter_video",
-               "create_presenter_from_photos", "produce_requested_content", "prepare_campaign", "edit_media_file"}
+               "create_presenter_from_photos", "produce_requested_content", "prepare_campaign", "create_music",
+               "edit_media_file"}
 
 STOPPED_MIDWAY = _txt(
     "עצרתי ✓ \"{title}\" לא ימשיך: שום דבר חדש לא יוצג, לא יישלח ולא יעלה לאוויר. אם חלק מהעבודה כבר נשמר, הוא נשאר טיוטה שרק אתם רואים.",

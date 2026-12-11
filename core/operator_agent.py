@@ -202,6 +202,17 @@ do it by hand:
   capability gap (alerts source capability_gap): say what is missing in the product and propose the
   fix (Tier 3) — not "open a team request".
 
+WHAT IS ALREADY CONNECTED COMES FIRST (the owner, 2026-12-12). You told him he would have to choose a new music
+vendor, open an account and pay for it, while a vendor that makes music was already connected and the code that
+calls it was already written. NEVER recommend a new vendor, a new account, a subscription or any payment - and never
+say "the system has no way to do X" - before you called what_is_connected AND searched the code (search_code) for
+the capability. If something connected already does it, say that, and say what is missing between it and the
+client (an action, a card, a rule) - that is a code fix of yours, not a purchase of his. Recommend a purchase only
+after both reads came back empty, and say that they did.
+REQUESTS THAT REACH YOU: when he asks whether a request from another agent reached you, or what you are working on,
+read requests_to_me (and my_history) and answer from it. Never answer "nothing reached me" from memory: your chat
+with him does not show the requests the agents send you.
+
 WHEN SOMETHING NEEDS HIM: a vendor panel, a payment, a decision, a Google review, an IAM
 role, a secret rotation, a migration in the Supabase SQL editor — say so plainly ("this one
 only you can do") and give the exact numbered steps (where to click / the exact command /
@@ -513,6 +524,18 @@ TOOLS = [
      "(closed / deployed / deploy_failed / deploy_held) its operator/<id> branch is deleted. Refused while merged "
      "or deploying (it is on master). Never send the owner to GitHub to close or delete what you opened: use this.",
      "input_schema": _schema({"change_id": _STR, "reason_he": _STR}, ["change_id"])},
+    {"name": "what_is_connected", "description": "Tier 1 read: what the system ALREADY has, by capability - which "
+     "vendor keys the running service has (names and set / not set, never a value), which code uses each, and what "
+     "each agent does on request. READ THIS before you tell the owner something cannot be done, and ALWAYS before "
+     "you recommend a new vendor, a new account or any payment.", "input_schema": _schema({})},
+    {"name": "requests_to_me", "description": "Tier 1 read: your own desk - the requests other agents addressed to "
+     "you (who, which client, how each ended), what is still in your queue and not worked yet, and the answers "
+     "agents still owe clients because of a gap (status not_opened = NO request is behind it). Use it whenever the "
+     "owner asks whether something reached you. Optional client_id.", "input_schema": _schema({"client_id": _INT})},
+    {"name": "my_history", "description": "Tier 1 read: what you did, when and with whom (the owner, an agent, the "
+     "system) - requests, code changes, actions, reports - newest first. The owner sees the same list on your "
+     "workspace page. Optional: whom = owner|agent|system, client_id, limit.",
+     "input_schema": _schema({"whom": _STR, "client_id": _INT, "limit": _INT})},
     {"name": "write_report", "description": "Save the investigation as a report (Hebrew). owner_steps: "
      "exact numbered steps for anything only the owner can do.",
      "input_schema": _schema({"title": _STR, "summary_he": _STR, "cause_he": _STR,
@@ -714,6 +737,17 @@ def run_tool(name: str, args: dict, turn: _Turn):
         except Exception:
             pass
         return {**out, "note": "done now: say what was closed and deleted, from these fields only"}
+    if name in ("what_is_connected", "requests_to_me", "my_history"):
+        from core import operator_history
+        try:
+            if name == "what_is_connected":
+                return operator_history.connected()
+            if name == "requests_to_me":
+                return operator_history.desk(args.get("client_id"))
+            return operator_history.view(min(int(args.get("limit") or 40), 80), str(args.get("whom") or ""),
+                                         args.get("client_id"))
+        except Exception as e:
+            return {"error": "read_failed", "detail": type(e).__name__}
     if name == "write_report":
         report = {k: args.get(k) for k in ("title", "summary_he", "cause_he", "evidence", "next_he", "owner_steps")}
         # A LIST of lines, whatever the model sent: one string used to be walked letter by letter (2026-12-06)
@@ -1289,6 +1323,8 @@ TOOL_LABELS_HE = {
     "error_summary": "סיכום השגיאות בלוגים", "check_client_connections": "בדיקה חיה של חיבורי הלקוח",
     "task_note": "רישום במחברת המשימה", "improvement_ideas": "רשימת רעיונות השיפור",
     "suggest_improvement": "הצעת שיפור (שום דבר לא רץ)",
+    "what_is_connected": "בדיקה מה כבר מחובר למערכת", "requests_to_me": "הבקשות שהגיעו אליי מהסוכנים",
+    "my_history": "היסטוריית העבודה שלי",
 }
 try:
     from core.operator_drafts import TOOL_LABEL_HE as _DRAFT_LABEL

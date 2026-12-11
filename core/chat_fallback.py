@@ -305,23 +305,21 @@ _TEAM_ROUTING = re.compile("|".join((
     r"someone\s+(from\s+the\s+team\s+)?will\s+get\s+back",
 )), re.IGNORECASE)
 
-# Not a wall (the owner, 2026-12-07): a gap is getting sorted, and the answer comes back (core/no_wall)
-from core.no_wall import SORTING as _GAP_FALLBACK
-
-
 def has_team_routing(text: str) -> bool:
     return bool(_TEAM_ROUTING.search(text or ""))
 
 
 def strip_team_routing(reply: str, language: str = "he") -> str:
-    """The reply without any sentence that routes the client to a person."""
+    """The reply without any sentence that routes the client to a person. Nothing left = "" - the CALLER closes the
+    turn with its own fixed line. (Until 2026-12-12 an emptied reply became "I'm getting this sorted and will come
+    back with the answer" right here, whether or not anything was open behind it: a promise this function cannot
+    know to be true. core/no_wall.closing says it only when the operator's request is proven open.)"""
     if not has_team_routing(reply):
         return reply
     parts = re.split(r"(?<=[.!?…])\s+|\n+", reply or "")
     kept = [p for p in parts if p.strip() and not has_team_routing(p)]
     text = " ".join(kept).strip()
-    lang = language if language in SUPPORTED_LANGUAGES else "he"
-    return text if len(text) >= 8 else _GAP_FALLBACK[lang]
+    return text if len(text) >= 8 else ""
 
 
 _sales_alerted = {}  # issue_key -> monotonic time of last alert (prospects have no client row)

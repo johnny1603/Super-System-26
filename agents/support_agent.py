@@ -1075,8 +1075,10 @@ def _follow_up(client_id: int, persona_id: str, message: str, reply: str, result
     # back here; the reply says he is getting it sorted - no team routing, no "I can't"
     from core import no_wall
     lang = _client_language(client_id, message)
-    no_wall.open_gap(client_id, persona_id, message, gap, lang)
-    return {"reply": no_wall.with_sorting(chat_fallback.strip_team_routing(reply, lang), lang),
+    # A PROMISE ONLY WITH SOMETHING BEHIND IT (2026-12-12, client 27): "I'm getting it sorted and will come back" is
+    # said only when Itzik's request is proven open; otherwise the client reads that it cannot be done yet, plainly.
+    item = no_wall.open_gap(client_id, persona_id, message, gap, lang)
+    return {"reply": no_wall.closing(chat_fallback.strip_team_routing(reply, lang), item, lang),
             "needs_human_followup": False}
 
 
@@ -1374,6 +1376,7 @@ def _reply_guards(client_id: int, persona_id: str, message: str, reply: str, res
             reply, dropped = reply_guards.drop_plan_talk(reply, message)
             if dropped:
                 log_step(AGENT_NAME, "plan_talk_dropped", f"client {client_id} ({persona_id}): {dropped} sentence(s)")
+            reply = _standing_direction(client_id, persona_id, message, reply, result)
         reply, dropped = reply_guards.dedupe_sentences(reply)
         if dropped:
             log_step(AGENT_NAME, "repeat_dropped", f"client {client_id} ({persona_id}): {dropped} sentence(s)")
@@ -1387,6 +1390,27 @@ def _reply_guards(client_id: int, persona_id: str, message: str, reply: str, res
     except Exception as e:
         log_step(AGENT_NAME, "reply_guards_failed", f"client {client_id}: {type(e).__name__}: {e}")
     return reply
+
+
+def _standing_direction(client_id: int, persona_id: str, message: str, reply: str, result: dict) -> str:
+    """A specialist never announces a standing direction for the business as settled (the owner, 2026-12-12: ליאור
+    told client 27 a song would be "the permanent sound of the brand in every video"). A sentence that does is
+    REMOVED (core/reply_guards.drop_standing_claims); what he proposes - the field `standing_proposal`, or the
+    sentence that was removed - goes to the account manager, who raises it with the client himself
+    (core/manager_initiative.direction_proposed). The one line that says so is added ONLY when the proposal was
+    really recorded: a promise nothing stands behind is not made."""
+    from core import manager_initiative
+    out, state, proposal = manager_initiative.specialist_reply(
+        client_id, persona_id, message, reply, result.get("standing_proposal"), _client_language(client_id, message))
+    if state:
+        log_step(AGENT_NAME, f"standing_direction_{state}", f"client {client_id} ({persona_id})")
+    if state == "not_recorded":
+        chat_fallback.alert_handoff(
+            chat_fallback.KIND_TECHNICAL, AGENT_NAME,
+            f'the {persona_id} chat proposed a standing direction for the brand ("{proposal[:200]}") and it could not be '
+            f'handed to the account manager. The client was told nothing about it.',
+            client_id=client_id, persona=persona_id, issue_key=f"technical:standing_direction:{persona_id}")
+    return out
 
 
 def _zone_labelled(client_id: int, message: str, text: str) -> str:
@@ -2477,7 +2501,8 @@ PERSONAS = {
     },
     "media": {
         "name": "ליאור",
-        "domain": ("visual content and media — the images/videos uallak generates, filming kits, the weekly "
+        "domain": ("visual content and media — the images/videos uallak generates, music and songs made on "
+                   "request, filming kits, the weekly "
                    "content plan, videos sent to the client's TikTok drafts, their voice recordings and voice "
                    "clone, and the presenter (the character) in their videos"),
         "voice": """Lior is creative and playful. A director with a phone camera, who sees every business as a story.
@@ -2498,6 +2523,11 @@ PERSONAS = {
 - Sounds nothing like: a technician, or a numbers report.""",
         "reads": _media_reads,
         "data_notes": (media_library_rule() +
+                       "MUSIC IS YOURS TO MAKE: a jingle, a theme, a background track or a song with sung "
+                       "words - propose create_music (ONE card; their click makes it, the file lands in "
+                       "their media library, nothing is published). Never say you have no action for music "
+                       "and never treat an empty music shelf as a dead end: nothing on the shelf means you "
+                       "make it. "
                        "'media_usage_this_month' is REAL data on media generated this month "
                        "(images/videos/credits). Generated media lands in the client's Google "
                        "Drive folder for their review — nothing is ever auto-published. The "
@@ -3017,6 +3047,16 @@ specialist's work as yours (the organic plan and everything about organic search
 not that flow: "3 posts, one reason each" is those 3 posts, not the weekly plan. One proposal per
 reply, and only for what they asked.
 
+STANDING DIRECTION IS NOT YOURS TO SET (the owner, 2026-12-12). You do the work in your field and report it.
+Anything that sets what the business will ALWAYS do from now on - the brand's permanent sound, its look, its
+colours, its tone, a slogan, "in every video / every post from now on" - is a brand decision. It belongs to the
+client, and it is settled with the account manager, never announced by you. So: deliver THIS piece as this piece
+("here is a track for this video"). Never write that something is or will be the brand's fixed / permanent /
+signature anything, and never that it will be used in everything from now on. When you think it SHOULD become
+permanent, do not say so in "reply": put the proposal in "standing_proposal" - ONE sentence in the client's
+language, what you propose to make permanent and why. The system hands it to the account manager, who raises it
+with the client himself; it adds the one line that says so. Leave it "" otherwise.
+
 OUTSIDE YOUR DOMAIN, STILL HERE: the client is never sent to another chat. A quick question
 about another area: answer it briefly from account_state. Something an available action does:
 propose it. A capability outside their package, or a wish to add a platform/service/more work:
@@ -3040,7 +3080,7 @@ stronger colleague answers instead — the client never sees this field); otherw
 Return JSON only:
 {{"reply": "client-language text", "confidence": "high", "needs_human_followup": true/false,
  "out_of_scope": true/false, "handoff_topic": "", "capability_gap": "", "refusal": "", "data_topic": "",
- "upgrade_request": "", "proposed_action": {{"name": "", "params": {{}}, "summary": ""}},
+ "upgrade_request": "", "standing_proposal": "", "proposed_action": {{"name": "", "params": {{}}, "summary": ""}},
  "card_decision": {{"verdict": "none", "card_id": 0}}{extra_fields}}}""" \
     + HANDOFF_RULE + KNOWLEDGE_RULE + ACCOUNT_STATE_RULE + LANGUAGE_RULE + REPLY_LANGUAGE_RULE + SPOKEN_RULE + STUDIO_RULE + destinations.RULE + NO_SECRETS_RULE \
     + _AUTOMATION_RULE.replace("{", "{{").replace("}", "}}") \

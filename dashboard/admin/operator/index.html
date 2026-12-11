@@ -75,6 +75,7 @@ details summary { cursor:pointer; color:var(--gray); font-size:13px; margin-top:
   <div class="grid" style="margin-top:14px;">
     <div class="card" id="statusCard"><h2>הייצור עכשיו</h2><div class="muted">טוען…</div></div>
     <div class="card" id="pending"><h2>מחכה לאישור שלך</h2><div class="muted">טוען…</div></div>
+    <div class="card wide" id="historyCard"><h2>מה איציק עשה, מתי ומול מי</h2><div class="muted">טוען…</div></div>
     <div class="card wide" id="reports"><h2>דוחות שמורים</h2><div class="muted">טוען…</div></div>
     <div class="card wide" id="metricsCard"><h2>מדידה — זמן, מודל ועלות לכל הודעה</h2><div class="muted">טוען…</div></div>
     <div class="card" id="auditCard"><h2>יומן פעולות</h2><div id="audit" class="muted">טוען…</div></div>
@@ -251,7 +252,42 @@ async function loadAudit() {
   }
 }
 
-function loadAll() { loadStatus(); loadReports(); loadMetrics(); loadAudit(); }
+// ─── History: what he did, when, and with whom (core/operator_history, read only) ───
+const AGENT_HE = { johnny: "ג'וני", yoav: 'יואב', maya: 'מאיה', uri: 'אורי', lior: 'ליאור', itzik: 'איציק' };
+const HKIND_HE = { request: 'בקשה מסוכן', queued: 'בתור, עוד לא טופל', change: 'שינוי קוד', action: 'פעולה', report: 'דוח' };
+const HSTATUS_HE = { waiting: 'בטיפול', queued: 'ממתין בתור', done: 'הסתיים', failed: 'נכשל', refused: 'נדחה', written: 'נכתב',
+  proposed: 'מחכה לאישור שלך', pr_open: 'מחכה לאישור הפריסה', merged: 'מוזג', deploying: 'בפריסה', deployed: 'עלה לאוויר',
+  closed: 'נסגר', deploy_failed: 'הפריסה נכשלה', deploy_held: 'הפריסה מחכה לך' };
+let historyWhom = '';
+function whomText(i) {
+  if (i.with === 'owner') return 'מולך';
+  if (i.with === 'system') return 'התראת מערכת';
+  return i.agent ? 'מול ' + (AGENT_HE[i.agent] || i.agent) : 'לבקשת סוכן';
+}
+async function loadHistory() {
+  const box = $('historyCard');
+  let d; try { d = await call('/history' + (historyWhom ? '?whom=' + historyWhom : '')); } catch (e) { box.lastChild.textContent = IC.errText(e); return; }
+  box.textContent = ''; box.appendChild(el('h2', null, 'מה איציק עשה, מתי ומול מי'));
+  const c = d.counts || {}, row = el('div', 'row');
+  [['', 'הכול (' + (c.all || 0) + ')'], ['owner', 'מולך (' + (c.owner || 0) + ')'], ['agent', 'מול הסוכנים (' + (c.agent || 0) + ')'],
+   ['system', 'התראות מערכת (' + (c.system || 0) + ')']].forEach(([key, label]) => {
+    const b = el('button', 'btn' + (historyWhom === key ? ' primary' : ''), label);
+    b.onclick = () => { historyWhom = key; loadHistory(); }; row.appendChild(b);
+  });
+  box.appendChild(row);
+  if (c.open) box.appendChild(el('div', 'muted', 'פתוח עכשיו (בתור או בטיפול): ' + c.open));
+  if ((d.unread || []).length) box.appendChild(el('div', 'muted', 'לא נקרא הפעם, ולכן לא מוצג: ' + d.unread.join(' · ')));
+  const items = d.items || [];
+  if (!items.length) { box.appendChild(el('div', 'muted', 'אין רשומות.')); return; }
+  const t = table(['מתי', 'מול מי', 'לקוח', 'סוג', 'מה', 'מצב', 'מה יצא מזה'],
+    items.map(i => [when(i.at), whomText(i), i.client_id ? String(i.client_id) : '—', HKIND_HE[i.kind] || i.kind,
+      i.title || '', HSTATUS_HE[i.status] || i.status || '', i.detail || '']));
+  t.querySelectorAll('td:nth-child(5), td:nth-child(7)').forEach(td => { td.style.whiteSpace = 'normal'; td.style.minWidth = '220px'; td.dir = 'auto'; });
+  t.style.maxHeight = '520px'; t.style.overflowY = 'auto';
+  box.appendChild(t);
+}
+
+function loadAll() { loadStatus(); loadHistory(); loadReports(); loadMetrics(); loadAudit(); }
 $('openChat').onclick = async () => { if (await IC.mount()) IC.open(); };
 // Anything done from the chat or a card refreshes this page
 window.addEventListener('itzik:changed', loadAll);
