@@ -110,7 +110,23 @@ def agent_for(client_id: int, persona: str) -> str:
 # vendor's settings (their own model switched on by hand) still meets an instruction to say nothing of its own.
 PROMPT = ("You are a voice interface only. You have no knowledge of your own and you never answer from yourself. "
           "Every reply comes from the uallak server that is configured as your model; speak it exactly as it is, "
-          "word for word. Never approve, confirm or promise anything.")
+          "word for word. Never approve, confirm or promise anything. "
+          # the vendor's own system variable: with it every call to our server names their conversation, which is what
+          # our endpoint's log is keyed to (voice_session._conversation_of). UNVERIFIED live that it is filled in.
+          "Conversation reference: {{system__conversation_id}}")
+# THE VENDOR'S TIME LIMIT FOR OUR FIRST WORDS (2026-12-12, from its own records of client 27): its agent holds
+# `cascade_timeout_seconds` = 4 (their default; we never sent it). Every turn we answered inside 3.4 s was spoken; the
+# turn answered after 4 s ended the call with "custom_llm generation failed". Our own target stays 2 s
+# (voice_session.FIRST_WORDS_SECONDS); this is the net for a slow moment (a cold instance), set to the top of the
+# range their reference gives (2-15). UNVERIFIED that the field is what governs a custom model.
+FIRST_WORDS_LIMIT_SECONDS = 15
+# OUR SERVER IS ASKED ONCE PER TURN (2026-12-12). The vendor's agent was found holding `speculative_turn` = true (never
+# sent by us): it calls the model BEFORE it is sure the client finished, and closes that call when he goes on. Each
+# such call started a whole agent turn here and stored half a sentence as the client's message. Off: one call, when
+# the turn is the client's whole sentence. End-of-speech itself is the vendor's turn model (measured 0.4 s on
+# 2026-12-08 WITH this on; without it, NOT YET MEASURED - the first call after the setup run shows it) - it is NOT
+# `turn_timeout`, which only decides when a silent client is prompted.
+SPECULATIVE_TURN = False
 
 
 def api_key() -> str:
@@ -176,6 +192,7 @@ def config(agent: str) -> dict:
                     "llm": "custom-llm",
                     "custom_llm": {"url": public_url() + LLM_PATH, "model_id": f"uallak-{agent}", "api_type": "chat_completions",
                                    "request_headers": {voice_session.HEADER: voice_session.llm_secret()}},
+                    "cascade_timeout_seconds": FIRST_WORDS_LIMIT_SECONDS,
                     "tool_ids": [],
                     # the vendor's own system tool, offered to OUR model in each request: a silent turn is skipped
                     # (voice_session.offers_skip / _skip). Shape from their skip-turn page (2026-12-08), UNVERIFIED live.
@@ -189,7 +206,8 @@ def config(agent: str) -> dict:
             # turn_timeout: how long the client may be silent before the vendor makes up a "..." turn (1-30 s by
             # their docs). Set on purpose: a client thinking is not prompted, and a made-up turn is skipped anyway.
             "turn": {"soft_timeout_config": {"timeout_seconds": SOFT_TIMEOUT_SECONDS, "use_llm_generated_message": False},
-                     "turn_timeout": voice_session.TURN_TIMEOUT_SECONDS},
+                     "turn_timeout": voice_session.TURN_TIMEOUT_SECONDS,
+                     "speculative_turn": SPECULATIVE_TURN},
             "conversation": {"max_duration_seconds": voice_session.MAX_SESSION_SECONDS},
         },
         "platform_settings": {
@@ -261,6 +279,15 @@ def stored_settings(key: str, agent_id: str) -> dict:
         return {"greeting": "not_read", "own_filler": "not_read"}
     agent_part, turn = conf.get("agent"), conf.get("turn")
     out = {"greeting": "not_read", "own_filler": "not_read"}
+    # what the turn-taking and the first-words limit REALLY are over there after this run (2026-12-12): read, not assumed
+    if isinstance(turn, dict):
+        if isinstance(turn.get("speculative_turn"), bool):
+            out["asks_before_the_turn_ends"] = "on" if turn["speculative_turn"] else "off"
+        if isinstance(turn.get("turn_timeout"), (int, float)):
+            out["prompts_a_silent_client_after_s"] = turn["turn_timeout"]
+    limit = ((agent_part or {}).get("prompt") or {}).get("cascade_timeout_seconds") if isinstance(agent_part, dict) else None
+    if isinstance(limit, (int, float)):
+        out["first_words_limit_s"] = limit
     if isinstance(agent_part, dict) and "first_message" in agent_part:
         out["greeting"] = "empty" if not str(agent_part.get("first_message") or "").strip() else "present"
     soft = (turn or {}).get("soft_timeout_config") if isinstance(turn, dict) else None

@@ -55,7 +55,13 @@
 
   var RESUME_MIN_MS = 4000;      // a line that drops again sooner than this is not reconnected a second time in a row
   var ASK_AFTER_MS = 2500, ASK_EVERY_MS = 2500;   // early: the screen shows his heading of the question (`now`) sooner
-  var QUIET_GIVE_UP_MS = 20000;  // our server says nothing is in work for this long after his last word: back to listening
+  // 8 s since 2026-12-12 (was 20): our server answers every real turn inside 2 s, so 8 s of nothing with nothing in
+  // work is a turn that got no answer - the microphone opens again instead of a closed one for 20 s
+  var QUIET_GIVE_UP_MS = 8000;   // our server says nothing is in work for this long after his last word: back to listening
+  // ON HIS TURN TOO the page asks, slowly, whether an answer is waiting (2026-12-12): an answer that became ready
+  // with no call of the vendor on the line used to wait for a question nobody was asking - the page only asked after
+  // it had seen the client's words, and the vendor does not always send them.
+  var IDLE_ASK_MS = 3000;
 
   // THE PAGE'S OWN TIME MARKS of the call (its clock; event names and numbers only, never a word): what the owner's
   // breakdown is built from (scripts/voice_trace.sh). Sent with the next question to the server and at the end.
@@ -172,6 +178,13 @@
     var conv = await window.ElevenLabsClient.Conversation.startSession(config);
     if (!mine()) { try { conv.endSession(); } catch (e) { /* closed */ } return; }
     session.conv = conv; session.micOpen = null;
+    // WHICH conversation of the vendor this connection is (an id, never a word): what our server's log of its own
+    // answers is keyed to (scripts/voice_trace.sh). Sent at once, before the client says anything.
+    try {
+      var vendorId = conv.getId() || '';
+      if (vendorId) post('/pending', { session: session.id, conversation_id: vendorId }).catch(function () { /* a record only */ });
+    } catch (e) { /* a record only */ }
+    if (!session.askAt) session.askAt = Date.now() + IDLE_ASK_MS;
     mic(session, false);                             // closed until the greeting is over and it is the client's turn
     if (!greeting && leg > 1) {
       // THE GREETING IS SAID ONCE A CALL. This is a reconnection: if the line greets by itself anyway, nobody hears it.
@@ -230,7 +243,7 @@
         var quiet = Date.now() - (session.saidAt || 0);
         if (session.waiting && (session.heardBack || quiet > QUIET_GIVE_UP_MS) && !session.speaking) session.waiting = false;
         else if (session.waiting && quiet > 8000) session.alive = 'unknown';
-        session.askAt = session.waiting ? Date.now() + ASK_EVERY_MS : 0;
+        session.askAt = Date.now() + (session.waiting ? ASK_EVERY_MS : IDLE_ASK_MS);
       }
     } catch (e) { session.alive = 'offline'; session.askAt = Date.now() + ASK_EVERY_MS * 2; }
     session.asking = false;

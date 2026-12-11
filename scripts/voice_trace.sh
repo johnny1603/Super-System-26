@@ -3,6 +3,9 @@
 #   bash scripts/voice_trace.sh            the latest ended call
 #   bash scripts/voice_trace.sh 27         the latest ended call of client 27
 #   bash scripts/voice_trace.sh 27 SESSION one named call (the ids are listed at the bottom of every run)
+#   bash scripts/voice_trace.sh 27 conv_...  the call that holds this conversation id of the VENDOR
+# Every run also prints WHAT OUR ENDPOINT RETURNED to each call of the vendor: status, bytes, empty or not, time to
+# the first byte, how it ended - keyed to the vendor's conversation id (calls from 2026-12-12 on).
 # Stored figures only: nothing is sent to the vendor or to a model. Numbers and names - never a word that was said.
 # A part that was not measured prints as "not measured", never as zero. Never prints a key. Run in Cloud Shell.
 set -u
@@ -22,7 +25,10 @@ fi
 OUT=$(mktemp)
 QUERY=""
 [ -n "$CLIENT" ] && QUERY="client_id=$CLIENT"
-[ -n "$SESSION" ] && QUERY="$QUERY&session=$SESSION"
+case "$SESSION" in
+  conv_*) QUERY="$QUERY&conversation=$SESSION" ;;
+  ?*)     QUERY="$QUERY&session=$SESSION" ;;
+esac
 STATUS=$(curl -s -o "$OUT" -w "%{http_code}" -H "X-Admin-Key: $AK" "$BASE/api/admin/voice/trace?$QUERY")
 unset AK
 echo "HTTP $STATUS  (a read of stored figures)"
@@ -74,6 +80,16 @@ else:
         m = t.get("most_of_the_wait") or {}
         if m:
             print(f"  >> most of this turn's wait: {m.get('part')} ({m.get('seconds')} s)")
+    log = c.get("endpoint_log") or []
+    print(f"\nWHAT OUR ENDPOINT RETURNED to each call of the vendor ({len(log)} calls; vendor conversations: {', '.join(c.get('vendor_conversations') or []) or 'not recorded'}):")
+    for e in log:
+        words = f"{e.get('spoken_chars')} spoken characters" if e.get("spoken_chars") else f"EMPTY ({e.get('why') or 'reason not recorded'})"
+        print(f"  {e.get('at')}  {e.get('conv')}  connection {e.get('leg')}  HTTP {e.get('status')}  {e.get('bytes')} bytes  {words}"
+              f"  [{e.get('kind')}]  first byte {show(e.get('first_byte_ms'), ' ms')}  whole {show(e.get('total_ms'), ' ms')}  ended: {e.get('ended')}"
+              f"  heard {e.get('heard_chars')} chars{'  (the page nudge)' if e.get('nudge') else ''}")
+    if not log:
+        print("  none recorded (a call before 2026-12-12, or the vendor never called our endpoint in it)")
+    print(f"  greetings / thanks answered at once by a line of ours: {c.get('quick_lines')}")
     print("\nNot measurable from here (never estimated):")
     for line in c.get("not_measurable_from_here") or []:
         print(" -", line)
@@ -83,6 +99,12 @@ print("\nCalls that did NOT start (the page's own report; stage: start=our serve
 for f in fails:
     print(f"  {f.get('at')}  client {f.get('client_id')}  {f.get('persona')}  stage {f.get('stage')}  {f.get('code')}")
 if not fails:
+    print("  none recorded")
+refused = d.get("refused_calls") or []
+print("\nCalls of the vendor our endpoint REFUSED (HTTP 401; the vendor shows them only as 'custom_llm generation failed'):")
+for r in refused:
+    print(f"  {r.get('at')}  {r.get('conv')}  HTTP {r.get('status')}  {r.get('code')}  session {r.get('session') or 'not named'}")
+if not refused:
     print("  none recorded")
 print("\nRecent calls:")
 for r in d.get("recent") or []:

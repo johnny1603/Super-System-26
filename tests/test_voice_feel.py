@@ -132,7 +132,8 @@ class TheCall(Base):
         self.reply = slow
         started = self._open()
         self.assertTrue(self._said(self._call(started, "כמה לידים נכנסו השבוע?")))
-        self.assertEqual(self._said(self._call(started, "אוקיי, תודה", history=["כמה לידים נכנסו השבוע?"])), "")
+        # never an empty answer (2026-12-12): a short line of ours, and still nothing restarts
+        self.assertIn(self._said(self._call(started, "אוקיי, תודה", history=["כמה לידים נכנסו השבוע?"])), vs.STILL_ON_IT)
         release.set()
         self._idle(started)
         self.assertEqual(len(self.asked), 1)                                                 # nothing restarted or queued
@@ -150,7 +151,8 @@ class TheCall(Base):
         self.reply = slow
         started = self._open()
         self._said(self._call(started, "כמה לידים נכנסו מגוגל?"))
-        self.assertEqual(self._said(self._call(started, "וגם מפייסבוק", history=["כמה לידים נכנסו מגוגל?"])), "")
+        # what he adds is heard OUT LOUD (2026-12-12: never an empty answer) and joins the line
+        self.assertIn(self._said(self._call(started, "וגם מפייסבוק", history=["כמה לידים נכנסו מגוגל?"])), vs.ADDED)
         release.set()
         self._idle(started)
         self.assertEqual(self._said(self._call(started, vs.READY, history=["a", "b"])),
@@ -257,13 +259,13 @@ class AThanksEndsTheTopic(Base):
         self.reply = slow
         started = self._open()
         said = self._said(self._call(started, "קיבלתי. תודה רבה אורי."))
-        self.assertEqual(said, "")                                                     # never "let me check it properly"
+        # never "let me check it properly" - and since 2026-12-12 never an EMPTY answer either (the vendor ended the
+        # call on it): his word at once, by a line of ours, with no agent turn behind it
+        self.assertIn(said, vs.QUICK["thanks"])
         self.assertNotIn(vs.LOOKING[2], self.notes)
         release.set()
-        job, t0 = vs._job(started["session"]), time.time()
-        while vs._busy(job) and time.time() - t0 < 5:
-            time.sleep(0.01)
-        self.assertEqual(self._said(self._call(started, vs.READY, history=["x"])), "בכיף.")
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self._said(self._call(started, vs.READY, history=["x"])), "")   # nothing is owed afterwards
 
     def test_no_social_question_anywhere_in_a_call(self):
         from core import voice_agents

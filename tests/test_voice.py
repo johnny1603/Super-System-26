@@ -371,8 +371,9 @@ class OneBrain(Base):
         self.assertTrue(any(line.startswith(": ") for line in stream))                       # kept alive, nothing spoken meanwhile
         self.assertIn(vs.STILL_WORKING, self.notes)
         self.assertEqual(self.held, [started["session"]])                                    # the work is kept moving after its call
-        # a second real turn while the first is still answered JOINS THE LINE: no holding line of its own, no second run yet
-        self.assertEqual(self._said(self._call(started, "נו, מה קורה?", history=["תבדוק את כל הלוגים"])), "")
+        # a second real turn while the first is still answered JOINS THE LINE: no holding line of its own, no second run
+        # yet - and NEVER an empty answer (2026-12-12): a short line of ours says it was heard
+        self.assertIn(self._said(self._call(started, "נו, מה קורה?", history=["תבדוק את כל הלוגים"])), vs.ADDED)
         self.assertEqual(len(self.asked), 1)
         self.assertEqual(self.notes.count(vs.STILL_WORKING), 1)                              # said once, not on every call
         release.append(1)
@@ -414,17 +415,165 @@ class OneBrain(Base):
         started = self._open()
         self._patch(vs, "KEEPALIVE_SECONDS", 0.05)
         body = {"model": "uallak-itzik", "stream": True, "elevenlabs_extra_body": {"token": started["token"]},
-                "messages": [{"role": "user", "content": "בוקר טוב, מה קורה?"}]}
+                "messages": [{"role": "user", "content": "מה קורה עם האתר?"}]}
         sid, row, _ = vs.authorize(vs.llm_secret(), body)
         stream = vs.turn(sid, row, body)
         next(stream)                                                                         # a keep-alive: the turn is running
         stream.close()                                                                       # the vendor hung up on it
-        self.assertTrue(self.store[vs.PREFIX + started["session"]].get("late"))              # the page is told an answer is coming
+        # NOTHING is marked "he already said he is looking into it" (2026-12-12): that mark made every later call empty
+        self.assertFalse(vs._job(started["session"])["late_said"])
+        self.assertEqual(vs._job(started["session"])["waiters"], 0)
+        time.sleep(0.05)
+        self.assertEqual(vs.pending(started["session"], "admin-1")["state"], "working")      # the page is told he is at it
         gate.set()
         self._idle(started)
         self.assertEqual(self.store[vs.PREFIX + started["session"]].get("owed"), [vs.spoken(self.reply["reply"])])   # kept on the stored row
-        self.assertEqual(self._said(self._call(started, "...", history=["בוקר טוב, מה קורה?"])), vs.spoken(self.reply["reply"]))
-        self.assertEqual(self.asked, ["בוקר טוב, מה קורה?"])                                  # asked once; the noise asked nothing
+        self.assertEqual(vs.pending(started["session"], "admin-1")["state"], "ready")        # ...and the page nudges for it
+        self.assertEqual(self._said(self._call(started, "...", history=["מה קורה עם האתר?"])), vs.spoken(self.reply["reply"]))
+        self.assertEqual(self.asked, ["מה קורה עם האתר?"])                                    # asked once; the noise asked nothing
+
+    def test_after_a_dropped_call_the_next_one_still_gets_words(self):
+        # client 27, 2026-12-11 (conv_4401m9kjjbz3...): the vendor closed a call while he worked, and from then on
+        # every call of the conversation was answered with NOTHING - the client talked for 15 s to a dead line
+        import threading
+        gate = threading.Event()
+        self._patch(vs, "_brain", lambda agent, text, who, cid: (gate.wait(5), self.asked.append(text), self.reply)[2])
+        self._patch(vs, "KEEPALIVE_SECONDS", 0.03)
+        started = self._open()
+        body = {"model": "uallak-itzik", "stream": True, "elevenlabs_extra_body": {"token": started["token"]},
+                "messages": [{"role": "user", "content": "אתה שומע אותי טוב עכשיו?"}]}
+        sid, row, _ = vs.authorize(vs.llm_secret(), body)
+        stream = vs.turn(sid, row, body)
+        next(stream)
+        stream.close()
+        self._patch(vs, "WAIT_SECONDS", 0.15)
+        again = self._said(self._call(started, "אתה שומע אותי טוב עכשיו?"))                  # the vendor asks again
+        self.assertEqual(again, vs.STILL_WORKING)                                            # his holding line, not silence
+        longer = self._said(self._call(started, "אתה שומע אותי טוב עכשיו? לא שומע."))        # the same turn, said on
+        self.assertIn(longer, vs.ADDED)
+        gate.set()
+        self._idle(started)
+        self.assertEqual(self.asked, ["אתה שומע אותי טוב עכשיו?", "אתה שומע אותי טוב עכשיו? לא שומע."])
+        # ONE answer: the shorter copy's answer is not spoken beside the longer one's
+        self.assertEqual(self.store[vs.PREFIX + started["session"]].get("owed"), [vs.spoken(self.reply["reply"])])
+
+    def test_a_greeting_or_a_thanks_is_answered_at_once_by_a_line_of_ours(self):
+        # client 27: "מה שלומך אורי?" ended the call with "custom_llm generation failed" on 8 December (the words left
+        # after the vendor's 4 s) AND on 11 December (an empty answer). It is answered now, with no agent turn at all.
+        self._patch(vs, "GREETING_BEAT_SECONDS", 0.01)
+        heard_notes = []
+        self._patch(vs, "_heard_note", lambda agent, text, cid: heard_notes.append(text))
+        started = self._open()
+        t0 = time.time()
+        first = self._said(self._call(started, "מה שלומך, אורי?"))
+        self.assertIn(first, vs.QUICK["how"])
+        self.assertLess(time.time() - t0, 1.0)
+        self.assertEqual(self.asked, [])                                                     # the agent's turn never ran
+        self.assertEqual(heard_notes, ["מה שלומך, אורי?"])                                    # what the client said is on the record
+        self.assertIn(first, self.notes)                                                     # ...and what he answered
+        second = self._said(self._call(started, "מה נשמע?", history=["מה שלומך, אורי?"]))
+        self.assertIn(second, vs.QUICK["how"])
+        self.assertNotEqual(second, first)                                                   # never the same line twice running
+        self.assertIn(self._said(self._call(started, "תודה רבה אורי", history=["a", "b"])), vs.QUICK["thanks"])
+        self.assertTrue(self._said(self._call(started, "בוקר טוב", history=["a", "b", "c"])).startswith("בוקר טוב. "))
+        self.assertIn(self._said(self._call(started, "להתראות", history=["a", "b", "c", "d"])), vs.QUICK["bye"])
+        self.assertEqual(self.asked, [])
+        turns = self.store[vs.PREFIX + started["session"]]["turns"]
+        self.assertEqual([bool(t.get("quick")) for t in turns], [True] * 5)
+        for lines in list(vs.QUICK.values()) + [vs.ADDED, vs.STILL_ON_IT]:
+            for line in lines:
+                self.assertEqual(vs.no_counter_question(line), line)                         # never a question back
+                self.assertNotIn("?", line)
+        # small talk in another language has no line of ours: the agent's own turn, and still words
+        self.assertEqual(self._said(self._call(started, "thanks", history=list("abcde"))), vs.spoken(self.reply["reply"]))
+        self.assertEqual([a[1] for a in self.asked], ["thanks"])
+
+    def test_the_words_leave_before_anything_is_stored(self):
+        # the vendor measured 3.4 s to our first byte on a holding line planned for 2: the storing ran first
+        order = []
+        started = self._open()
+        self._patch(vs, "_brain_note", lambda agent, line, who, cid: order.append("stored"))
+        real_record = vs._record_turn
+        self._patch(vs, "_record_turn", lambda *a, **k: (order.append("recorded"), real_record(*a, **k))[1])
+        body = {"model": "uallak-itzik", "stream": True, "elevenlabs_extra_body": {"token": started["token"]},
+                "messages": [{"role": "user", "content": "תודה"}]}
+        sid, row, _ = vs.authorize(vs.llm_secret(), body)
+        stream = vs.turn(sid, row, body)
+        first = next(stream)
+        self.assertIn(self._said([first]), vs.QUICK["thanks"])
+        self.assertEqual(order, [])                                                          # the words are out; nothing stored yet
+        list(stream)
+        self.assertEqual(order, ["stored", "recorded"])
+        # a line nobody was handed is not stored, and does not count as said
+        order.clear()
+        body["messages"].append({"role": "user", "content": "תודה רבה"})
+        sid, row, _ = vs.authorize(vs.llm_secret(), body)
+        stream = vs.turn(sid, row, body)
+        stream.close()
+        self.assertEqual(order, [])
+
+    def test_what_our_endpoint_returned_is_written_down_for_every_call(self):
+        # the owner, 2026-12-12: status, bytes, empty or not, keyed to the vendor's conversation id
+        self._patch(vs, "GREETING_BEAT_SECONDS", 0.01)
+        started = self._open()
+        conv = "conv_4401m9kjggfpe56t3a03fw9vzv5t"
+        self.assertTrue(vs.note_conversation_id(started["session"], "admin-1", conv))        # the page's report
+        self.assertFalse(vs.note_conversation_id(started["session"], "admin-1", conv))
+        with self.assertRaises(vs.VoiceError):
+            vs.note_conversation_id(started["session"], "someone-else", conv)
+
+        def call(text, system="x"):
+            body = {"model": "uallak-itzik", "stream": True, "elevenlabs_extra_body": {"token": started["token"]},
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}]}
+            sid, row, _ = vs.authorize(vs.llm_secret(), body)
+            return list(vs.answered(sid, row, body))
+        said = self._said(call("מה שלומך?"))
+        self.assertTrue(said)
+        self.assertEqual(self._said(call("...")), "")
+        call("מה המצב?", system="... Conversation reference: conv_9201m9kjk904e5e85strt1bsyfcm")
+        log = self.store[vs.PREFIX + started["session"]]["llm"]
+        self.assertEqual([e["conv"] for e in log], [conv, conv, "conv_9201m9kjk904e5e85strt1bsyfcm"])   # the request's own id wins
+        first, noise, real = log
+        self.assertEqual((first["status"], first["empty"], first["kind"], first["ended"]), (200, "no", "quick", "done"))
+        self.assertEqual(first["spoken_chars"], len(said))
+        self.assertGreater(first["bytes"], first["spoken_chars"])
+        self.assertIsInstance(first["first_byte_ms"], int)
+        self.assertEqual((noise["empty"], noise["heard_chars"]), ("yes", 0))
+        self.assertIn("no words", noise["why"])
+        self.assertEqual((real["empty"], real["kind"]), ("no", "answer"))
+        self.assertNotIn("מה", json.dumps(log, ensure_ascii=False))                           # never a word that was said
+        # a call the vendor closed before the end says so
+        body = {"model": "uallak-itzik", "stream": True, "elevenlabs_extra_body": {"token": started["token"]},
+                "messages": [{"role": "user", "content": "תודה"}, {"role": "user", "content": "תודה רבה"}]}
+        sid, row, _ = vs.authorize(vs.llm_secret(), body)
+        stream = vs.answered(sid, row, body)
+        next(stream)
+        stream.close()
+        self.assertEqual(self.store[vs.PREFIX + started["session"]]["llm"][-1]["ended"], "cancelled")
+        # a call we refused is kept too, with the session its token names
+        from core import work_requests
+        kept = {}
+        self._patch(work_requests, "_read", lambda key: kept.get(key))
+        self._patch(work_requests, "_write", lambda key, value: kept.__setitem__(key, value))
+        entry = vs.refused("ERR_VOICE_EXPIRED", body)
+        self.assertEqual((entry["status"], entry["code"], entry["session"]), (401, "ERR_VOICE_EXPIRED", started["session"]))
+        self.assertEqual(vs.refusals(), [entry])
+        src = _src("core", "api_server.py")
+        self.assertIn("voice_session.answered(sid, row, body, arrived)", src)
+        self.assertIn("voice_session.refused(e.code, body)", src)
+        from core import voice_trace
+        out = voice_trace.breakdown(self.store[vs.PREFIX + started["session"]])
+        self.assertEqual(len(out["endpoint_log"]), 4)
+        self.assertEqual(out["vendor_conversations"], [conv, "conv_9201m9kjk904e5e85strt1bsyfcm"])
+
+    def test_the_vendor_asks_once_per_turn_and_waits_for_our_first_words(self):
+        turn = voice_agents.config("uri")["conversation_config"]["turn"]
+        self.assertIs(turn["speculative_turn"], False)                                       # found ON at the vendor; never sent by us
+        self.assertEqual(turn["turn_timeout"], vs.TURN_TIMEOUT_SECONDS)                      # when a SILENT client is prompted - not end of speech
+        prompt = voice_agents.config("uri")["conversation_config"]["agent"]["prompt"]
+        self.assertEqual(prompt["cascade_timeout_seconds"], 15)
+        self.assertLess(vs.FIRST_WORDS_SECONDS, 4)                                           # the limit the vendor held on 2026-12-11
+        self.assertIn("{{system__conversation_id}}", prompt["prompt"])
 
     def test_the_greeting_is_said_once_a_call_whatever_the_agent_answers(self):
         first = voice_agents.AGENTS["uri"]["first_message"]
@@ -507,7 +656,9 @@ class OneBrain(Base):
         self.assertIn("if (user && !wordy(m.message)) return;", page)                        # a noise is not shown and starts no wait
         # he said he would check and went silent: the page stopped asking the moment the server said "nothing owed"
         self.assertNotIn("session.askAt = d.state === 'working' ? Date.now() + ASK_EVERY_MS : 0;", page)
-        self.assertIn("session.askAt = session.waiting ? Date.now() + ASK_EVERY_MS : 0;", page)
+        # ...and on the client's own turn too, slowly: an answer that became ready with nobody on the line is asked for
+        self.assertIn("session.askAt = Date.now() + (session.waiting ? ASK_EVERY_MS : IDLE_ASK_MS);", page)
+        self.assertIn("conversation_id: vendorId", page)                                     # what the endpoint's log is keyed to
         self.assertIn("if (session.speaking && !speaking) session.askAt = Date.now();", page)   # asked the moment he stops speaking
         for key in ("vc_listening", "vc_thinking", "vc_thinking_long", "vc_thinking_quiet", "vc_offline", "vc_speaking", "vc_seconds"):
             row = client.split("  " + key + ": {", 1)[1].split("\n", 1)[0]

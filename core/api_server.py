@@ -9166,11 +9166,12 @@ def admin_voice_report():
     return {"success": True, "data": {"report": voice_meter.report(), "status": voice_agents.status()}}
 
 @app.get("/api/admin/voice/trace", dependencies=[Depends(_require_admin_key)])
-def admin_voice_trace(client_id: int = None, session: str = ""):
+def admin_voice_trace(client_id: int = None, session: str = "", conversation: str = ""):
     # The owner's script (scripts/voice_trace.sh): ONE call, turn by turn, every part of the wait that was timed.
+    # `conversation` = the VENDOR's conversation id (conv_...): the call it belongs to, with what our endpoint returned.
     # Stored rows only: no vendor call, no model call, no write. Numbers and names - never a word that was said.
     from core import voice_trace
-    return {"success": True, "data": voice_trace.latest(client_id, session)}
+    return {"success": True, "data": voice_trace.latest(client_id, session, conversation)}
 
 @app.post("/api/admin/voice/setup", dependencies=[Depends(_require_admin_key)])
 def admin_voice_setup(req: VoiceSetupRequest):
@@ -9221,6 +9222,7 @@ class ClientVoiceStartRequest(BaseModel):
 class ClientVoiceCallRequest(BaseModel):
     session: str = ""
     reason: str = ""          # why the line dropped, as the page saw it (a code, never words)
+    conversation_id: str = "" # the vendor's id of THIS connection: what the endpoint's log is keyed to
     gaps: list = []           # the page's stopwatch, milliseconds: the client's words ended -> the answer started
     marks: list = []          # the page's own time marks of the call (numbers and event names only)
 
@@ -9285,6 +9287,8 @@ def client_voice_pending(req: ClientVoiceCallRequest, request: Request):
     from core import voice_session
     try:
         who = f"client:{client_id}"
+        if req.conversation_id:
+            voice_session.note_conversation_id(req.session, who, req.conversation_id)
         if req.gaps:
             voice_session.note_gaps(req.session, who, req.gaps)
         if req.marks:
@@ -9383,13 +9387,18 @@ def _voice_llm(request: Request, body: dict):
     # PUBLIC by necessity (the vendor calls it), so it carries its own two locks: the header secret the vendor's
     # agent was configured with, and OUR signed token for this one conversation (core/voice_session.authorize).
     # A cookie, a client id or an agent name in the request is never read.
+    # WHAT WE RETURNED IS WRITTEN DOWN for every call (voice_session.answered / refused): status, bytes, empty or not,
+    # time to the first byte, keyed to the vendor's conversation id - one `[voice_llm]` line and the call's own row.
+    import time as _time
     from fastapi.responses import StreamingResponse
     from core import voice_session
+    arrived = _time.time()
     try:
         sid, row, _ = voice_session.authorize(request.headers.get(voice_session.HEADER, ""), body)
     except voice_session.VoiceError as e:
+        voice_session.refused(e.code, body)
         raise HTTPException(status_code=401, detail={"code": e.code})
-    return StreamingResponse(voice_session.turn(sid, row, body), media_type="text/event-stream",
+    return StreamingResponse(voice_session.answered(sid, row, body, arrived), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"})
 
 @app.post("/api/voice/llm/hold")

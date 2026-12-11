@@ -1712,6 +1712,17 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   `skip_turn` tool when the request offers it; `turn_timeout` is set (15 s). A call killed by our endpoint is marked
   `failed` on its cost row and counted in `scripts/voice_report.sh`. Read-aloud default model `eleven_v4_turbo`.
   Never put slow work back inside a turn.
+- **A real voice turn is never answered with nothing (2026-12-12, docs/VOICE.md §A real turn is never answered with
+  nothing)**: the vendor's records of client 27 showed the same greeting ending the call on two days - our first words
+  left after its 4 s limit, then an EMPTY answer. A greeting / a thanks is answered at once by a line of ours
+  (`voice_session.QUICK`, no agent turn); what the client says while he works gets `ADDED` / `STILL_ON_IT`; `_fixed`
+  sends the words BEFORE storing; a call the vendor closed marks nothing (`waiters`, `_publish` keeps the answer on the
+  row, the page asks `/pending` on the client's turn too). End of speech is the vendor's turn model, NOT `turn_timeout`
+  (15 s = when a silent client is prompted). `voice_agents.config` sends `speculative_turn: false` and
+  `cascade_timeout_seconds: 15` (run `scripts/voice_setup.sh` after a deploy that changes it). EVERY call of the vendor
+  is logged (`voice_session.answered` / `refused`: `[voice_llm] conv=... status= bytes= empty= first_byte_ms=`), read
+  with `scripts/voice_trace.sh 27 [conv_...]` or `scripts/voice_llm_log.sh`. Never add a path that answers a real turn
+  with an empty completion, and never store before the words are out.
 - **What the team did for you (2026-12-08, `core/team_work.py`)**: the CLIENT's list, NOT the admin timeline. Only
   finished work of the five people the client knows, each line one fixed sentence in 5 languages (`WORK`, gendered
   forms), read through whitelists (`ACTIVITY`, `ACTIONS`, the Social tab's "added", finished work requests between

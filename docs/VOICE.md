@@ -358,4 +358,68 @@ and comes back with the answer.
   sentence like "here is how you can improve it" is never touched).
 - **A thanks ends the topic.** In a call an acknowledgement is never read as a yes to an offer (`chat_route.classify`:
   voice approves nothing anyway) and is routed as small talk; `SMALL_TALK_NOTE` forbids saying he will check anything;
-  and a small-talk turn never gets "I am looking into it" - its few words are spoken when they are ready.
+  and a small-talk turn never gets "I am looking into it". (Until 2026-12-12 "its few words are spoken when they are
+  ready" meant an EMPTY answer first - see the next section: that ended calls. A greeting / a thanks is now answered at
+  once by a line of ours.)
+
+## A real turn is never answered with nothing (2026-12-12, from the vendor's own records)
+
+The owner's report: he finishes speaking, the page keeps "recording", nothing comes back, he hangs up. Five calls of
+client 27 on 2026-12-11, none with a completed answer from our endpoint.
+
+**What the vendor's records show (read through its API, not reasoned from the code):**
+
+| | 8 Dec, the call that worked | 8 Dec, one minute earlier, same session | 11 Dec |
+|---|---|---|---|
+| conversation | `conv_6501m9a1kq...` | `conv_0001m9a1gb...` | `conv_4401m9kjgg...` |
+| what the client said | a thanks; the page's nudge | "מה שלומך אורי?" | "מה שלומך, אורי?" |
+| our first byte | 1.9 s, 3.4 s, 1.4 s | none recorded | none recorded |
+| end | 165 s, ended by the client | failed at 14 s | failed at 15 s |
+
+- The vendor's agent was the SAME version in all of them (`agtvrsn_8401m98v...`): nothing on its side changed.
+- End of speech is NOT the 15 s `turn_timeout`. On the call that worked the vendor measured 0.38 s from the end of
+  the client's words to starting the turn (`convai_turn_silence_before_initiation`), with `turn_timeout` already 15.
+  `turn_timeout` only decides when a SILENT client is prompted. It stays 15.
+- The vendor's agent holds `cascade_timeout_seconds: 4` (its default; we never sent it). Every turn that got our
+  first words inside 3.4 s was spoken. The same sentence failed on both days: a greeting.
+
+**What our endpoint did with that sentence** (from the code of each day; not measured - no log existed):
+- 8 Dec: greeting beat 1.0 s + wait 1.6 s + four database calls BEFORE the first byte (the vendor measured 3.4 s on
+  a holding line planned for 2.0, so about 1.4 s of storing) = past 4 s.
+- 11 Dec (after "a thanks never gets I am looking into it"): beat 1.0 s + wait 1.6 s, then an EMPTY answer, because
+  the agent's turn for a greeting takes about 10 s (on 8 Dec the answer to a thanks was ready 12 s later).
+- And one more way into silence: the vendor closes a call the moment the client makes a sound. We marked that as
+  "he already said he is looking into it" - and every later call of the conversation got an empty answer.
+
+The vendor has nothing to say on an empty answer; it does not close the client's turn (the page stays on
+"recording", his next words are appended to the same turn - visible in `conv_0401...` and `conv_4401m9kjjb...`) and
+after its limit ends the call.
+
+**What changed:**
+- **A greeting / a thanks is answered at once by a line of ours** (`voice_session.QUICK`, Hebrew, rotated, a
+  time-of-day greeting returned): no agent turn, no wait. Stored in the chat both ways. Small talk in another
+  language takes the agent's own path with a holding line.
+- **What the client says while he works gets a short spoken line** (`ADDED` for a question, `STILL_ON_IT` for a
+  thanks), never an empty answer. An empty answer remains only where nobody is owed words: noise, the page's own
+  nudge with nothing waiting, a turn another call already answered - each logged with its reason.
+- **The words leave before anything is stored** (`_fixed`): a line nobody was handed is not stored.
+- **A closed call marks nothing.** The next call waits for the same answer or says the holding line; an answer that
+  lands with no call on the line goes to the stored row (`_publish`, `waiters`) and the page nudges for it - the page
+  now asks `/pending` on the client's turn too (`IDLE_ASK_MS`), and gives a turn with no answer 8 s, not 20.
+- **The same turn, said on** (the vendor sends it again, longer) is ONE question (`_enqueue`, `_said_on`).
+- **The vendor's settings** (`voice_agents.config`, applied by `bash scripts/voice_setup.sh`): `speculative_turn`
+  false - it was found ON and makes the vendor call us before the client finished; `cascade_timeout_seconds` 15 - the
+  net for a slow moment, UNVERIFIED that it governs a custom model. The setup run prints what the vendor holds after.
+- **Greeting beat 0.5 s** (was 1.0).
+
+**The log (asked for first):** every call of the vendor to our endpoint writes one line and one entry on the call's
+row (`voice_session.answered`): the vendor's conversation id, HTTP status, bytes, spoken characters, empty or not and
+why, time to the first byte, how it ended (done / cancelled by the vendor / error). A refused call (401) is kept too
+(`refused`). The conversation id comes from the request when the vendor fills `{{system__conversation_id}}` into the
+prompt (UNVERIFIED), else from the page (`getId()` right after connecting).
+`bash scripts/voice_trace.sh 27` (or `27 conv_...`) prints it; `bash scripts/voice_llm_log.sh [conv_...]` reads the
+same lines from the service log. Calls before this deploy have no entries.
+
+**Not verified until a live call:** the effect of `speculative_turn: false` on end-of-speech time; that
+`cascade_timeout_seconds` is the limit that applies; that `skip_turn` / an empty answer on a NOISE turn is harmless
+(the log now shows every such turn and what followed). `tests/test_voice.py`.

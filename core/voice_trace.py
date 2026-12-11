@@ -107,6 +107,11 @@ def breakdown(row: dict) -> dict:
         out.append(turn)
     noise = sum(1 for t in turns if t.get("noise"))
     return {"agent": row.get("agent"), "started_at": row.get("started_at"), "seconds": row.get("seconds"),
+            # WHAT OUR ENDPOINT RETURNED to every call of the vendor in this call (voice_session.answered), oldest
+            # first, and the vendor's conversation ids of its connections (the page's report + the call's end)
+            "endpoint_log": list(row.get("llm") or []),
+            "vendor_conversations": _conversations(row),
+            "quick_lines": sum(1 for t in turns if t.get("quick")),
             "real_turns": len(out), "wordless_turns_given_no_reply": noise,
             "reconnections": [{"at_s": leg.get("at"), "why": leg.get("why")} for leg in row.get("legs") or []],
             "page_marks": len(marks), "turns": out,
@@ -115,10 +120,42 @@ def breakdown(row: dict) -> dict:
             "two_clocks": "parts marked 'page' compare the client's device clock with our server's: a constant second or two is the clocks, not the line"}
 
 
-def latest(client_id=None, session: str = "") -> dict:
-    """The breakdown of one call: the named one, or the client's (or anyone's) latest ended call. Reads only."""
+def _conversations(row: dict) -> list:
+    known = list(row.get("conversations") or [])
+    for conv in [row.get("conversation_id")] + [e.get("conv") for e in row.get("llm") or []]:
+        if conv and conv != "unknown" and conv not in known:
+            known.append(conv)
+    return known
+
+
+def _session_of(conversation: str, recent: list) -> str:
+    """Which of the recent calls holds this conversation of the VENDOR ("" = none of them)."""
+    for r in recent:
+        try:
+            if conversation in _conversations(vs._session(r["session"]) or {}):
+                return r["session"]
+        except Exception:
+            continue
+    return ""
+
+
+def latest(client_id=None, session: str = "", conversation: str = "") -> dict:
+    """The breakdown of one call: the named one, the one a conversation id of the VENDOR belongs to, or the client's
+    (or anyone's) latest ended call. Reads only."""
+    conversation = "".join(ch for ch in str(conversation or "") if ch.isalnum() or ch in "_-")[:80]
+    if conversation and not session:
+        try:
+            session = _session_of(conversation, _sessions(client_id, limit=30))
+        except Exception:
+            session = ""
+        if not session:
+            out = {"available": False, "why": f"no call in the log holds the conversation {conversation} "
+                                              "(calls before 2026-12-12 did not record the vendor's id of each connection)"}
+            out["failed_to_start"], out["refused_calls"] = vs.failures(client_id), vs.refusals()
+            return out
     out = _latest(client_id, session)
     out["failed_to_start"] = vs.failures(client_id)       # calls that never started, and where (the page's report)
+    out["refused_calls"] = vs.refusals()                  # calls of the vendor our endpoint refused (401): no row of their own
     return out
 
 

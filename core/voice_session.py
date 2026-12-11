@@ -128,6 +128,38 @@ NOT_HEARD = "לא שמעתי. אפשר לחזור על זה?"            # kept 
 TROUBLE = "משהו נתקע אצלי לרגע. אפשר לשאול אותי את זה שוב?"
 TIME_IS_UP = "הגענו לסוף זמן השיחה. אפשר להמשיך בכתב בצ'אט, או לפתוח שיחה חדשה."
 
+# A REAL TURN IS NEVER ANSWERED WITH NOTHING (2026-12-12, the vendor's own records of client 27). The vendor's line
+# has nothing to say on an empty answer, keeps the client's turn open ("recording") and after its own time limit ends
+# the call with "custom_llm generation failed". Measured there: every turn whose first words left us inside 3.4 s was
+# spoken; "מה שלומך אורי?" - the one turn that got them after 4 s (8 December) or got an empty answer (11 December) -
+# failed both times, 14-15 s into the call. So:
+# - a greeting / a thanks is answered AT ONCE by a line of ours below - no agent turn (it took about 10 s), no wait;
+# - what the client adds while he works gets a short spoken line, never silence;
+# - the words leave BEFORE anything is stored (`_fixed`).
+# Hebrew only, like every fixed line here; small talk in another language takes the agent's own path (never empty).
+QUICK = {
+    "how":    ("הכול טוב, תודה. אני כאן ומקשיב.", "מצוין, תודה. אני איתך.", "הכול בסדר, תודה. אני מקשיב."),
+    "hello":  ("אני כאן, שומע אותך טוב.", "שומע אותך. אני מקשיב.", "כן, אני כאן איתך."),
+    "thanks": ("בשמחה.", "בכיף.", "אין בעד מה."),
+    "bye":    ("להתראות.", "יום טוב, להתראות."),
+    "ok":     ("מעולה.", "בסדר גמור.", "יופי."),
+}
+_QUICK_HOW = re.compile(r"מה שלומ|מה נשמע|מה קורה|מה הולך|מה העניינים|מה איתך|מה נהיה|איך הולך|הכו?ל טוב")
+_QUICK_THANKS = re.compile(r"תודה|תנקס|כל הכבוד|אין עליך|אין עליכם|אלוף|תותח")
+_QUICK_BYE = re.compile(r"ביי|להתראות|יום טוב")
+_QUICK_MIRROR = ("בוקר טוב", "צהריים טובים", "ערב טוב", "לילה טוב", "שבוע טוב", "שבת שלום", "חג שמח")
+STILL_ON_IT = ("אני עדיין על זה, עוד רגע.", "עוד רגע, אני באמצע הבדיקה.", "אני איתך, עדיין בודק.")
+ADDED = ("רשמתי, אני מוסיף את זה לבדיקה.", "קיבלתי, גם את זה אני בודק.", "שמעתי, אני מצרף את זה.")
+
+# WHAT OUR ENDPOINT REALLY RETURNED to each call of the vendor (the owner, 2026-12-12: "without it we keep guessing"):
+# status, bytes, spoken characters, empty or not, the time to the first byte, how the call ended - one printed line
+# (`[voice_llm] ...`) and one entry on the call's stored row, keyed to the VENDOR's conversation id. Numbers and
+# names only, never a word that was said. Read with scripts/voice_trace.sh.
+LLM_LOG_KEPT = 120
+REFUSED_KEY = "voice_llm_refused"     # app_settings: the vendor's calls we refused (401), which have no row to sit on
+REFUSED_KEPT = 40
+_CONVERSATION_ID = re.compile(r"\bconv_[0-9a-z]{16,40}\b")
+
 _running = {}                     # session id -> the conversation's line of work (`_job`, this instance)
 _lock = threading.Lock()
 _row_lock = threading.Lock()      # read-change-write of a session's stored row (this instance)
@@ -593,13 +625,17 @@ def _job(sid: str) -> dict:
     with _lock:
         return _running.setdefault(sid, {"queue": [], "keys": set(), "answers": [], "running": False,
                                          "late_said": False, "holding": False, "traces": [], "seq": 0,
-                                         "narration": [], "said_now": [], "carry": []})
+                                         "narration": [], "said_now": [], "carry": [],
+                                         # how many calls of the vendor are waiting on this line of work right now,
+                                         # and the turn being answered (`_enqueue`: the same turn, said on)
+                                         "waiters": 0, "current": None})
 
 
 # ─── How the call FEELS (the owner, 2026-12-08: "the problem is not the wait, it is the silence") ──────────────
 # A greeting is said once, by the line, when the call opens. A client who says "good morning, Uri" is usually one
 # breath from the question: a greeting-only turn waits this long for the rest before it is answered on its own.
-GREETING_BEAT_SECONDS = 1.0
+# (0.5 s since 2026-12-12: the vendor's own turn detection already waited for the end of the sentence.)
+GREETING_BEAT_SECONDS = 0.5
 # He never turns the question back on the client: a sentence of his answer that asks how the client is or what he
 # wants is taken out (nothing is rewritten) - the client just told him.
 _COUNTER_QUESTION = re.compile(
@@ -695,12 +731,28 @@ def _busy(job: dict) -> bool:
         return bool(job["running"] or job["queue"])
 
 
+def _said_on(old: str, new: str) -> bool:
+    """Is `new` the same turn SAID ON (the vendor sends the client's turn again, longer, when he went on speaking)?"""
+    a, b = _norm(old), _norm(new)
+    return bool(a) and len(b) > len(a) and b.startswith(a)
+
+
 def _enqueue(sid: str, key: str, text: str, agent, who, client_id):
     job = _job(sid)
     with _lock:
         if key in job["keys"]:
             return                                       # this very turn is already in line (the vendor asked again)
         job["keys"].add(key)
+        # THE SAME TURN, SAID ON (2026-12-12): the client went on speaking and the vendor sent his turn again, longer.
+        # It is ONE question: a shorter copy still in line is replaced, and the one being answered right now is not
+        # spoken (its words are inside the longer one, which is answered whole).
+        for waiting in job["queue"]:
+            if _said_on(waiting["text"], text):
+                waiting.update({"key": key, "text": text})
+                return
+        current = job.get("current")
+        if current and _said_on(current["text"], text):
+            current["superseded"] = True
         job["queue"].append({"key": key, "text": text, "in": time.time()})
         if job["running"]:
             return
@@ -715,6 +767,7 @@ def _drain(sid: str, agent, who, client_id):
     while True:
         with _lock:
             item = job["queue"].pop(0) if job["queue"] else None
+            job["current"] = item
             if item is None:
                 job["running"] = False
         if item is None:
@@ -764,6 +817,11 @@ def _drain(sid: str, agent, who, client_id):
         if failed:
             say = TROUBLE                                # his side failed. Never "I did not hear": the client was heard
         with _lock:
+            if item.get("superseded"):
+                # the client said this turn ON while it was being answered: the longer one behind it is the question
+                trace["superseded"] = True
+                job["traces"].append(trace)
+                continue
             # SAID WHILE HE WORKED (the owner's point 6): what the client added while this was being answered is in
             # line behind it. It is answered as ONE answer: this part waits and is spoken together with the next.
             if job["queue"]:
@@ -824,7 +882,10 @@ def _publish(sid: str, job: dict, say: str, trace: dict):
     """An answer (or a piece of one) is ready to be spoken: to the call that is waiting on this instance, or - when he
     already said he would come back - kept on the STORED row for whichever call comes next (`pending` says ready)."""
     with _lock:
-        late = job["late_said"]
+        # NOBODY IS ON THE LINE FOR IT (2026-12-12): the vendor's call that asked was closed (it closes a call the
+        # moment the client makes a sound) and no other is waiting. Kept in this instance's memory it was spoken only
+        # if a next call happened to come; on the STORED row the page sees "ready" and nudges the line to speak it.
+        late = job["late_said"] or not job["waiters"]
         if not late:
             job["answers"].append(say)
             job["traces"].append(trace)
@@ -936,15 +997,50 @@ def _quiet(body: dict, model: str):
     return _skip(model) if offers_skip(body) else _silent(model)
 
 
-def turn(sid: str, row: dict, body: dict):
-    """ONE call of the vendor → the stream. A generator: it keeps the connection alive while the agent works, and what
-    it finally yields is exactly the text that is spoken. Never raises.
+def _hebrew(text: str) -> bool:
+    return any("֐" <= ch <= "׿" for ch in str(text or ""))
 
+
+def quick_line(small: str, text: str, row: dict) -> str:
+    """The line of ours that answers a greeting / a thanks at once (`QUICK`). Never the same one twice running."""
+    text = str(text or "")
+    if small == "greeting":
+        kind = "how" if _QUICK_HOW.search(text) else "hello"
+    else:
+        kind = "bye" if _QUICK_BYE.search(text) else ("thanks" if _QUICK_THANKS.search(text) else "ok")
+    lines = QUICK[kind]
+    line = lines[sum(1 for t in row.get("turns") or [] if t.get("quick")) % len(lines)]
+    if kind == "hello":
+        back = next((m for m in _QUICK_MIRROR if m in text), "")
+        if back:
+            line = f"{back}. {line}"
+    return line
+
+
+def _heard_note(agent: str, text: str, client_id):
+    """What the client said on a turn WE answered with a line of ours: in the same history (the agent's own turn
+    stores its own). Best effort - the words were already spoken."""
+    if agent == "itzik" or client_id is None or not text:
+        return
+    from agents.client_agent import log_communication
+    from agents.support_agent import persona_channel
+    from core import characterization_hold, voice_agents, voice_mode
+    with characterization_hold.passing(), voice_mode.on():
+        log_communication(int(client_id), "inbound", persona_channel(voice_agents.persona_of(agent)), text)
+
+
+def turn(sid: str, row: dict, body: dict, note: dict = None):
+    """ONE call of the vendor → the stream. A generator: it keeps the connection alive while the agent works, and what
+    it finally yields is exactly the text that is spoken. Never raises. `note` (the endpoint's log, `answered`) is
+    told WHY when a call is answered with nothing.
+
+    - A REAL turn is never answered with nothing: the answer, his "I am looking into it", or a short line of ours.
     - A turn with nothing in it (noise, "...") is never forwarded to the agent.
     - A conversation answers ONE turn at a time. A turn that arrives while another is being answered joins the line
       and this call WAITS for the answers - it is never answered with a holding line of its own.
     - An answer nobody spoke (the call that asked was hung up on, or it took too long) is spoken by the next call
       of the conversation, whatever that call carried. It is in the chat either way: the agent stores it itself."""
+    note = note if isinstance(note, dict) else {}
     count, text = _last_user(body.get("messages"))
     model = str(body.get("model") or "uallak")[:60]
     agent, who, client_id = row.get("agent"), row.get("who") or "", row.get("client_id")
@@ -953,9 +1049,11 @@ def turn(sid: str, row: dict, body: dict):
     key = f"{len(row.get('legs') or [])}:{count}:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
     for done in row.get("turns") or []:
         if done.get("k") == key and not done.get("late"):    # the same turn asked again (a retry): the same words, no second run
+            note["why"] = "the same turn asked again"
             yield from (_chunks(done["spoken"], model) if done.get("spoken") else _silent(model))
             return
     if row.get("ended_at") or time.time() - float(row.get("started") or 0) > MAX_SESSION_SECONDS:
+        note["kind"] = "time_is_up"
         yield from _fixed(sid, row, key, TIME_IS_UP, model, store=not row.get("time_up_said"), flag="time_up_said")
         return
     job, real = _job(sid), heard(text) and not nudge
@@ -965,12 +1063,15 @@ def turn(sid: str, row: dict, body: dict):
         job["seq"] += 1
         mine = job["seq"]
     small = _small_talk(text) if real else ""
+    if small and not _hebrew(text):
+        small = ""                                       # no line of ours in this language: the agent's own turn (never empty)
     folded = False
-    if small and working:
-        # "ok" / "thanks" / "hello" said WHILE HE WORKS is not a second turn: nothing restarts, nothing is queued,
-        # nobody is answered twice. The answer under way is the answer (the owner's point 6).
+    if small and pending:
+        # "ok" / "thanks" / "hello" said WHILE HE WORKS (or while his answer waits to be spoken) is not a second
+        # turn: nothing restarts, nothing is queued, nobody is answered twice. The answer under way is the answer
+        # (the owner's point 6) - and this call still gets WORDS: that answer, or a short line of ours.
         real, folded = False, True
-    elif small == "greeting" and not pending:
+    elif small == "greeting":
         # "Good morning, Uri ..." - the rest of the sentence is usually on its way. A beat to let it arrive: a newer
         # turn of this call means the greeting was only its opening, and it is not answered on its own.
         t_beat = time.time()
@@ -979,10 +1080,12 @@ def turn(sid: str, row: dict, body: dict):
             with _lock:
                 newer = job["seq"] != mine
             if newer:
-                _record_turn(sid, row, {"k": key, "spoken": "", "ms": 0, "chars": 0, "fixed": True, "folded": True})
+                note["why"] = "a greeting that was only the opening of a newer turn"
                 yield from _quiet(body, model)
+                _record_turn(sid, row, {"k": key, "spoken": "", "ms": 0, "chars": 0, "fixed": True, "folded": True})
                 return
     if nudge and not pending:
+        note["why"] = "the page's nudge, and nothing is waiting to be said"
         yield from _quiet(body, model)                   # the page asked, and nothing is waiting to be said
         return
     if not real and not pending:
@@ -990,15 +1093,24 @@ def turn(sid: str, row: dict, body: dict):
         # silence timeout ("..." = `user_turn_timeout`, 2026-12-08) and room noise arrive like speech. They get NO reply
         # at all - not even "I did not hear you", which is itself an answer to nobody and derailed that call. Counted,
         # never spoken; he waits for the client (`skip_turn`).
+        note["why"] = "a turn with no words in it (noise, or the vendor's silence timeout)"
+        yield from _quiet(body, model)
         _record_turn(sid, row, {"k": key, "spoken": "", "ms": 0, "chars": 0, "fixed": True, "noise": True,
                                 **({"skipped": True} if offers_skip(body) else {})})
-        yield from _quiet(body, model)
+        return
+    if small and not folded:
+        # A GREETING / A THANKS IS ANSWERED AT ONCE, by a line of ours (`QUICK`): nothing to look into, nothing to
+        # wait for. The agent's own turn is not run for it - that turn was what left the client in silence.
+        note["kind"] = "quick"
+        yield from _fixed(sid, row, key, quick_line(small, text, row), model, heard_text=text, quick=True, t0=time.time())
         return
     if real:
         _enqueue(sid, key, text, agent, who, client_id)
 
     t0 = beat = time.time()
     hold = None
+    with _lock:
+        job["waiters"] += 1                              # an answer that lands now is handed to THIS call
     try:
         while _busy(job) and time.time() - t0 < WAIT_SECONDS:
             time.sleep(POLL_SECONDS)
@@ -1008,25 +1120,24 @@ def turn(sid: str, row: dict, body: dict):
                 beat = time.time()
                 yield ": working\n\n"                    # a stream comment: nothing is spoken
     except GeneratorExit:
+        with _lock:
+            job["waiters"] -= 1
         if _busy(job):
-            # The vendor dropped THIS call (a noise in the room counts as the client speaking over him) while the
-            # question is still being answered. The question is not lost: its answer is kept on the STORED row -
-            # whichever call or instance comes next speaks it, and the page is told one is on its way (`pending`).
-            with _lock:
-                job["late_said"] = True
-            try:
-                _change(sid, lambda r: r.__setitem__("late", True))
-            except Exception as e:
-                print(f"[{SERVICE_NAME}] a dropped call's answer was not marked as owed ({type(e).__name__})")
+            # The vendor closed THIS call (the client made a sound, or it asked again) while the question is still
+            # being answered. The question is not lost and NOTHING is marked as "he already said he is looking into
+            # it" - that mark used to turn every later call of the conversation into an empty answer (2026-12-12).
+            # The next call waits for the same answer or says his holding line; with no call on the line the answer
+            # is kept on the stored row (`_publish`) and the page nudges for it.
             _hold(sid)                                   # the work goes on
         raise
     owed = _take_owed(sid)
     with _lock:
+        job["waiters"] -= 1
         answers, job["answers"] = owed + job["answers"], []
         still = bool(job["running"] or job["queue"])
-        # A thanks / "got it" / a greeting never gets "I am looking into it": nothing is being looked into. If its few
-        # words are not ready yet they are simply spoken when they are (owed + the page's nudge).
-        first = not answers and still and not job["late_said"] and not folded and not small
+        # "I am looking into it" is said for a QUESTION, once per wait. Small talk never reaches here as a question
+        # (it was answered above, or folded into the answer under way).
+        first = not answers and still and not job["late_said"] and real
         if still:
             # from here what is still being written (the answer, or its NEXT PIECE) is OWED: `_drain` keeps it on the
             # stored row, the page sees "working" - microphone closed - and nudges the line to speak it
@@ -1038,26 +1149,43 @@ def turn(sid: str, row: dict, body: dict):
     if still:
         _hold(sid)
     ms = int((time.time() - t0) * 1000)
-    if not answers and not still:
-        if folded:
-            _record_turn(sid, row, {"k": key, "spoken": "", "ms": ms, "chars": 0, "fixed": True, "folded": True})
-        yield from _silent(model)                        # another call of this conversation already spoke the answer
-        return
     if not answers:
         # It takes time. He SAYS so at once - the client's own question named and where he is looking, in his own
         # words, ONCE per wait - followed by what the readers already found on the way (`_teller`), and comes back
         # and speaks the result: the page is told an answer is waiting and nudges this conversation (`pending`, `READY`).
+        nth = len(row.get("turns") or [])
         if first:
             own, why = _own_words(hold)
-            line = own or LOOKING[len(row.get("turns") or []) % len(LOOKING)]
+            line = own or LOOKING[nth % len(LOOKING)]
             with _lock:
                 job["said_now"].insert(0, line)
             line = " ".join([line] + seen_on_the_way)
-            yield from _fixed(sid, row, key, line, model, flag="late", ms=ms, late=True, own=bool(own), why=why, t0=t0)
+            said = {}
+            note["kind"] = "holding"
+            try:
+                yield from _fixed(sid, row, key, line, model, flag="late", ms=ms, late=True, own=bool(own), why=why, t0=t0,
+                                  said=said)
+            finally:
+                if not said.get("handed"):
+                    with _lock:
+                        job["late_said"] = False         # nobody heard it: the next call says it
+        elif still and (real or folded):
+            # THE CLIENT SPOKE WHILE HE WORKS and "I am looking into it" was already said: a short line of ours, never
+            # silence. What he added is in line (a question) or changes nothing (a thanks); the answer comes as before.
+            note["kind"] = "still_working"
+            lines = ADDED if real else STILL_ON_IT
+            yield from _fixed(sid, row, key, lines[nth % len(lines)], model, ms=ms, t0=t0, folded=folded)
+        elif folded and small:
+            # the answer he was thanked for was spoken by another call meanwhile: the thanks still gets its word
+            note["kind"] = "quick"
+            yield from _fixed(sid, row, key, quick_line(small, text, row), model, heard_text=text, quick=True, ms=ms, t0=t0)
         else:
-            if folded:
-                _record_turn(sid, row, {"k": key, "spoken": "", "ms": ms, "chars": 0, "fixed": True, "folded": True})
-            yield from _silent(model)
+            # NOTHING TO SAY, and nobody is owed words: the page's own nudge with the answer already spoken, or a turn
+            # whose answer another call of this conversation spoke (or took into a longer one). Logged with its reason.
+            note["why"] = ("the page's nudge; the answer is still being written" if nudge and still else
+                           "noise while he works" if still else
+                           "another call of this conversation already spoke the answer")
+            yield from _quiet(body, model) if (nudge or not real) else _silent(model)
         return
     with _lock:
         if not (job["running"] or job["queue"]):
@@ -1074,8 +1202,17 @@ def turn(sid: str, row: dict, body: dict):
             handed = True
     except GeneratorExit:
         if not handed:
-            with _lock:
-                job["answers"] = answers + job["answers"]    # nobody heard it: the next call says it
+            # nobody heard it: back on the STORED row, so the page sees "ready" and nudges the line (a next call of
+            # the vendor takes it from there too). In memory only when the row cannot be written.
+            kept = False
+            try:
+                kept = bool(_change(sid, lambda r: (r.__setitem__("owed", answers + (r.get("owed") or [])),
+                                                    r.__setitem__("late", True))))
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] an answer nobody heard was not kept on the row ({type(e).__name__})")
+            if not kept:
+                with _lock:
+                    job["answers"] = answers + job["answers"]
         raise
     with _lock:
         traces, job["traces"] = job["traces"], []
@@ -1186,18 +1323,34 @@ def _own_words(hold) -> tuple:
     return (hold["line"], "") if not problem else ("", f"check:{problem}{took}")
 
 
-def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False, own=False, why="", t0=None):
-    if store:
-        try:
-            _brain_note(row.get("agent"), line, row.get("who") or "", row.get("client_id"))
-        except Exception as e:
-            print(f"[{SERVICE_NAME}] a fixed line was not stored ({type(e).__name__})")
-    if flag:
-        row[flag] = True
-    _record_turn(sid, row, {"k": key, "spoken": line, "ms": ms, "chars": len(line), "fixed": True, "at": round(time.time(), 3),
-                            **({"in": round(t0, 3)} if t0 else {}),
-                            **({"late": True, "own_words": bool(own), **({"own_why": why} if why else {})} if late else {})})
-    yield from _chunks(line, model)
+def _fixed(sid, row, key, line, model, store=True, flag="", ms=0, late=False, own=False, why="", t0=None,
+           said=None, heard_text="", quick=False, folded=False):
+    """A line of OURS, spoken. THE WORDS LEAVE FIRST (2026-12-12): storing the line and the turn's record are four
+    database calls, and they used to run BEFORE the first byte - 1.4 s of the 3.4 s the vendor measured on a holding
+    line, with its limit at 4. Stored right after, also when the vendor closed the call in the middle of the words;
+    a line nobody was handed is not stored (`said["handed"]` tells the caller)."""
+    said = said if isinstance(said, dict) else {}
+    at = time.time()
+    try:
+        for chunk in _chunks(line, model):
+            yield chunk
+            said["handed"] = True
+    finally:
+        if said.get("handed"):
+            if store:
+                try:
+                    if heard_text:
+                        _heard_note(row.get("agent"), heard_text, row.get("client_id"))
+                    _brain_note(row.get("agent"), line, row.get("who") or "", row.get("client_id"))
+                except Exception as e:
+                    print(f"[{SERVICE_NAME}] a fixed line was not stored ({type(e).__name__})")
+            if flag:
+                row[flag] = True
+            _record_turn(sid, row, {"k": key, "spoken": line, "ms": ms, "chars": len(line), "fixed": True, "at": round(at, 3),
+                                    **({"in": round(t0, 3)} if t0 else {}),
+                                    **({"quick": True, "heard_chars": len(heard_text)} if quick else {}),
+                                    **({"folded": True} if folded else {}),
+                                    **({"late": True, "own_words": bool(own), **({"own_why": why} if why else {})} if late else {})})
 
 
 def _record_turn(sid: str, row: dict, entry: dict):
@@ -1213,3 +1366,118 @@ def _record_turn(sid: str, row: dict, entry: dict):
         row["turns"] = fresh.get("turns") or (row.get("turns") or []) + [entry]
     except Exception as e:
         print(f"[{SERVICE_NAME}] the turn's measurement was not stored ({type(e).__name__})")
+
+
+# ─── What our endpoint really returned (the owner, 2026-12-12) ────────────────
+
+def note_conversation_id(sid: str, who: str, conversation_id: str) -> bool:
+    """The PAGE says which conversation of the vendor this connection is (their id, one per connection of a call):
+    what the endpoint's log is keyed to. An id only - never a word."""
+    sid, row = _mine(sid, who)
+    conv = re.sub(r"[^A-Za-z0-9_\-]", "", str(conversation_id or ""))[:80]
+    if not conv or conv in (row.get("conversations") or []):
+        return False
+    _change(sid, lambda r: r.__setitem__("conversations", ((r.get("conversations") or []) + [conv])[-(MAX_LEGS + 2):]))
+    return True
+
+
+def _conversation_of(body: dict, row: dict) -> str:
+    """The vendor's conversation id of THIS call of theirs: from the request itself when it carries it (the agent's
+    prompt holds their `system__conversation_id` variable, core/voice_agents.PROMPT - UNVERIFIED live that they fill
+    it in for a custom model), else the one the page reported for this connection."""
+    for m in (body or {}).get("messages") or []:
+        if isinstance(m, dict) and m.get("role") == "system":
+            found = _CONVERSATION_ID.search(str(m.get("content") or ""))
+            if found:
+                return found.group(0)
+    for name in ("conversation_id", "user_id", "user"):
+        found = _CONVERSATION_ID.search(str((body or {}).get(name) or ""))
+        if found:
+            return found.group(0)
+    known = (row or {}).get("conversations") or []
+    return known[-1] if known else ""
+
+
+def _log_line(entry: dict) -> str:
+    order = ("conv", "session", "leg", "status", "code", "bytes", "spoken_chars", "empty", "kind", "why", "first_byte_ms",
+             "total_ms", "ended", "heard_chars", "nudge")
+    return " ".join(f"{k}={str(entry[k]).replace(' ', '_')}" for k in order if entry.get(k) not in (None, ""))
+
+
+def answered(sid: str, row: dict, body: dict, t0: float = None):
+    """`turn`, with what really went out written down: ONE printed line and ONE entry on the call's row per call of
+    the vendor - HTTP status, bytes, spoken characters, empty or not, time to the first byte, how it ended (done /
+    cancelled = the vendor closed the connection first / error). Changes nothing that is said."""
+    t0 = t0 or time.time()
+    note = {}
+    count, text = _last_user((body or {}).get("messages"))
+    entry = {"at": _now().isoformat(), "conv": _conversation_of(body, row) or "unknown", "session": sid,
+             "leg": len(row.get("legs") or []) + 1, "status": 200, "bytes": 0, "spoken_chars": 0, "first_byte_ms": None,
+             "ended": "done", "heard_chars": len(text) if heard(text) and text.strip() != READY else 0,
+             **({"nudge": "yes"} if text.strip() == READY else {})}
+    skipped = False
+    inner = turn(sid, row, body, note)
+    try:
+        for chunk in inner:
+            if chunk.startswith("data:"):
+                if entry["first_byte_ms"] is None:
+                    entry["first_byte_ms"] = int((time.time() - t0) * 1000)
+                try:
+                    delta = (json.loads(chunk[5:].strip()).get("choices") or [{}])[0].get("delta") or {}
+                    entry["spoken_chars"] += len(str(delta.get("content") or ""))
+                    skipped = skipped or bool(delta.get("tool_calls"))
+                except Exception:
+                    pass                                 # "[DONE]"
+            entry["bytes"] += len(chunk.encode("utf-8"))
+            yield chunk
+    except GeneratorExit:
+        entry["ended"] = "cancelled"
+        inner.close()                                    # the turn's own handling of a closed call runs now
+        raise
+    except Exception as e:
+        entry["ended"] = "error:" + type(e).__name__
+        raise
+    finally:
+        entry["total_ms"] = int((time.time() - t0) * 1000)
+        entry["empty"] = "no" if entry["spoken_chars"] else "yes"
+        entry["kind"] = note.get("kind") or ("skip_turn" if skipped else "answer" if entry["spoken_chars"] else "empty")
+        if not entry["spoken_chars"]:
+            entry["why"] = note.get("why") or ("cancelled before any words" if entry["ended"] == "cancelled" else "not recorded")
+        print(f"[voice_llm] {_log_line(entry)}")
+        try:
+            kept = {k: v for k, v in entry.items() if k != "session"}
+            _change(sid, lambda r: r.__setitem__("llm", ((r.get("llm") or []) + [kept])[-LLM_LOG_KEPT:]))
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] the endpoint's log entry was not stored ({type(e).__name__})")
+
+
+def refused(code: str, body: dict, status: int = 401) -> dict:
+    """A call of the vendor we did NOT answer (wrong header, a bad or expired token, a session that is gone): the
+    vendor reports it only as "custom_llm generation failed". Printed and kept, with the conversation id when the
+    request carries one and the session the token names (unverified - the token did not pass)."""
+    sid = ""
+    try:
+        payload = _token_of(body if isinstance(body, dict) else {}).split(".", 1)[0]
+        sid = re.sub(r"[^0-9a-f]", "", str(json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))).get("s") or ""))[:32]
+    except Exception:
+        sid = ""
+    entry = {"at": _now().isoformat(), "conv": _conversation_of(body if isinstance(body, dict) else {}, {}) or "unknown",
+             "session": sid, "status": int(status), "code": re.sub(r"[^A-Z_]", "", str(code or ""))[:40], "bytes": 0,
+             "spoken_chars": 0, "empty": "yes"}
+    print(f"[voice_llm] {_log_line(entry)}")
+    try:
+        from core import work_requests
+        kept = work_requests._read(REFUSED_KEY) or []
+        work_requests._write(REFUSED_KEY, ((kept if isinstance(kept, list) else []) + [entry])[-REFUSED_KEPT:])
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] a refused call was not kept ({type(e).__name__})")
+    return entry
+
+
+def refusals() -> list:
+    try:
+        from core import work_requests
+        kept = work_requests._read(REFUSED_KEY) or []
+        return [r for r in kept if isinstance(r, dict)][-15:]
+    except Exception:
+        return []
