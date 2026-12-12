@@ -50,6 +50,8 @@ REGISTRY = {
     "leads": {"view": "leads", "anchor": "", "name_key": "nav_leads"},
     "landing": {"view": "landing", "anchor": "", "name_key": "nav_landing"},
     "media": {"view": "media", "anchor": "", "name_key": "nav_media"},
+    # The music / voices / sounds shelves (core/audio_library): their own tab since 2026-12-12
+    "sounds": {"view": "sounds", "anchor": "", "name_key": "nav_sounds"},
     "social": {"view": "social", "anchor": "", "name_key": "nav_social"},
     "brand": {"view": "brand", "anchor": "", "name_key": "nav_brand"},
     "google": {"view": "google", "anchor": "", "name_key": "nav_google"},
@@ -68,6 +70,7 @@ NAMES = {
     "nav_leads": _five("לידים", "Leads", "Prospects", "العملاء المحتملون", "Лиды"),
     "nav_landing": _five("דפי נחיתה", "Landing pages", "Pages de destination", "صفحات هبوط", "Лендинги"),
     "nav_media": _five("מדיה", "Media", "Médias", "الوسائط", "Медиа"),
+    "nav_sounds": _five("מוזיקה וקולות", "Music & voices", "Musique et voix", "الموسيقى والأصوات", "Музыка и голоса"),
     "nav_social": _five("סושיאל", "Social", "Réseaux sociaux", "سوشيال", "Соцсети"),
     "nav_brand": _five("מיתוג", "Branding", "Identité", "الهوية", "Бренд"),
     "nav_google": _five("גוגל", "Google", "Google", "جوجل", "Google"),

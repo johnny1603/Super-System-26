@@ -337,6 +337,20 @@ body {
 .activity-text { flex: 1; font-size: 14px; }
 .activity-time { font-size: 12.5px; color: var(--gray); }
 .empty-row { padding: 22px 20px; color: var(--gray); font-size: 13.5px; text-align: center; }
+/* "What the team did here" (core/team_work): a SMALL face beside one line. .agent-face fills its holder by design
+   (width/height 100%), so a row that gives it no box drew the portrait across the whole page (2026-12-12). The size
+   is set here, on the row, for every page that carries the list. */
+.team-did-row { align-items: flex-start; }
+.team-did-row .agent-face { width: 36px; height: 36px; min-width: 36px; flex: 0 0 36px; font-size: 14px; }
+.team-did-row .activity-text { min-width: 0; overflow-wrap: anywhere; }
+.team-did-row .activity-time { flex: none; white-space: nowrap; }
+.team-did-titles { color: var(--gray); font-size: 12.5px; margin-top: 3px; }
+@media (max-width: 600px) {
+  .team-did-row { flex-wrap: wrap; gap: 10px; padding: 12px 14px; }
+  .team-did-row .agent-face { width: 30px; height: 30px; min-width: 30px; flex-basis: 30px; }
+  .team-did-row .activity-text { flex: 1 1 0; }
+  .team-did-row .activity-time { flex: 1 0 100%; padding-inline-start: 40px; }
+}
 
 /* ---------- BILLING ---------- */
 .billing-card {
@@ -2184,6 +2198,9 @@ a.media-item:hover { border-color: var(--accent); }
     <span class="nav-ico">🖼</span><span data-i18n="nav_media">מדיה</span>
     <span class="nav-count" id="navMediaCount" style="display:none;">0</span>
   </button>
+  <button class="nav-item" data-view="sounds" onclick="showView('sounds')">
+    <span class="nav-ico">🎵</span><span data-i18n="nav_sounds">מוזיקה וקולות</span>
+  </button>
   <button class="nav-item" data-view="social" onclick="showView('social')">
     <span class="nav-ico">📣</span><span data-i18n="nav_social">סושיאל</span>
     <span class="nav-count" id="navSocialCount" style="display:none;">0</span>
@@ -3036,6 +3053,20 @@ a.media-item:hover { border-color: var(--accent); }
   <div class="activity-list team-did" data-subject="landing"></div>
 </div><!-- /viewLanding -->
 
+<!-- ---------- MUSIC, VOICES, SOUNDS (its own tab since 2026-12-12: inside the Media tab nobody found it) ---------- -->
+<div class="view" id="viewSounds">
+  <!-- The media library (core/audio_library): three shelves in one column - MUSIC, VOICES, SOUNDS. Every item plays
+       here, says what it was made for, its length and format; Lior picks it again for new work instead of making it
+       again. The client may rename an item or mark a favourite; he is never asked to organise anything. -->
+  <div class="al-box" id="alBox">
+    <div class="brand-title" data-i18n="al_title">הספרייה שלך: מוזיקה, קולות וסאונד</div>
+    <div class="brand-sub" data-i18n="al_sub">כל מה שליאור הפיק עבורך נשמר כאן לבד, כדי שישתמש בו שוב בעבודות הבאות במקום להפיק מחדש. שימוש חוזר לא עולה לך קרדיטים.</div>
+    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_music">מוזיקה</div><div id="alShelf-music"></div></div>
+    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_voice">קולות</div><div id="alShelf-voice"></div></div>
+    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_sound">סאונד ואפקטים</div><div id="alShelf-sound"></div></div>
+  </div>
+</div><!-- /viewSounds -->
+
 <!-- ---------- MEDIA ASSETS HUB ---------- -->
 <div class="view" id="viewMedia">
   <div class="section-head">
@@ -3078,15 +3109,13 @@ a.media-item:hover { border-color: var(--accent); }
     <div class="plan-note" id="planNote" dir="auto"></div>
   </div>
 
-  <!-- The media library (core/audio_library): three shelves in one column - MUSIC, VOICES, SOUNDS. Every item plays
-       here, says what it was made for, its length and format; Lior picks it again for new work instead of making it
-       again. The client may rename an item or mark a favourite; he is never asked to organise anything. -->
-  <div class="al-box" id="alBox">
-    <div class="brand-title" data-i18n="al_title">הספרייה שלך: מוזיקה, קולות וסאונד</div>
-    <div class="brand-sub" data-i18n="al_sub">כל מה שליאור הפיק עבורך נשמר כאן לבד, כדי שישתמש בו שוב בעבודות הבאות במקום להפיק מחדש. שימוש חוזר לא עולה לך קרדיטים.</div>
-    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_music">מוזיקה</div><div id="alShelf-music"></div></div>
-    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_voice">קולות</div><div id="alShelf-voice"></div></div>
-    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_sound">סאונד ואפקטים</div><div id="alShelf-sound"></div></div>
+  <!-- The music / voices / sounds shelves live in their own tab (viewSounds); the Media tab points there in one line -->
+  <div class="al-box" id="alLink" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+    <div class="brand-text" style="flex:1;min-width:200px;">
+      <div class="brand-title" data-i18n="al_link_title">🎵 המוזיקה, הקולות והסאונד שלך</div>
+      <div class="brand-sub" data-i18n="al_link_sub">כל שיר, קריינות ואפקט שהופקו עבורך נמצאים בלשונית משלהם, עם נגן לכל אחד.</div>
+    </div>
+    <button type="button" class="sugg-btn approve" onclick="showView('sounds')" data-i18n="al_link_btn">לפתוח את מוזיקה וקולות</button>
   </div>
 
   <!-- Ownership (terms s9): everything made for the client is his; he downloads all of it from here, in its original
@@ -3473,6 +3502,10 @@ const DASH_I18N = {
   nav_home: { he:'בית', en:'Home', fr:'Accueil', ar:'الرئيسية', ru:'Главная' },
   nav_leads: { he:'לידים', en:'Leads', fr:'Prospects', ar:'العملاء المحتملون', ru:'Лиды' },
   nav_media: { he:'מדיה', en:'Media', fr:'Médias', ar:'الوسائط', ru:'Медиа' },
+  nav_sounds: { he:'מוזיקה וקולות', en:'Music & voices', fr:'Musique et voix', ar:'الموسيقى والأصوات', ru:'Музыка и голоса' },
+  al_link_title: { he:'🎵 המוזיקה, הקולות והסאונד שלך', en:'🎵 Your music, voices and sounds', fr:'🎵 Vos musiques, voix et sons', ar:'🎵 موسيقاك وأصواتك ومؤثراتك', ru:'🎵 Ваша музыка, голоса и звуки' },
+  al_link_sub: { he:'כל שיר, קריינות ואפקט שהופקו עבורך נמצאים בלשונית משלהם, עם נגן לכל אחד.', en:'Every song, narration and effect made for you is in its own tab, each with a player.', fr:'Chaque chanson, narration et effet créés pour vous se trouvent dans leur propre onglet, chacun avec un lecteur.', ar:'كل أغنية وتعليق صوتي ومؤثر أُنتج لك موجود في تبويب خاص به، مع مشغّل لكل واحد.', ru:'Каждая песня, озвучка и эффект, созданные для вас, находятся на своей вкладке, у каждого свой плеер.' },
+  al_link_btn: { he:'לפתוח את מוזיקה וקולות', en:'Open Music & voices', fr:'Ouvrir Musique et voix', ar:'فتح الموسيقى والأصوات', ru:'Открыть «Музыка и голоса»' },
   nav_social: { he:'סושיאל', en:'Social', fr:'Réseaux sociaux', ar:'سوشيال', ru:'Соцсети' },
   social_title: { he:'סושיאל — מה עולה לרשתות', en:'Social — what goes out to social media', fr:'Réseaux sociaux — ce qui part en ligne', ar:'سوشيال — ما يُنشر على الشبكات', ru:'Соцсети — что уходит в публикацию' },
   social_sub: { he:'שום דבר לא עולה לרשתות לפני האישור שלכם כאן.', en:'Nothing goes to social media before your approval here.', fr:'Rien ne part sur les réseaux avant votre validation ici.', ar:'لا يُنشر شيء قبل موافقتكم هنا.', ru:'Ничего не уходит в соцсети без вашего одобрения здесь.' },
@@ -10016,7 +10049,7 @@ function sendChip(text) {
 // nav button for a missing entry renders fine and silently does nothing. Keep
 // this in the same order as the nav buttons, and add to it in the SAME commit
 // that adds a view.
-const VIEWS = ['home', 'performance', 'leads', 'outreach', 'landing', 'media', 'social', 'avatars', 'personal', 'ownership', 'support', 'brand', 'google'];
+const VIEWS = ['home', 'performance', 'leads', 'outreach', 'landing', 'media', 'social', 'avatars', 'personal', 'ownership', 'support', 'sounds', 'brand', 'google'];
 const viewLoaded = {};   // one lazy fetch per section per page load
 
 function showView(name) {
@@ -10037,7 +10070,8 @@ function showView(name) {
   if (name === 'landing' && !viewLoaded.landing) { viewLoaded.landing = true; loadLanding(); }
   if (name === 'media' && !viewLoaded.media) { viewLoaded.media = true; loadMediaAssets(); }
   if (name === 'media') openMediaLibrary();   // every open: the one grid + a silent check of Drive
-  if (name === 'media') { loadAudioLibrary(); loadMediaExport(); }   // the shelves + the export's folder link
+  if (name === 'media') loadMediaExport();    // the export's folder link
+  if (name === 'sounds') loadAudioLibrary();  // every open: the music / voices / sounds shelves (their own tab)
   if (name === 'media') loadDriveFolders();   // every open: connect a folder + the index moves (counts, state)
   if (name === 'social') loadSocial();        // every open: the queue moves (approvals, new items)
   if (name === 'avatars') loadAvatars();      // every open: new poses arrive, counts move

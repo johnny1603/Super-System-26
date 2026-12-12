@@ -34,11 +34,12 @@ def build(aa) -> dict:
             "В этот раз создать музыку не получилось, файл не создан. Ничего не списано."),
     }
     ready = _txt(
-        "המוזיקה מוכנה ✓ היא מחכה לכם בספריית המדיה, במדף המוזיקה, ושום דבר לא פורסם.",
-        "The music is ready ✓ It is waiting for you in the media library, on the music shelf, and nothing was published.",
-        "La musique est prête ✓ Elle vous attend dans la médiathèque, au rayon musique, et rien n'a été publié.",
-        "الموسيقى جاهزة ✓ وهي بانتظاركم في مكتبة الوسائط، على رف الموسيقى، ولم يُنشر شيء.",
-        "Музыка готова ✓ Она ждёт вас в медиатеке, на полке с музыкой, ничего не опубликовано.")
+        # the place is named by the name the screen shows (core/destinations "sounds")
+        "המוזיקה מוכנה ✓ היא מחכה לכם בלשונית מוזיקה וקולות, ושום דבר לא פורסם.",
+        "The music is ready ✓ It is waiting for you in the Music & voices tab, and nothing was published.",
+        "La musique est prête ✓ Elle vous attend dans l'onglet Musique et voix, et rien n'a été publié.",
+        "الموسيقى جاهزة ✓ وهي بانتظاركم في تبويب الموسيقى والأصوات، ولم يُنشر شيء.",
+        "Музыка готова ✓ Она ждёт вас на вкладке Музыка и голоса, ничего не опубликовано.")
     reused = _txt(
         "מצאתי בספריית המדיה שלכם יצירה שכבר מתאימה לזה, אז השתמשתי בה ולא יצרתי חדשה. אם אתם רוצים יצירה חדשה לגמרי, כתבו לי.",
         "I found a track in your media library that already fits, so I used it and made no new one. If you want a brand-new one, tell me.",
