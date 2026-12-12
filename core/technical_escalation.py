@@ -346,21 +346,39 @@ def _report(text: str, client_id=None, meta: dict = None):
 
 def _close(item: dict, status: str, produced: dict):
     from core import no_wall, work_requests
+    from core.cost_tracker import cost_action
     work_requests.settle(item.get("client_id"), item.get("request_id"), status, produced)
-    # An owed answer (core/no_wall, 2026-12-07): the client is waiting - the agent is asked again and comes back
-    no_wall.settled(item.get("client_id"), item.get("request_id"), status, produced)
+    # An owed answer (core/no_wall, 2026-12-07): the client is waiting - the agent is asked again and comes back.
+    # That second model run is part of what the repair cost: labelled with the same request (core/repair_history)
+    with cost_action(REPAIR_ANSWER_ACTION, ref=str(item.get("request_id") or "")):
+        no_wall.settled(item.get("client_id"), item.get("request_id"), status, produced)
+
+
+# WHAT A REPAIR COST (the owner, 2026-12-12): everything metered while one problem is worked carries the request's id
+# (core/cost_tracker.cost_action -> details.action / action_ref on every cost row written inside), so the history can
+# say what each fix consumed - the operator's model runs, and anything else that writes a cost row on the way.
+REPAIR_ACTION = "repair"
+REPAIR_ANSWER_ACTION = "repair_answer"
 
 
 def _work(item: dict) -> dict:
     """ONE problem: his real loop, then what may ship without the owner."""
     from core import operator_agent, operator_changes
+    from core.cost_tracker import cost_action
     brief = BRIEF.format(agent=item.get("agent"), client=item.get("client_id") or "none (the system)",
                          request_id=item.get("request_id"), what=item.get("what"))
     if item.get("unclassified"):
         brief = brief.replace("\nTHE PROBLEM AS THE AGENT REPORTED IT", UNCLASSIFIED_NOTE + "\n\nTHE PROBLEM AS THE AGENT REPORTED IT", 1)
-    out = operator_agent.ask(brief, WHO) or {}
+    started_at = _now().isoformat()
+    with cost_action(REPAIR_ACTION, ref=str(item.get("request_id") or "")):
+        out = operator_agent.ask(brief, WHO) or {}
     change = _change_of(out.get("cards"))
-    produced = {"answer": str(out.get("reply") or "")[:1500]}
+    metrics = out.get("metrics") if isinstance(out.get("metrics"), dict) else {}
+    produced = {"answer": str(out.get("reply") or "")[:1500], "started_at": started_at,
+                # his own measurement of this run (the cost rows are the record; this is kept beside the request)
+                "run": {k: metrics.get(k) for k in ("cost_usd", "calls", "seconds", "model", "outcome", "task_id")
+                        if metrics.get(k) is not None},
+                "tools": [str(t) for t in (out.get("tools") or [])][:40]}
     if not change:
         _close(item, "done", {**produced, "code_change": "none"})
         return produced

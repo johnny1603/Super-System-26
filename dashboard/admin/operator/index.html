@@ -75,6 +75,7 @@ details summary { cursor:pointer; color:var(--gray); font-size:13px; margin-top:
   <div class="grid" style="margin-top:14px;">
     <div class="card" id="statusCard"><h2>הייצור עכשיו</h2><div class="muted">טוען…</div></div>
     <div class="card" id="pending"><h2>מחכה לאישור שלך</h2><div class="muted">טוען…</div></div>
+    <div class="card wide" id="repairsCard"><h2>תיקונים — כל תקלה מהרגע שעלתה ועד שנסגרה, ומה היא עלתה</h2><div class="muted">טוען…</div></div>
     <div class="card wide" id="historyCard"><h2>מה איציק עשה, מתי ומול מי</h2><div class="muted">טוען…</div></div>
     <div class="card wide" id="reports"><h2>דוחות שמורים</h2><div class="muted">טוען…</div></div>
     <div class="card wide" id="metricsCard"><h2>מדידה — זמן, מודל ועלות לכל הודעה</h2><div class="muted">טוען…</div></div>
@@ -84,6 +85,7 @@ details summary { cursor:pointer; color:var(--gray); font-size:13px; margin-top:
   </div>
 </div>
 <script src="/assets/itzik-chat.js?v=20261208a"></script>
+<script src="/assets/repair-history.js?v=20261212a"></script>
 <script src="/assets/credits-widget.js" defer></script>
 <script src="/assets/frustration-widget.js" defer></script>
 <script src="/assets/warmup.js" async></script>
@@ -287,7 +289,29 @@ async function loadHistory() {
   box.appendChild(t);
 }
 
-function loadAll() { loadStatus(); loadHistory(); loadReports(); loadMetrics(); loadAudit(); }
+// ─── Repairs: one row per fault, all clients, with what each fix cost (core/repair_history, read only) ───
+let repairsOpenOnly = false, repairsClient = '';
+async function loadRepairs() {
+  const box = $('repairsCard');
+  if (box.querySelector('details[open]')) return;            // he is reading one: never redraw it under his eyes
+  const qs = [repairsOpenOnly ? 'only_open=true' : '', repairsClient ? 'client_id=' + encodeURIComponent(repairsClient) : ''].filter(Boolean).join('&');
+  let d; try { d = await call('/repairs' + (qs ? '?' + qs : '')); } catch (e) { box.lastChild.textContent = IC.errText(e); return; }
+  box.textContent = ''; box.appendChild(el('h2', null, 'תיקונים — כל תקלה מהרגע שעלתה ועד שנסגרה, ומה היא עלתה'));
+  const row = el('div', 'row');
+  [[false, 'הכול'], [true, 'רק פתוחות']].forEach(([flag, label]) => {
+    const b = el('button', 'btn' + (repairsOpenOnly === flag ? ' primary' : ''), label);
+    b.onclick = () => { repairsOpenOnly = flag; loadRepairs(); }; row.appendChild(b);
+  });
+  const pick = el('input'); pick.placeholder = 'מספר לקוח'; pick.value = repairsClient; pick.inputMode = 'numeric';
+  pick.style.cssText = 'width:110px;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:transparent;color:inherit;';
+  pick.onchange = () => { repairsClient = pick.value.replace(/\D/g, ''); loadRepairs(); };
+  row.appendChild(pick);
+  box.appendChild(row);
+  const list = el('div'); list.style.marginTop = '10px'; box.appendChild(list);
+  window.RepairHistory.render(list, d, { showClient: true });
+}
+
+function loadAll() { loadStatus(); loadRepairs(); loadHistory(); loadReports(); loadMetrics(); loadAudit(); }
 $('openChat').onclick = async () => { if (await IC.mount()) IC.open(); };
 // Anything done from the chat or a card refreshes this page
 window.addEventListener('itzik:changed', loadAll);

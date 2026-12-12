@@ -1837,7 +1837,8 @@ def _ask(message: str, who: str, continue_task: str = "", voice: bool = False) -
           f"seconds={metrics['seconds']} usd={metrics['cost_usd']} outcome={task.outcome}")
     message_id = _store("operator", "message", reply, turn.cards, {"metrics": metrics},
                         turn.client_ids[0] if turn.client_ids else None)
-    return {"reply": reply, "cards": turn.cards, "message_id": message_id, "metrics": metrics}
+    return {"reply": reply, "cards": turn.cards, "message_id": message_id, "metrics": metrics,
+            "tools": turn.trail[-60:]}                     # what he ran, in order (core/repair_history shows it per fix)
 
 
 # ─── Measurement (the operator page) ─────────────────────────────────────────

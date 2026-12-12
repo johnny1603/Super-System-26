@@ -154,3 +154,28 @@ in my hands now and I will come back with the answer", and nothing was being wor
   which he must read before recommending any new vendor, account or payment.
 - **The owner can look**: `/admin/operator/` -> "what he did, when and with whom" (`core/operator_history.py`,
   `GET /api/admin/operator/history`), filter: with the owner / with the agents / system alerts.
+## 2026-12-12: repair history, and what each fix cost
+
+`core/repair_history.py` (read only) answers one question per FAULT: when it appeared, who raised it, who handled it,
+how long it sat, where it stands now, what the fix changed, and what it cost.
+
+- **Where the owner sees it**: the tab "תיקונים" in every client's Control Room view (that client only, with the count
+  of open ones on the tab), and the first wide card on `/admin/operator/` (every client; filter: open only / one client).
+  Both are drawn by `dashboard/assets/repair-history.js` from `repair_history.view`.
+- **What a case is**: a request addressed to the operator (from an agent, or an alert with no agent behind it); a code
+  change the owner raised in his own chat with the operator; a client's question where NO request opened
+  (`nothing_open` - shown as "nobody is handling this").
+- **Times**: raised (the request's `at`), picked up (`result.started_at`, written by `technical_escalation._work`; for
+  older rows the operator's reply to that request), closed. "Waited" = raised to picked up; an open case counts up to now.
+- **What the fix changed**: the code change's title, description, files, pull request, who released it (the system or
+  the owner's code), its error if it failed; with no code change, what he answered.
+- **Cost**: `_work` runs inside `cost_action("repair", ref=request id)` and the agent's second answer to the client
+  (`_close` -> `no_wall.settled`) inside `cost_action("repair_answer", ref=request id)`, so every cost row written on
+  the way carries the request. The history sums them per request (USD; credits only when the owner set what a credit is
+  worth). A fault worked before this existed shows the operator's own measurement of that run; a change the owner raised
+  shows the proposing message only; nothing on record = "not measured", never zero, and left out of the total (counted
+  beside it). Reading logs, the database and GitHub has no per-call price in our records: those appear as the list of
+  tools he ran. NOT INCLUDED, said here so nobody assumes otherwise: the GitHub Actions run of the tests and the deploy,
+  and Cloud Run compute - neither is metered per change anywhere in the system.
+- **Not run live**: the labelling starts with the first fault worked after this deploy; earlier faults show the older
+  basis or "not measured".

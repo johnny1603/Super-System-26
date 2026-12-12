@@ -1748,6 +1748,27 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   is removed (`reply_guards.drop_standing_claims`: a standing word AND a brand thing, questions kept);
   `manager_initiative.specialist_reply` records it (kind `direction`) and the manager opens it in fixed words
   ("nothing has been decided"). The specialist's closing line is added only when it was recorded.
+- **Repair history with what each fix cost (2026-12-12, `core/repair_history.py`, READ ONLY, `tests/test_repair_history.py`)**:
+  ONE ROW PER FAULT from raised to closed (not the operator's time line - that is `operator_history`): who raised it
+  (agent + name / system alert / the owner), client, what broke, who handled it, waited until picked up, raised-to-closed,
+  the state NOW (`queued` / `waiting` / `change_waits_for_owner` / `shipping` / `nothing_open` = a client's question with
+  no request behind it / `fixed_and_deployed` / `answered_no_code_change` / ...), what the fix changed (the code change:
+  title, files, PR, who released it) and its COST. Cost = every cost row written while the fault was worked:
+  `technical_escalation._work` and `_close` run inside `cost_action("repair" | "repair_answer", ref=request id)`. Bases
+  are named and never mixed: `cost_rows` / `operator_run` (a fault from before the labelling: his own `meta.metrics`) /
+  `proposing_turn` (a change the owner raised: that one message only) / `not_measured` - NEVER a zero. USD first, credits
+  only when `usd_per_uallak_credit` is set (`core/spend`); unmeasured cases are left out of the total and counted beside
+  it. Reads of logs / the database / GitHub have no per-call price: listed as the tools he ran, not priced. Two places,
+  ONE renderer (`dashboard/assets/repair-history.js`, names no operator - `tests/test_itzik.py` scans assets): the card
+  on `/admin/operator/` (`GET /api/admin/operator/repairs`, all clients, filter open / client) and the tab "תיקונים" in
+  every client's Control Room view (`GET /api/admin/control-room/{id}/repairs`). Nothing of it enters `client_view` or a
+  prompt. A new source of repairs must be labelled with `cost_action(..., ref=request id)` to be priced.
+- **What an agent can do in a call (2026-12-12, `core/voice_capabilities.py`)**: a spoken turn carries the written
+  chat's own `available_actions`; an agent CAN open any card in a call (it waits in writing), nothing that needs a yes
+  runs by voice, in-package research starts by itself, a "simple" turn and a continuation piece carry no actions. The
+  spoken NOTE now says so ("YOUR ACTIONS ARE ALL STILL YOURS IN A CALL") - it used to say only what voice cannot do.
+  SPOKEN APPROVAL IS NOT BUILT: it is the owner's decision. Owner's read of the running version, no model call:
+  `bash scripts/agent_capabilities.sh 27 [action] [all]` (`GET /api/admin/agent-capabilities/{id}`, X-Admin-Key).
 - **One name, one function in `agent-voice.js` (2026-12-08)**: a second `function show(...)` silently replaced the
   call's own and the page hung up on every call (docs/VOICE.md §The page hung up). `tests/test_voice_page_calls.py`.
 - **How a voice call feels (2026-12-08, docs/VOICE.md §How the call feels)**: the question is the turn (small talk in a call gets `voice_mode.SMALL_TALK_NOTE`, no question back; `voice_session.no_counter_question` removes any "how are you / what can I do" sentence; a greeting-only turn waits `GREETING_BEAT_SECONDS` for the rest); the holding line names the client's question and where he looks (`HOLD_SYSTEM`, `SOURCES`) and writes a `topic` for the screen; readers say real facts while he works through `voice_mode.narrate` (a row in `NARRATION`, only when the question is about it, the reader's own count, owed after the holding line); the page closes the microphone while he speaks (a failed mute is never a drop) and signals the client's turn; thinking shows "X is checking: <question>" + steps from `/pending` `now`; "ok" while he works is folded, a real addition is answered TOGETHER with the question (`carry`). SECOND ROUND (same day): one spoken piece <= `voice_mode.CHUNK_MAX_CHARS` (240); a longer answer = `voice_more` -> `next_piece` written while the previous is spoken (same prompt and data, `remember`; <= `MAX_PIECES`, each through `_clean_piece`); the microphone is open ONLY on the client's turn (closed for the whole answer); a moving bar while he works; `/pending` says working while `working_at` is fresh on ANY instance; greetings carry no question; a thanks in a call is never a yes and never work. `tests/test_voice_feel.py`.

@@ -228,7 +228,7 @@ class ThePage(unittest.TestCase):
             self.assertEqual(view.count(f'id="{panel}"'), 1, panel)
         for words in ("התראות שקשורות ללקוח", "משוב שהלקוח השאיר", "פעילות אחרונה"):
             self.assertIn(words, view)
-        for tab in ("overview", "activity", "organic", "paid", "social", "branding", "costs"):
+        for tab in ("overview", "activity", "organic", "paid", "social", "branding", "repairs", "costs"):
             self.assertIn(f'data-pane="{tab}"', view, tab)
         self.assertIn("דורש תשומת לב", page)
         self.assertIn('"/assets/itzik-chat.js?v=', page)

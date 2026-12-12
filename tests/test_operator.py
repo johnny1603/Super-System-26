@@ -588,7 +588,8 @@ class AdminOnly(unittest.TestCase):
         # + work-requests (2026-12-07: the admin page of the agents' work requests, core/work_requests)
         # + changes/{id}/close (2026-12-08: the owner withdraws a change from its card, core/operator_changes.close_change)
         # + history (2026-12-12: what he did, when and with whom, core/operator_history - read only)
-        self.assertEqual(len(routes), 28)
+        # + repairs (2026-12-12: one row per fault with what the fix cost, core/repair_history - read only)
+        self.assertEqual(len(routes), 29)
         for path, _comments, first_code_line in routes:
             self.assertIn("_operator_admin(request)", first_code_line, path)   # before anything else
         self.assertIn("def _operator_admin(request: Request) -> tuple:\n    _require_admin(request)", api)

@@ -546,6 +546,7 @@ details.report-item .report-body { padding: 0 20px 16px; font-size:13px; color:v
 <div class="drawer" id="drawer"></div>
 
 <script src="/assets/media-viewer.js"></script>
+<script src="/assets/repair-history.js?v=20261212a"></script>
 <script>
 // ─── helpers ─────────────────────────────────────────────────────────────────
 function esc(s) {
@@ -3540,6 +3541,13 @@ async function openControlRoom(clientId) {
             <div class="cr-history" data-subject="branding,website,landing"></div></div>
         </div>
 
+        <div class="cr-pane" data-pane="repairs" hidden>
+          <div class="panel-pad">
+            <div class="drawer-label">🛠 תיקונים — מה נשבר אצל הלקוח, מי טיפל, כמה זמן זה לקח ומה זה עלה</div>
+            <div id="crRepairs"><div class="drawer-stat-row" style="border:none;color:var(--gray);">טוען…</div></div>
+          </div>
+        </div>
+
         <div class="cr-pane" data-pane="costs" hidden>
           <div class="panel-pad">
             <div class="drawer-label">💰 עלויות הלקוח — לפי קטגוריה ופעולה ${conf('estimate')}</div>
@@ -3569,6 +3577,7 @@ async function openControlRoom(clientId) {
   crLoadManager(clientId);
   crLoadSettings(clientId);
   crLoadCosts(clientId);
+  crLoadRepairs(clientId);
   crLoadBranding(clientId);
   crLoadSocialClient(clientId);
   crLoadMediaLib(clientId);
@@ -3583,7 +3592,23 @@ async function openControlRoom(clientId) {
 // ─── The client's activity, ONE timeline (core/client_timeline, 2026-12-08) ─────────────────────
 // Read once per client and period; every filter and every subject tab's history is drawn from the same list.
 const CR_TABS = [['overview', 'סקירה'], ['activity', 'פעילות'], ['organic', 'אורגני'], ['paid', 'קמפיינים'],
-                 ['social', 'סושיאל ומדיה'], ['branding', 'מיתוג ואתר'], ['costs', 'עלויות']];
+                 ['social', 'סושיאל ומדיה'], ['branding', 'מיתוג ואתר'], ['repairs', 'תיקונים'], ['costs', 'עלויות']];
+
+// This client's repair history (core/repair_history): drawn by the same renderer as the operator's page
+async function crLoadRepairs(clientId) {
+  const box = document.getElementById('crRepairs');
+  if (!box) return;
+  try {
+    const d = (await api(`/api/admin/control-room/${Number(clientId)}/repairs`)).data;
+    if (crState.clientId !== clientId || !box.isConnected) return;
+    window.RepairHistory.render(box, d, { showClient: false, empty: 'לא נרשמה אצל הלקוח הזה אף תקלה.' });
+    const tab = document.querySelector('.cr-tab[data-crtab="repairs"]');
+    const open = (d.totals || {}).open || 0;
+    if (tab) tab.textContent = 'תיקונים' + (open ? ' (' + open + ' פתוחות)' : '');
+  } catch (e) {
+    box.textContent = 'היסטוריית התיקונים לא נטענה.';
+  }
+}
 const CR_TL_KIND = { work: ['⚙️', 'עבודה'], fault: ['🛠', 'תקלות והסלמות'], approval: ['✋', 'אישורים'],
   deliverable: ['📦', 'תוצרים'], client: ['👤', 'מה הלקוח עשה'], connection: ['🔌', 'חיבורים'],
   spend: ['💸', 'הוצאות'], request: ['🤝', 'בקשות בין הסוכנים'] };

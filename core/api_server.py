@@ -9142,6 +9142,13 @@ def admin_owed_answers(client_id: int = None):
     from core import operator_history
     return {"success": True, "data": operator_history.desk(client_id)}
 
+@app.get("/api/admin/agent-capabilities/{client_id}", dependencies=[Depends(_require_admin_key)])
+def admin_agent_capabilities(client_id: int, action: str = "create_music"):
+    # scripts/agent_capabilities.sh: the action list each agent's WRITTEN chat carries for this client right now,
+    # and what a voice call can do with each (core/voice_capabilities). Reads only, no model call.
+    from core import voice_capabilities
+    return {"success": True, "data": voice_capabilities.view(client_id, str(action or "create_music")[:60])}
+
 @app.get("/api/admin/operator/work-requests")
 def operator_work_requests(request: Request, client_id: int = None, limit: int = 100):
     # the admin page /admin/team/ (the admin session)
@@ -9469,6 +9476,14 @@ def operator_history_view(request: Request, whom: str = "", client_id: int = Non
     _operator_admin(request)
     from core import operator_history
     return {"success": True, "data": operator_history.view(limit, whom, client_id)}
+
+@app.get("/api/admin/operator/repairs")
+def operator_repairs(request: Request, client_id: int = None, limit: int = 100, only_open: bool = False):
+    # Every fault from the moment it appeared to the moment it closed, with what the fix cost (core/repair_history):
+    # all clients, or one. Read only, the admin session.
+    _operator_admin(request)
+    from core import repair_history
+    return {"success": True, "data": repair_history.view(client_id, limit, only_open)}
 
 @app.get("/api/admin/operator/audit")
 def operator_audit(request: Request):
@@ -10147,6 +10162,17 @@ def admin_control_room_budget(client_id: int, request: Request):
     _require_admin(request)
     from core import control_room
     return {"success": True, "data": control_room.budget_split(client_id)}
+
+@app.get("/api/admin/control-room/{client_id}/repairs")
+def admin_control_room_repairs(client_id: int, request: Request):
+    # THIS client's repair history (core/repair_history): what broke, who raised it, who handled it, how long it
+    # sat, the state now, what the fix changed and what it cost. Its own lazy endpoint, like the costs: nothing of
+    # it is in client_view, so no fault or cost figure reaches a chat prompt. Read only.
+    _require_admin(request)
+    from core import repair_history
+    if not get_client(client_id):
+        raise HTTPException(status_code=404, detail="Client not found")
+    return {"success": True, "data": repair_history.view(client_id, 200)}
 
 @app.get("/api/admin/control-room/{client_id}/costs")
 def admin_control_room_costs(client_id: int, request: Request):
