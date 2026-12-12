@@ -127,10 +127,18 @@ def agent_of_persona(persona: str) -> str:
 
 # ─── Storage (seams for the tests) ───────────────────────────────────────────
 
+_db_instance = None
+
+
 def _db():
-    from supabase import create_client
-    from config.secrets import SUPABASE_SERVICE_KEY, SUPABASE_URL
-    return create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+    # The same two service settings every other module reads (core/admin_service, core/cost_tracker...).
+    # It imported config.secrets, which does not exist: every read and write here raised ModuleNotFoundError.
+    global _db_instance
+    if _db_instance is None:
+        import os
+        from supabase import create_client
+        _db_instance = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"])
+    return _db_instance
 
 
 def _read(key: str):
