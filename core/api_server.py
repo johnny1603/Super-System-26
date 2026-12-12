@@ -9149,6 +9149,21 @@ def admin_agent_capabilities(client_id: int, action: str = "create_music"):
     from core import voice_capabilities
     return {"success": True, "data": voice_capabilities.view(client_id, str(action or "create_music")[:60])}
 
+@app.post("/api/admin/agent-turn-check/{client_id}", dependencies=[Depends(_require_admin_key)])
+def admin_agent_turn_check(client_id: int, body: dict = Body(...)):
+    # scripts/agent_turn_check.sh: what ONE agent would answer this client right now to one message, in DRY RUN
+    # (nothing stored, no card, no alert), and what in his thread could be steering him (core/voice_capabilities).
+    # Plain `def`: it runs a real chat turn.
+    from agents.support_agent import PERSONAS
+    from core import voice_capabilities
+    persona = str(body.get("persona") or "media").strip()
+    if persona != "general" and persona not in PERSONAS:
+        raise HTTPException(status_code=400, detail={"code": "ERR_UNKNOWN_PERSONA"})
+    message = str(body.get("message") or "").strip()[:600]
+    if not message or not get_client(client_id):
+        raise HTTPException(status_code=400, detail={"code": "ERR_BAD_REQUEST"})
+    return {"success": True, "data": voice_capabilities.turn_check(client_id, persona, message)}
+
 @app.get("/api/admin/operator/work-requests")
 def operator_work_requests(request: Request, client_id: int = None, limit: int = 100):
     # the admin page /admin/team/ (the admin session)
@@ -9370,8 +9385,17 @@ def _voice_client_brain(client_id: int, persona: str, text: str) -> dict:
     import threading
     from core import characterization_hold
     tasks = BackgroundTasks()
-    with characterization_hold.passing():
-        out = _client_chat_turn(ClientChatRequest(message=text, persona=persona), client_id, tasks) or {}
+    # THE TURN IS TIMED FROM THE INSIDE (2026-12-12): a spoken turn does not pass through the chat route that opens the
+    # timing row, so until now its stages, model calls and data reads were never recorded - the trace of a call said
+    # how long the agent's turn took and nothing about where. Opened and closed here, stored like a written turn's.
+    from core import chat_timing
+    token = chat_timing.start(client_id, (persona or "general").strip())
+    chat_timing.flag("voice", True)
+    try:
+        with characterization_hold.passing():
+            out = _client_chat_turn(ClientChatRequest(message=text, persona=persona), client_id, tasks) or {}
+    finally:
+        tasks.add_task(chat_timing.store, chat_timing.finish(token))
 
     def after():
         for task in tasks.tasks:
@@ -9389,7 +9413,9 @@ def _voice_client_brain(client_id: int, persona: str, text: str) -> dict:
         timing = next((t.args[0] for t in tasks.tasks if t.func is chat_timing.store and t.args), None)
     except Exception:
         timing = None
-    return {"reply": out.get("reply") or "", "cards": [c for c in (out.get("action"), out.get("next_card")) if c], "timing": timing}
+    return {"reply": out.get("reply") or "", "cards": [c for c in (out.get("action"), out.get("next_card")) if c], "timing": timing,
+            # why a turn came back with no words (core/voice_session keeps it on the turn's trace)
+            **({"covered": True} if out.get("covered") else {}), **({"limited": out.get("limited")} if out.get("limited") else {})}
 
 try:
     from core import voice_session as _voice_session_boot

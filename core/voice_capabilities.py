@@ -42,6 +42,44 @@ def _operator() -> dict:
             "note": "A spoken message is capped to read: no code change, no draft submit or cancel, no continue."}
 
 
+def turn_check(client_id: int, persona: str, message: str) -> dict:
+    """WHAT ONE AGENT WOULD ANSWER RIGHT NOW to one message, in DRY RUN (the real turn: the same prompt, data, history
+    and model - but nothing stored, no card, no alert), next to what could be steering him: how many of his own lines in
+    today's thread say "not yet / getting it sorted", and the answers recorded as owed. One model turn (two when the
+    second look runs). Never raises."""
+    out = {"client_id": int(client_id), "persona": persona, "message": message}
+    try:
+        from agents import support_agent
+        if persona == "general":
+            got = support_agent.answer_support_question(int(client_id), message, dry_run=True)
+        else:
+            got = support_agent.answer_persona_question(int(client_id), persona, message, dry_run=True)
+        out["answer"] = {k: got.get(k) for k in ("reply", "proposed_action", "capability_gap", "second_look", "data_topic")}
+    except Exception as e:
+        out["answer"] = {"error": type(e).__name__}
+    try:
+        from agents import support_agent
+        from agents.client_agent import get_client
+        from core import no_wall
+        client = get_client(int(client_id)) or {}
+        history, previous = support_agent._thread_context(int(client_id), client.get("chat_started_at"),
+                                                          channel=support_agent.persona_channel(persona))
+        closings = [line for table in (no_wall.NOT_YET, no_wall.SORTING) for line in table.values()]
+        said = [str(h.get("content") or h.get("text") or h) for h in history or []]
+        out["thread"] = {"messages_in_todays_window": len(said),
+                         "his_lines_saying_not_yet_or_getting_it_sorted": sum(1 for s in said if any(c in s for c in closings)),
+                         "earlier_days_summaries": len(previous or [])}
+        items = no_wall._read(int(client_id))
+        out["owed_answers"] = {}
+        for item in items:
+            if item.get("persona") == persona:
+                key = str(item.get("status") or "?")
+                out["owed_answers"][key] = out["owed_answers"].get(key, 0) + 1
+    except Exception as e:
+        out["thread"] = {"error": type(e).__name__}
+    return out
+
+
 def view(client_id: int, look_for: str = "create_music") -> dict:
     """{"personas": {persona: {"agent", "actions": [{"name", "approver", "in_a_call"}], "has": bool}}, "operator",
     "state_read"}. `look_for` = one action name answered per persona (`has`). Never raises: a failed account read is

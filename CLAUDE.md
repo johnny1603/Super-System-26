@@ -1500,6 +1500,17 @@ TikTok campaign management) do not exist yet — today the system sells; it does
   credit count at all (`unit_set: False`). `spend.admin` (`/api/admin/spend`, `/admin/models/`) and `governance.credits` (the client:
   credits only) share `row_money` / `to_credits` / `kind_of`. Rates: `bash scripts/voice_setup.sh rate|media-rate|credit N`.
   `tests/test_spend.py`.
+- **An agent's own action, a ready answer, the shelves page (2026-12-12, client 27)**:
+  `support_agent._second_look` - a turn that flagged `capability_gap` (or wrote a wall) with NO proposed action, while
+  `available_actions` is not empty, gets ONE standard-tier call that either names a listed action (code proposes it,
+  the gap is cleared, the owner hears once) or lets the gap stand. The action list outranks the conversation (prompt
+  rule in ACTIONS). Owner's dry run of one turn: `bash scripts/agent_turn_check.sh 27 [persona] [message]`
+  (`voice_capabilities.turn_check`). Voice: a turn is timed from INSIDE (`_voice_client_brain` opens `chat_timing`),
+  a failed turn records `why_failed`, the holding line starts with the question, and an answer ready after the call
+  ended is never left owed: ONE fixed written line (`voice_session.UNSPOKEN`) under it. `core/work_requests._db` is
+  `admin_service._db()` - nothing may import `config.secrets` (not in the image). The shelves page: three states never
+  drawn alike (loading / designed empty shelf with an "ask Lior" button / ONE failure line with a retry), theme
+  variables only. `tests/test_ready_answer_and_own_action.py`.
 - **No walls, the media library, ownership (2026-12-07, NEVER RUN LIVE)**: `core/no_wall.py` - "no" only as `refusal`
   `not_in_package` / `credits_used_up` (checked against `governance.credits`), said in fixed words (5 languages); a vague
   "I can't from here" becomes a gap; a gap = Itzik's request (`technical_escalation.report`) + an OWED answer

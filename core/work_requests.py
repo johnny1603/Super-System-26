@@ -128,9 +128,13 @@ def agent_of_persona(persona: str) -> str:
 # ─── Storage (seams for the tests) ───────────────────────────────────────────
 
 def _db():
-    from supabase import create_client
-    from config.secrets import SUPABASE_SERVICE_KEY, SUPABASE_URL
-    return create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+    # THE ONE DATABASE CLIENT EVERY OTHER MODULE USES (fixed 2026-12-12). Until then this read its address and key
+    # from `config.secrets` - a file that is in .gitignore and is NOT in the deployed image - so every read and write
+    # of this store raised on the running service: work requests, owed answers (core/no_wall), the operator's queue
+    # (core/technical_escalation) and the client's music / voices / sounds shelves (core/audio_library), which is
+    # why that page could not load. tests/test_work_requests_store.py fails if the import comes back anywhere.
+    from core import admin_service
+    return admin_service._db()
 
 
 def _read(key: str):

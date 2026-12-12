@@ -559,6 +559,13 @@ their own words in the chat (CARDS WAITING FOR THE CLIENT).
   plainly that it waits for the team's approval on the card below and what happens once it's
   approved.
 - Only a name from available_actions. Never propose one that is not listed there.
+- THE LIST IS READ FRESH FOR EVERY MESSAGE AND OUTRANKS THE CONVERSATION. An action is either in
+  available_actions now (you propose it) or it is not; there is no such thing as a card that is
+  "not opened in the account yet". If earlier in conversation_history or previous_days you (or
+  anyone) said a card was not open, that this could not be done yet, or that it was being sorted
+  out, and an action that does it is in available_actions NOW, then it is yours now: propose it
+  in this reply and say it is ready. Never repeat the old limitation and never set capability_gap
+  for something a listed action does.
 - Never claim an action ran, will run or is scheduled. At most one proposed_action per reply;
   otherwise leave its name "".
 
@@ -1103,6 +1110,88 @@ def _flagged(result: dict) -> bool:
     return bool(result.get("needs_human_followup") or str(result.get("capability_gap") or "").strip())
 
 
+# ─── A gap is never declared for something an action in the list does (2026-12-12) ───────────────────────────────
+# Client 27 asked ליאור for a theme song, in writing and in a call. `create_music` was in his available_actions; he
+# answered "the music card has not been opened in your account yet, I'm getting it sorted" and flagged a gap - the
+# same words he had said in that thread BEFORE the card existed. What an agent said earlier in a conversation is not
+# the state of the system; the action list of THIS turn is. So before a turn is allowed to become a gap, CODE asks
+# once, on the standard tier, with nothing but the request and the list: does one of these actions do it? Yes -> that
+# action is proposed (the usual checks in agent_actions.propose still decide) and the gap is dropped. No, unsure, or
+# the check failed -> the turn stands exactly as the model wrote it.
+SECOND_LOOK_SYSTEM = """You check ONE thing for {name}, an agent of a marketing agency, who just answered a client.
+He answered as if he lacks the ability to do what the client asked ("his_note" says what he thought was missing).
+"available_actions" is the list of actions he holds RIGHT NOW, read from the running system for this very message.
+It outranks everything said earlier in the conversation, including his own earlier words that a card was not open,
+that something could not be done yet, or that it was being sorted out.
+Decide: does ONE of these actions do what the client asked for in "client_message" (read with "conversation" for
+what "it" refers to)? Be strict: an action that only resembles the request is not a fit; when unsure, none fits.
+Return JSON only:
+{{"action": "", "params": {{}}, "reply": ""}}
+- "action": the exact name from available_actions, or "" when none fits.
+- "params": ONLY params listed for that action, values taken from the client's own words and the conversation,
+  never invented; follow each param's hint (a param described as ENGLISH is written in English); leave out a param
+  you have no value for.
+- "reply": when an action fits - one or two short sentences in the language named in "reply_language", in his own
+  voice, saying WHAT he prepared and that it waits for the client's approval. Never that it ran, started or is done,
+  never a time, never an apology, no mention of this check. "" when none fits."""
+SECOND_LOOK_TIMEOUT = 25
+
+
+def _second_look(client_id: int, persona_id: str, name: str, message: str, result: dict, payload: dict) -> str:
+    """The action the turn should have proposed instead of declaring a gap, set on `result` ("" = the turn stands).
+    Runs only when the model flagged a gap (or wrote a wall) and proposed nothing. Never raises."""
+    try:
+        if not isinstance(result, dict) or _proposed_name(result):
+            return ""
+        from core import no_wall
+        gap = str(result.get("capability_gap") or "").strip()
+        if not gap and not no_wall.vague(str(result.get("reply") or "")):
+            return ""
+        if result.get("out_of_scope") or str(result.get("handoff_topic") or "").strip() or str(result.get("refusal") or "").strip():
+            return ""
+        actions = [a for a in payload.get("available_actions") or [] if isinstance(a, dict) and a.get("name")]
+        if not actions:
+            return ""
+        user = json.dumps({
+            "reply_language": payload.get("reply_language"),
+            "client_message": str(message or "")[:1500],
+            "conversation": (payload.get("conversation_history") or [])[-6:],
+            "his_reply": str(result.get("reply") or "")[:1200],
+            "his_note": gap or "he wrote that he cannot do it",
+            "available_actions": [{"name": a["name"], "does": a.get("does"), "params": a.get("params")} for a in actions],
+        }, ensure_ascii=False, default=str)
+        out = safe_claude_json_call(
+            SECOND_LOOK_SYSTEM.format(name=name or "the agent"), user, max_tokens=700,
+            model=model_routing.TIER_MODELS["standard"], client_id=client_id, cost_category="claude_support",
+            retry_empty=False, json_retry=False, timeout=SECOND_LOOK_TIMEOUT) or {}
+        picked = str(out.get("action") or "").strip()
+        from core import chat_timing
+        if picked not in {a["name"] for a in actions}:
+            chat_timing.flag("second_look", "stands")
+            log_step(AGENT_NAME, "gap_second_look", f"client {client_id} ({persona_id}): the gap stands ({gap[:120]})")
+            return ""
+        params = out.get("params") if isinstance(out.get("params"), dict) else {}
+        result["proposed_action"] = {"name": picked, "params": params, "summary": ""}
+        result["capability_gap"], result["needs_human_followup"] = "", False
+        said = " ".join(str(out.get("reply") or "").split())
+        if said:
+            result["reply"] = said
+        result["voice_more"] = False                 # the spoken answer is this one piece: nothing continues the old one
+        result["second_look"] = picked
+        chat_timing.flag("second_look", picked)
+        log_step(AGENT_NAME, "gap_second_look",
+                 f"client {client_id} ({persona_id}): flagged a gap ({gap[:120]}) for what {picked} does - proposed instead")
+        chat_fallback.alert_once(
+            "capability_gap", client_id, f"second_look:{persona_id}:{picked}",
+            f"[AN AGENT DID NOT SEE HIS OWN ACTION] client {client_id}, the {persona_id} chat: asked \"{str(message or '')[:300]}\", "
+            f"the agent answered that it cannot be done ({gap[:200] or 'a wall in the reply'}) although {picked} is in his "
+            f"action list. Code proposed {picked} instead; the client got the card, not the refusal.", days=7)
+        return picked
+    except Exception as e:
+        log_step(AGENT_NAME, "gap_second_look_failed", f"client {client_id} ({persona_id}): {type(e).__name__}")
+        return ""
+
+
 # ─── Failed reads: the model never sees them, code decides (2026-10-13) ───────
 # History: failed reads were first kept in the payload as error blocks, then
 # narrowed to an `unavailable_right_now` name list the model was trusted to
@@ -1557,6 +1646,8 @@ def _dry_result(client_id: int, persona_id: str, message: str, result: dict, fai
                                      dry_run=True)
     return {"reply": reply, "needs_human_followup": bool(result.get("needs_human_followup")),
             "data_topic": str(result.get("data_topic") or ""),
+            "capability_gap": str(result.get("capability_gap") or ""),
+            "second_look": str(result.get("second_look") or ""),
             "proposed_action": (proposal.get("action") if proposal.get("dry_run")
                                 else (f"{_proposed_name(result)} (refused: {proposal.get('error')})"
                                       if proposal.get("error") else ""))}
@@ -1985,6 +2076,11 @@ def _answer_support_question(client_id: int, message: str, help_connection: str 
                     cost_category="claude_support", retry_empty=last_try),
                 message=message, client_id=client_id, decision=decision),
         )
+        if not light and not help_connection:
+            # a gap is never declared for something a listed action does (_second_look)
+            _second_look(client_id, "general",
+                         (manager_identity.for_client(client).get("names") or {}).get("en") or "the account manager",
+                         message, result, payload)
         # In a voice call the answer is ONE short spoken piece; `remember` keeps what the next piece is written from
         # (the same prompt and data) when the model says there is more (core/voice_mode; nothing outside a call)
         if voice_mode.active():
@@ -3318,6 +3414,9 @@ def _answer_persona_question(client_id: int, persona_id: str, persona: dict, mes
                     max_tokens=CHAT_TURN_MAX_TOKENS, model=model, effort=CHAT_TURN_EFFORT,
                     client_id=client_id, cost_category="claude_support", retry_empty=last_try),
                 message=message, recent=history, client_id=client_id, decision=decision))
+        if not light:
+            # a gap is never declared for something a listed action does (_second_look)
+            _second_look(client_id, persona_id, persona["name"], message, result, payload)
         # a voice call's next spoken piece is written from the same prompt and data (core/voice_mode)
         if voice_mode.active():
             voice_mode.remember(result, cached_system(system), _model_data(payload=payload, client=client), decision.get("model"),

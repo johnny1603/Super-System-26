@@ -2057,20 +2057,42 @@ a.media-item:hover { border-color: var(--accent); }
 .hebrew-only-note:empty{display:none;}
 
 /* The media library's shelves + the export (core/audio_library, core/media_export, 2026-12-07) */
-.al-box { background:#fff; border:1.5px solid rgba(0,0,0,0.08); border-radius:14px; padding:18px; margin:18px 0; }
-.al-shelf { margin-top:14px; }
-.al-shelf-title { font-weight:800; font-size:15px; margin-bottom:8px; }
-.al-item { display:flex; flex-direction:column; gap:6px; padding:10px 0; border-top:1px solid rgba(0,0,0,0.06); }
-.al-item:first-of-type { border-top:none; }
+/* THE PRODUCT'S OWN DARK PANEL (2026-12-12): these boxes were white with pale grey text - the one light surface in a
+   dark dashboard. Every colour here is a theme variable; no literal light colour may come back (a test reads this). */
+.al-box { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px; margin:18px 0; color:var(--white); }
+#alBox { background:none; border:none; padding:0; margin:0; display:grid; gap:14px; }
+.al-shelf { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:16px 18px; }
+.al-shelf-head { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+.al-shelf-icon { width:34px; height:34px; flex:0 0 34px; display:flex; align-items:center; justify-content:center;
+  border-radius:10px; background:var(--accent-dim); font-size:17px; }
+.al-shelf-title { font-weight:800; font-size:16px; color:var(--white); }
+.al-count { margin-inline-start:auto; font-size:12.5px; color:var(--gray); }
+.al-count:empty { display:none; }
+.al-item { display:flex; flex-direction:column; gap:6px; padding:12px 0; border-top:1px solid var(--border); }
+.al-item:first-child { border-top:none; }
 .al-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.al-name { font-weight:700; }
-.al-meta { color:#8A8A8A; font-size:13px; }
-.al-item audio { width:100%; max-width:420px; height:36px; }
+.al-name { font-weight:700; color:var(--white); }
+.al-meta { color:var(--gray); font-size:13px; }
+.al-item audio { width:100%; max-width:420px; height:36px; color-scheme:dark; }
 .al-actions { display:flex; gap:6px; flex-wrap:wrap; }
-.al-fav { background:none; border:none; cursor:pointer; font-size:18px; line-height:1; padding:0 2px; }
-.al-empty { color:#8A8A8A; font-size:13.5px; }
-.al-rename input { font:inherit; padding:4px 8px; border:1px solid rgba(0,0,0,0.2); border-radius:8px; }
-.ex-state { color:#3D3D3D; font-size:13.5px; margin-top:8px; }
+.al-fav { background:none; border:none; cursor:pointer; font-size:18px; line-height:1; padding:0 2px; color:var(--accent); }
+/* AN EMPTY SHELF IS A FINISHED STATE, not an error: what will be here, who makes it, and one button that asks for it */
+.al-empty { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:14px 16px; margin-top:6px;
+  border:1px dashed var(--border); border-radius:12px; background:rgba(255,255,255,0.02); }
+.al-empty-text { flex:1 1 240px; min-width:0; }
+.al-empty-title { font-weight:700; font-size:14.5px; color:var(--white); }
+.al-empty-hint { font-size:13px; line-height:1.55; color:var(--gray); margin-top:3px; }
+.al-ask { background:var(--accent); color:#fff; border:none; border-radius:100px; padding:9px 16px; cursor:pointer;
+  font-family:'Heebo', sans-serif; font-size:13px; font-weight:700; white-space:nowrap; }
+.al-ask:hover { filter:brightness(1.08); }
+.al-loading { height:44px; border-radius:10px; margin-top:6px; background:rgba(255,255,255,0.04); }
+/* A FAILED LOAD looks like what it is - one calm line with a retry - and never like an empty shelf */
+.al-failed { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:12px 16px; border-radius:12px;
+  background:var(--accent-dim); border:1px solid var(--border); color:var(--white); font-size:13.5px; }
+.al-failed[hidden] { display:none; }
+.al-rename input { font:inherit; padding:4px 8px; border:1px solid var(--border); border-radius:8px;
+  background:var(--bg); color:var(--white); }
+.ex-state { color:var(--gray); font-size:13.5px; margin-top:8px; }
 </style>
 </head>
 <body>
@@ -3058,12 +3080,30 @@ a.media-item:hover { border-color: var(--accent); }
   <!-- The media library (core/audio_library): three shelves in one column - MUSIC, VOICES, SOUNDS. Every item plays
        here, says what it was made for, its length and format; Lior picks it again for new work instead of making it
        again. The client may rename an item or mark a favourite; he is never asked to organise anything. -->
+  <div class="section-head">
+    <div>
+      <div class="section-title" data-i18n="al_title">הספרייה שלך: מוזיקה, קולות וסאונד</div>
+      <div class="section-sub" data-i18n="al_sub">כל מה שליאור הפיק עבורך נשמר כאן לבד, כדי שישתמש בו שוב בעבודות הבאות במקום להפיק מחדש. שימוש חוזר לא עולה לך קרדיטים.</div>
+    </div>
+  </div>
   <div class="al-box" id="alBox">
-    <div class="brand-title" data-i18n="al_title">הספרייה שלך: מוזיקה, קולות וסאונד</div>
-    <div class="brand-sub" data-i18n="al_sub">כל מה שליאור הפיק עבורך נשמר כאן לבד, כדי שישתמש בו שוב בעבודות הבאות במקום להפיק מחדש. שימוש חוזר לא עולה לך קרדיטים.</div>
-    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_music">מוזיקה</div><div id="alShelf-music"></div></div>
-    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_voice">קולות</div><div id="alShelf-voice"></div></div>
-    <div class="al-shelf"><div class="al-shelf-title" data-i18n="al_sound">סאונד ואפקטים</div><div id="alShelf-sound"></div></div>
+    <!-- A FAILED LOAD is one calm line with a retry, above the shelves - never drawn as if the shelves were empty -->
+    <div class="al-failed" id="alFailed" hidden>
+      <span data-i18n="al_error">לא הצלחנו לפתוח את הספרייה כרגע. מה שהופק עבורך שמור ולא נפגע.</span>
+      <button type="button" class="media-chip" onclick="loadAudioLibrary()" data-i18n="al_retry">לנסות שוב</button>
+    </div>
+    <div class="al-shelf" data-shelf="music">
+      <div class="al-shelf-head"><span class="al-shelf-icon" aria-hidden="true">🎵</span><span class="al-shelf-title" data-i18n="al_music">מוזיקה</span><span class="al-count" id="alCount-music"></span></div>
+      <div class="al-shelf-body" id="alShelf-music"></div>
+    </div>
+    <div class="al-shelf" data-shelf="voice">
+      <div class="al-shelf-head"><span class="al-shelf-icon" aria-hidden="true">🎙️</span><span class="al-shelf-title" data-i18n="al_voice">קולות</span><span class="al-count" id="alCount-voice"></span></div>
+      <div class="al-shelf-body" id="alShelf-voice"></div>
+    </div>
+    <div class="al-shelf" data-shelf="sound">
+      <div class="al-shelf-head"><span class="al-shelf-icon" aria-hidden="true">🔊</span><span class="al-shelf-title" data-i18n="al_sound">סאונד ואפקטים</span><span class="al-count" id="alCount-sound"></span></div>
+      <div class="al-shelf-body" id="alShelf-sound"></div>
+    </div>
   </div>
 </div><!-- /viewSounds -->
 
@@ -4001,9 +4041,20 @@ const DASH_I18N = {
   al_music: { he:'מוזיקה', en:'Music', fr:'Musique', ar:'موسيقى', ru:'Музыка' },
   al_voice: { he:'קולות', en:'Voices', fr:'Voix', ar:'أصوات', ru:'Голоса' },
   al_sound: { he:'סאונד ואפקטים', en:'Sounds and effects', fr:'Sons et effets', ar:'مؤثرات صوتية', ru:'Звуки и эффекты' },
-  al_empty_music: { he:'עוד אין כאן מוזיקה. כל רצועה שליאור יפיק עבורך תופיע כאן.', en:'No music here yet. Every track Lior makes for you will appear here.', fr:'Pas encore de musique ici. Chaque morceau que Lior créera pour vous apparaîtra ici.', ar:'لا توجد موسيقى هنا بعد. كل مقطع يصنعه ليئور لك سيظهر هنا.', ru:'Музыки пока нет. Каждый трек, который Лиор создаст для вас, появится здесь.' },
-  al_empty_voice: { he:'עוד אין כאן קולות. כל קריינות שליאור יפיק עבורך תופיע כאן.', en:'No voices here yet. Every voice-over Lior makes for you will appear here.', fr:'Pas encore de voix ici. Chaque voix off que Lior créera pour vous apparaîtra ici.', ar:'لا توجد أصوات هنا بعد. كل تعليق صوتي يصنعه ليئور لك سيظهر هنا.', ru:'Голосов пока нет. Каждая озвучка, которую Лиор создаст для вас, появится здесь.' },
-  al_empty_sound: { he:'עוד אין כאן סאונד ואפקטים.', en:'No sounds or effects here yet.', fr:'Pas encore de sons ni d\'effets ici.', ar:'لا توجد مؤثرات صوتية هنا بعد.', ru:'Звуков и эффектов пока нет.' },
+  al_empty_music: { he:'המוזיקה שלך תחכה כאן', en:'Your music will wait here', fr:'Votre musique vous attendra ici', ar:'موسيقاك ستنتظرك هنا', ru:'Ваша музыка будет ждать здесь' },
+  al_empty_voice: { he:'הקולות שלך יחכו כאן', en:'Your voices will wait here', fr:'Vos voix vous attendront ici', ar:'أصواتك ستنتظرك هنا', ru:'Ваши голоса будут ждать здесь' },
+  al_empty_sound: { he:'הסאונד והאפקטים שלך יחכו כאן', en:'Your sounds and effects will wait here', fr:'Vos sons et effets vous attendront ici', ar:'مؤثراتك الصوتية ستنتظرك هنا', ru:'Ваши звуки и эффекты будут ждать здесь' },
+  al_empty_hint_music: { he:'עוד לא הופקה מוזיקה לעסק. אפשר לבקש מליאור רצועה, למשל שיר נושא למותג או מוזיקת רקע לסרטון, והיא תישמר כאן עם נגן.', en:'No music has been made for the business yet. Ask Lior for a track, for example a brand theme song or background music for a video, and it will be kept here with a player.', fr:'Aucune musique n\'a encore été créée pour l\'entreprise. Demandez un morceau à Lior, par exemple un thème de marque ou une musique de fond pour une vidéo : il sera conservé ici avec un lecteur.', ar:'لم تُنتج موسيقى للعمل بعد. اطلب من ليئور مقطعًا، مثل أغنية للعلامة أو موسيقى خلفية لفيديو، وسيُحفظ هنا مع مشغّل.', ru:'Музыку для бизнеса ещё не создавали. Попросите у Лиора трек, например фирменную мелодию или фон для видео, и он сохранится здесь с плеером.' },
+  al_empty_hint_voice: { he:'עוד לא הופקה קריינות. כשליאור יקריא טקסט לסרטון או ייצור קול לדמות, ההקלטה תישמר כאן ואפשר יהיה להשתמש בה שוב.', en:'No voice-over has been made yet. When Lior reads a text for a video or creates a voice for a character, the recording is kept here to use again.', fr:'Aucune voix off n\'a encore été créée. Quand Lior lira un texte pour une vidéo ou créera la voix d\'un personnage, l\'enregistrement sera conservé ici pour être réutilisé.', ar:'لم يُنتج تعليق صوتي بعد. عندما يقرأ ليئور نصًا لفيديو أو يصنع صوتًا لشخصية، يُحفظ التسجيل هنا لاستخدامه مجددًا.', ru:'Озвучку ещё не создавали. Когда Лиор прочитает текст для видео или создаст голос персонажа, запись сохранится здесь для повторного использования.' },
+  al_empty_hint_sound: { he:'עוד לא הופקו אפקטים. כל צליל שליאור יפיק לסרטונים שלך, מפתיח קצר ועד רקע מתמשך, יישמר כאן.', en:'No effects have been made yet. Every sound Lior makes for your videos, from a short opener to a continuous bed, is kept here.', fr:'Aucun effet n\'a encore été créé. Chaque son que Lior créera pour vos vidéos, d\'une courte ouverture à un fond continu, sera conservé ici.', ar:'لم تُنتج مؤثرات بعد. كل صوت يصنعه ليئور لفيديوهاتك، من افتتاحية قصيرة إلى خلفية مستمرة، سيُحفظ هنا.', ru:'Эффекты ещё не создавали. Каждый звук, который Лиор сделает для ваших видео, от короткой заставки до фона, сохранится здесь.' },
+  al_ask_music: { he:'לבקש מליאור מוזיקה', en:'Ask Lior for music', fr:'Demander de la musique à Lior', ar:'اطلب موسيقى من ليئور', ru:'Попросить музыку у Лиора' },
+  al_ask_voice: { he:'לבקש מליאור קריינות', en:'Ask Lior for a voice-over', fr:'Demander une voix off à Lior', ar:'اطلب تعليقًا صوتيًا من ليئور', ru:'Попросить озвучку у Лиора' },
+  al_ask_sound: { he:'לבקש מליאור אפקט', en:'Ask Lior for a sound', fr:'Demander un son à Lior', ar:'اطلب مؤثرًا من ليئور', ru:'Попросить звук у Лиора' },
+  al_ask_draft_music: { he:'אני רוצה מוזיקה לעסק: ', en:'I would like music for the business: ', fr:'J\'aimerais une musique pour l\'entreprise : ', ar:'أريد موسيقى للعمل: ', ru:'Мне нужна музыка для бизнеса: ' },
+  al_ask_draft_voice: { he:'אני רוצה קריינות לטקסט הזה: ', en:'I would like a voice-over for this text: ', fr:'J\'aimerais une voix off pour ce texte : ', ar:'أريد تعليقًا صوتيًا لهذا النص: ', ru:'Мне нужна озвучка этого текста: ' },
+  al_ask_draft_sound: { he:'אני רוצה אפקט קולי: ', en:'I would like a sound effect: ', fr:'J\'aimerais un effet sonore : ', ar:'أريد مؤثرًا صوتيًا: ', ru:'Мне нужен звуковой эффект: ' },
+  al_count: { he:'{n} פריטים', en:'{n} items', fr:'{n} éléments', ar:'{n} عناصر', ru:'{n} шт.' },
+  al_retry: { he:'לנסות שוב', en:'Try again', fr:'Réessayer', ar:'إعادة المحاولة', ru:'Повторить' },
   al_made_for: { he:'נוצר עבור: {what}', en:'Made for: {what}', fr:'Créé pour : {what}', ar:'صُنع من أجل: {what}', ru:'Создано для: {what}' },
   al_seconds: { he:'{n} שניות', en:'{n} sec', fr:'{n} s', ar:'{n} ثانية', ru:'{n} сек' },
   al_used: { he:'שומש שוב {n} פעמים', en:'used again {n} times', fr:'réutilisé {n} fois', ar:'أعيد استخدامه {n} مرات', ru:'использовано повторно {n} раз' },
@@ -4013,7 +4064,7 @@ const DASH_I18N = {
   al_save: { he:'שמירה', en:'Save', fr:'Enregistrer', ar:'حفظ', ru:'Сохранить' },
   al_fav_on: { he:'סימון כמועדף', en:'Mark as favourite', fr:'Marquer comme favori', ar:'تمييز كمفضل', ru:'Отметить как избранное' },
   al_fav_off: { he:'הסרה מהמועדפים', en:'Remove from favourites', fr:'Retirer des favoris', ar:'إزالة من المفضلة', ru:'Убрать из избранного' },
-  al_error: { he:'לא הצלחנו לטעון את הספרייה כרגע. ננסה שוב כשתחזרו ללשונית.', en:'The library could not be loaded right now. We will try again when you come back to this tab.', fr:'La bibliothèque n\'a pas pu être chargée pour le moment. Nous réessaierons à votre retour sur cet onglet.', ar:'تعذّر تحميل المكتبة الآن. سنحاول مجددًا عند عودتك إلى هذا التبويب.', ru:'Не удалось загрузить библиотеку. Попробуем снова, когда вы вернётесь на эту вкладку.' },
+  al_error: { he:'לא הצלחנו לפתוח את הספרייה כרגע. מה שהופק עבורך שמור ולא נפגע.', en:'We could not open the library right now. Everything made for you is safe.', fr:'Nous n\'avons pas pu ouvrir la bibliothèque pour le moment. Tout ce qui a été créé pour vous est en sécurité.', ar:'تعذّر فتح المكتبة الآن. كل ما أُنتج لك محفوظ ولم يتأثر.', ru:'Сейчас не удалось открыть библиотеку. Всё, что создано для вас, в сохранности.' },
   ex_title: { he:'כל מה שהופק עבורך שייך לך', en:'Everything produced for you is yours', fr:'Tout ce qui a été produit pour vous vous appartient', ar:'كل ما أُنتج لك هو ملكك', ru:'Всё, что создано для вас, принадлежит вам' },
   ex_sub: { he:'אפשר להוריד את הכול — מוזיקה, קולות, סאונד, סרטונים ותמונות — בפורמט המקורי, מתי שתרצו. גם אם תעזבו, שום דבר מזה לא נמחק.', en:'You can download all of it — music, voices, sounds, videos and images — in the original format, whenever you like. Even if you leave, none of it is deleted.', fr:'Vous pouvez tout télécharger — musique, voix, sons, vidéos et images — au format d\'origine, quand vous le souhaitez. Même si vous partez, rien n\'est supprimé.', ar:'يمكنك تنزيل كل شيء — الموسيقى والأصوات والمؤثرات والفيديوهات والصور — بالصيغة الأصلية متى شئت. حتى إن غادرت، لا يُحذف شيء منها.', ru:'Можно скачать всё — музыку, голоса, звуки, видео и изображения — в исходном формате, когда захотите. Даже если вы уйдёте, ничего не удаляется.' },
   ex_btn: { he:'להוריד הכול', en:'Download everything', fr:'Tout télécharger', ar:'تنزيل الكل', ru:'Скачать всё' },
@@ -10217,16 +10268,35 @@ function libSignature(d) {
 // ─── The media library's shelves (GET /api/client/audio-library, core/audio_library) ──
 // His own shelves only (the session decides). Play, what it was made for, length, format; rename and favourite are
 // his; "use again" opens Lior's chat with the item named. Nothing here asks him to organise anything.
-const alUI = { data: null, renaming: '' };
+// THREE STATES, NEVER DRAWN ALIKE (2026-12-12): loading (quiet placeholders), loaded (items, or a designed empty
+// shelf that says what will be here and offers to ask for it), failed (ONE line with a retry; what was already on
+// the page stays). An empty shelf is not an error and an error is never shown as an empty shelf.
+const alUI = { data: null, renaming: '', state: 'loading' };
 function alT(key, vars) { return uallakI18n.t(key, vars || {}); }
 async function loadAudioLibrary() {
+  if (!alUI.data) { alUI.state = 'loading'; drawAudioLibrary(); }
   try {
     const res = await fetch('/api/client/audio-library', { credentials: 'same-origin' });
     if (res.status === 401) { window.location.href = '/login/'; return; }
     const body = await res.json();
-    alUI.data = res.ok && body.success ? body.data : null;
-  } catch (e) { alUI.data = null; }
+    if (res.ok && body.success && body.data) { alUI.data = body.data; alUI.state = 'ok'; }
+    else alUI.state = 'failed';
+  } catch (e) { alUI.state = 'failed'; }
   drawAudioLibrary();
+}
+function alEmptyHtml(shelf) {
+  return '<div class="al-empty"><div class="al-empty-text">'
+    + '<div class="al-empty-title">' + esc(alT('al_empty_' + shelf)) + '</div>'
+    + '<div class="al-empty-hint">' + esc(alT('al_empty_hint_' + shelf)) + '</div></div>'
+    + (ADMIN_VIEW ? '' : '<button type="button" class="al-ask" data-al-ask="' + shelf + '">' + esc(alT('al_ask_' + shelf)) + '</button>')
+    + '</div>';
+}
+// "Ask Lior": his chat opens with a first line already in the box - the client finishes the sentence and sends it himself
+function alAsk(shelf) {
+  const w = openAgentWindow('media');
+  if (!w) return;
+  setChatInput(w.inputEl, alT('al_ask_draft_' + shelf));
+  w.inputEl.focus();
 }
 function alItemHtml(it) {
   const meta = [it.format || '', it.seconds ? alT('al_seconds', { n: it.seconds }) : '',
@@ -10248,13 +10318,22 @@ function alItemHtml(it) {
     + '</div></div>';
 }
 function drawAudioLibrary() {
+  const failed = document.getElementById('alFailed');
+  if (failed) failed.hidden = alUI.state !== 'failed';
   ['music', 'voice', 'sound'].forEach(shelf => {
     const el = document.getElementById('alShelf-' + shelf);
+    const count = document.getElementById('alCount-' + shelf);
     if (!el) return;
-    if (!alUI.data) { el.innerHTML = '<div class="al-empty">' + esc(alT('al_error')) + '</div>'; return; }
+    if (!alUI.data) {
+      // nothing was ever loaded: while loading a quiet placeholder; after a failure the shelf stays out of the way
+      // (the one line above says it) - it is NOT drawn as empty, because we do not know that it is
+      el.innerHTML = alUI.state === 'loading' ? '<div class="al-loading"></div>' : '';
+      if (count) count.textContent = '';
+      return;
+    }
     const list = (alUI.data.shelves || {})[shelf] || [];
-    el.innerHTML = list.length ? list.map(alItemHtml).join('')
-                               : '<div class="al-empty">' + esc(alT('al_empty_' + shelf)) + '</div>';
+    if (count) count.textContent = list.length ? alT('al_count', { n: list.length }) : '';
+    el.innerHTML = list.length ? list.map(alItemHtml).join('') : alEmptyHtml(shelf);
   });
 }
 function alFind(id) {
@@ -10267,6 +10346,10 @@ async function alPost(path, payload) {
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   return res.ok;
 }
+document.addEventListener('click', ev => {
+  const ask = ev.target && ev.target.closest ? ev.target.closest('[data-al-ask]') : null;
+  if (ask && !ADMIN_VIEW) alAsk(ask.getAttribute('data-al-ask'));
+});
 document.addEventListener('click', async ev => {
   const b = ev.target && ev.target.closest ? ev.target.closest('[data-al]') : null;
   if (!b || ADMIN_VIEW) return;

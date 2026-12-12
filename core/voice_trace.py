@@ -94,8 +94,14 @@ def breakdown(row: dict) -> dict:
                             "seconds_from_the_clients_words_on_the_page_to_speech": _s(page_user / 1000.0, page_voice / 1000.0) if page_user and page_voice else None,
                             "text_arrived_on_the_page": bool(page_text)}
                            if said else {"spoken": False, "ready_after_s": _s(t_in, ready),
-                                         "what_happened": "the answer was ready and NOBODY SPOKE IT: no later call of this conversation took it"}),
-            **({"his_side_failed": True} if trace.get("failed") else {}),
+                                         "what_happened": (
+                                             "THE CALL HAD ALREADY ENDED when the answer was ready: nobody could speak it. It is in the "
+                                             "written chat, with one line under it saying so" if trace.get("after_the_call_ended") else
+                                             "the client said this turn on while it was answered: the longer turn is the one answered"
+                                             if trace.get("superseded") else
+                                             "answered together with what the client added next (one answer)" if trace.get("folded") else
+                                             "the answer was ready and NOBODY SPOKE IT: no later call of this conversation took it")}),
+            **({"his_side_failed": True, "why": trace.get("why_failed") or "not recorded"} if trace.get("failed") else {}),
         }
         named = {**{"agent: " + k: v for k, v in stages.items()}, "stood in line": parts["stood_in_line_s"],
                  "ready -> handed to the line": parts["answer_ready_to_handed_to_the_line_s"] or 0,

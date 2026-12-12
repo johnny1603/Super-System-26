@@ -500,7 +500,28 @@ def end(sid: str, who: str, conversation_id: str = "") -> dict:
         row["conversation_id"] = re.sub(r"[^A-Za-z0-9_\-]", "", str(conversation_id or ""))[:80]
         _save(sid, row)
         voice_meter.note_conversation(sid, row)
-    return {"seconds": row.get("seconds"), "turns": len(row.get("turns") or [])}
+        # AN ANSWER THAT WAS READY AND NEVER SPOKEN does not die with the call: it is in the written chat already, and
+        # the client is told so there (`_unspoken_note`). One still being written is handled when it is ready
+        # (`_publish` sees the call is over). The page is told too, so it can say where the answer waits.
+        owed = len(row.get("owed") or [])
+        if owed:
+            _unspoken_note(sid, owed)
+            def close(r):
+                left = owed                               # what is still owed is what the LAST owed turns left behind
+                for t in reversed(r.get("traces") or []):
+                    if left and t.get("owed"):
+                        t["after_the_call_ended"], left = True, left - 1
+                r["owed"], r["late"] = [], False
+            try:
+                _change(sid, close)
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] the answers nobody heard were not cleared at the call's end ({type(e).__name__})")
+    with _lock:
+        job = _running.get(sid) or {}
+        working = bool(job.get("running") or job.get("queue"))
+    return {"seconds": row.get("seconds"), "turns": len(row.get("turns") or []),
+            # for the page: an answer of this call is (or will be) in the written chat and was not heard
+            "answer_in_writing": bool(row.get("unspoken_told") or (_session(sid) or {}).get("unspoken_told") or working)}
 
 
 # ─── The brain (one entry point per agent; a seam for the tests) ─────────────
@@ -831,7 +852,7 @@ def _drain(sid: str, agent, who, client_id):
             more = state.get("more")
         except Exception as e:
             print(f"[{SERVICE_NAME}] the brain failed in a voice turn ({type(e).__name__})")
-            out, failed = {}, True
+            out, failed = {"why_failed": f"error:{type(e).__name__}"}, True
         # THE TURN, TIMED PART BY PART (measurement only): when it reached us, how long it stood in line, how long
         # the agent's own turn took and what inside it (stages, every model call, every data read), when it was ready
         trace = {"k": item["key"], "in": round(item["in"], 3), "queued_ms": int((began - item["in"]) * 1000),
@@ -840,6 +861,13 @@ def _drain(sid: str, agent, who, client_id):
         say = spoken(out.get("reply"), out.get("cards"), _lang_of(client_id) if out.get("cards") else "he")
         if not say:
             failed = True
+        if failed:
+            # WHY his side failed is kept on the turn (2026-12-12: a 58 s turn ended in "something got stuck" and the
+            # record could not say whether the turn raised, came back empty, or was answered by another turn)
+            trace["failed"] = True
+            trace["why_failed"] = str(out.get("why_failed") or ("covered_by_another_turn" if out.get("covered") else
+                                                                 f"limited:{out.get('limited')}" if out.get("limited") else
+                                                                 "empty_reply"))[:60]
         said_whole = say
         say = no_second_greeting(say, agent)
         if said_whole and say != said_whole:
@@ -924,6 +952,18 @@ def _publish(sid: str, job: dict, say: str, trace: dict):
         if not late:
             job["answers"].append(say)
             job["traces"].append(trace)
+    if late and _call_over(sid):
+        # THE CALL IS OVER and the answer is ready only now (2026-12-12: 44 s of work, the client had hung up). No
+        # call will ever come for it, so it is not left "owed" for nobody: the answer is already in the written chat
+        # (the agent's own turn stored it) and ONE line under it says why it was not heard.
+        trace["owed"], trace["after_the_call_ended"] = True, True
+        if not trace.get("failed"):                      # a turn that failed left no answer to point at
+            _unspoken_note(sid, 1)
+        try:
+            _change(sid, lambda r: r.__setitem__("traces", ((r.get("traces") or []) + [trace])[-TRACES_KEPT:]))
+        except Exception as e:
+            print(f"[{SERVICE_NAME}] a turn answered after its call ended was not recorded ({type(e).__name__})")
+        return
     if late:
         trace["owed"] = True
         try:
@@ -933,6 +973,54 @@ def _publish(sid: str, job: dict, say: str, trace: dict):
             print(f"[{SERVICE_NAME}] a late answer was not kept to be spoken ({type(e).__name__})")
             with _lock:
                 job["answers"].append(say)
+
+
+# ─── An answer nobody will hear is said to be in writing (2026-12-12) ─────────────────────────────────────────
+# Every answer of a call is stored in the written chat by the agent's own turn, so it is never lost. What was missing:
+# when the call ended first, the client was told nothing - the answer sat in a chat he had no reason to open, and the
+# call's record kept it "owed" for a call that would never come. ONE fixed line, written under the answer, once per
+# call; never spoken, never a model's words.
+UNSPOKEN = {
+    "he": "השיחה נסגרה לפני שהספקתי להגיד את זה בקול, אז התשובה שלי כתובה כאן, ממש מעל ההודעה הזאת.",
+    "en": "The call ended before I could say this aloud, so my answer is written here, right above this message.",
+    "fr": "L'appel s'est terminé avant que je puisse le dire à voix haute : ma réponse est écrite ici, juste au-dessus de ce message.",
+    "ar": "انتهت المكالمة قبل أن أتمكن من قول ذلك بصوتي، لذلك إجابتي مكتوبة هنا، فوق هذه الرسالة مباشرة.",
+    "ru": "Звонок закончился раньше, чем я успел сказать это вслух, поэтому мой ответ написан здесь, прямо над этим сообщением.",
+}
+
+
+def _call_over(sid: str) -> bool:
+    try:
+        return bool((_session(sid) or {}).get("ended_at"))
+    except Exception:
+        return False
+
+
+def _unspoken_note(sid: str, answers: int) -> bool:
+    """The one written line under an answer its call never heard. Once per call. Never raises."""
+    try:
+        row = _session(sid) or {}
+        if not answers or row.get("unspoken_told"):
+            return False
+        agent, client_id = row.get("agent"), row.get("client_id")
+        _change(sid, lambda r: (r.__setitem__("unspoken_told", True),
+                                r.__setitem__("unspoken", int(r.get("unspoken") or 0) + int(answers))))
+        if agent == "itzik":
+            from core import operator_agent
+            operator_agent.voice_note(UNSPOKEN["he"])
+            return True
+        if client_id is None:
+            return False
+        from agents.client_agent import log_communication
+        from agents.support_agent import persona_channel
+        from core import characterization_hold, voice_agents
+        with characterization_hold.passing():            # written, not spoken: an ordinary line of his in the chat
+            log_communication(int(client_id), "outbound", persona_channel(voice_agents.persona_of(agent)),
+                              UNSPOKEN.get(_lang_of(client_id)) or UNSPOKEN["he"])
+        return True
+    except Exception as e:
+        print(f"[{SERVICE_NAME}] the client was not told his answer is in writing ({type(e).__name__})")
+        return False
 
 
 def _inside(timing) -> dict:
@@ -1146,6 +1234,10 @@ def turn(sid: str, row: dict, body: dict, note: dict = None):
     hold = None
     with _lock:
         job["waiters"] += 1                              # an answer that lands now is handed to THIS call
+    if real and not small and not job["late_said"]:
+        # HIS OWN WORDS START BEING WRITTEN THE MOMENT THE QUESTION ARRIVES (2026-12-12): started 0.2 s in, the line
+        # had 1.8 s to be written and never once arrived in time. Every tenth of a second it can have, it has.
+        hold = _start_holding(agent, text, row, client_id, sid)
     try:
         while _busy(job) and time.time() - t0 < WAIT_SECONDS:
             time.sleep(POLL_SECONDS)
@@ -1338,6 +1430,19 @@ def _start_holding(agent, heard_text, row, client_id, sid: str = "") -> dict:
         finally:
             hold["ms"] = int((time.time() - began) * 1000)
             hold["done"].set()
+        if hold.get("missed") and sid:
+            # it arrived AFTER the fixed line was spoken: how long the writing really took is kept on that turn, so
+            # the record says by how much it missed instead of only "not_arrived"
+            def late(r):
+                for t in reversed(r.get("turns") or []):
+                    if t.get("late") and str(t.get("own_why") or "").startswith("not_arrived"):
+                        t["own_why"] = f"not_arrived (written in {hold['ms']} ms" + (f", {hold['error']}" if hold["error"] else "") + ")"
+                        break
+            try:
+                time.sleep(1.5)                           # the turn's own record is written right after the words leave
+                _change(sid, late)
+            except Exception as e:
+                print(f"[{SERVICE_NAME}] how late his holding line was could not be noted ({type(e).__name__})")
         if hold["topic"] and sid:
             _note_now(sid, topic=hold["topic"])          # after the line is handed over: the turn never waits on it
     threading.Thread(target=write, daemon=True).start()
@@ -1350,6 +1455,7 @@ def _own_words(hold) -> tuple:
     if not hold:
         return "", "never_started"
     if not hold["done"].wait(HOLD_GRACE_SECONDS):
+        hold["missed"] = True
         return "", "not_arrived"
     took = f" ({hold['ms']} ms)" if hold.get("ms") is not None else ""
     if hold.get("error"):
