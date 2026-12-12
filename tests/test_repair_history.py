@@ -203,6 +203,24 @@ class VoiceCapabilities(unittest.TestCase):
         self.assertIn("Never say you have no action", voice_mode.NOTE)
         self.assertIn("Nothing is approved, cancelled, stopped or started by voice", voice_mode.NOTE)
 
+    def test_a_card_opened_in_a_call_is_said_plainly_by_code(self):
+        from core import voice_session as vs
+        waits = vs.spoken("הכנתי שיר של חצי דקה.", [{"status": "proposed", "action": "create_music"}], "he")
+        self.assertEqual(waits, "הכנתי שיר של חצי דקה. " + vs.CARD_LINES["waits"]["he"])
+        for word in ("מחכה לך בצ'אט", "לחיצה אחת"):
+            self.assertIn(word, vs.CARD_LINES["waits"]["he"])
+        self.assertEqual(vs.card_line([{"status": "running"}], "en"), vs.CARD_LINES["started"]["en"])
+        self.assertEqual(vs.card_line([{"status": "awaiting_staff"}], "ru"), vs.CARD_LINES["team"]["ru"])
+        # a waiting card beside a running one: the click is what the client must know
+        self.assertEqual(vs.card_line([{"status": "running"}, {"status": "proposed"}], "fr"), vs.CARD_LINES["waits"]["fr"])
+        self.assertEqual(vs.card_line([{"type": "change"}]), vs.CARD_IN_CHAT)        # the operator's own cards
+        self.assertEqual(vs.card_line([]), "")
+        for kind, table in vs.CARD_LINES.items():
+            self.assertEqual(set(table), {"he", "en", "fr", "ar", "ru"}, kind)
+        # nothing is approved by voice: the started line is only for work that starts by itself
+        self.assertNotIn("אישר", "".join(t["he"] for t in vs.CARD_LINES.values()))
+        self.assertIn("a fixed sentence is spoken right after your", voice_mode.NOTE)
+
     def test_the_check_uses_the_chats_own_functions_and_is_admin_key_only(self):
         src = _src("core", "voice_capabilities.py")
         for call in ("client_state.snapshot(", 'agent_actions.available(int(client_id), "client_chat"',

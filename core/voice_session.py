@@ -122,6 +122,41 @@ LOOKING = ("אני בודק את זה עכשיו. זה ייקח לי רגע, ו�
            "תן לי לבדוק את זה כמו שצריך. אני חוזר אליך עם התשובה.")
 STILL_WORKING = LOOKING[0]
 CARD_IN_CHAT = "שמתי כרטיס בצ'אט."
+# A CARD OPENED IN A CALL IS SAID PLAINLY, BY CODE (the owner, 2026-12-12: approval stays a click in writing, for
+# everything; the client must never be left wondering). What is said depends on what the card IS, read from the stored
+# card's own status - never from the model's words: it waits for the client's click / it already started (research
+# inside the package) / it is a request to the team. Fixed words, five languages.
+CARD_LINES = {
+    "waits": {"he": "פתחתי לך כרטיס. הוא מחכה לך בצ'אט, ולחיצה אחת שם מפעילה אותו.",
+              "en": "I've opened a card for you. It is waiting in the chat, and one click there runs it.",
+              "fr": "Je vous ai ouvert une carte. Elle vous attend dans le chat, et un clic là-bas la lance.",
+              "ar": "فتحتُ لكم بطاقة. هي بانتظاركم في المحادثة، ونقرة واحدة هناك تشغّلها.",
+              "ru": "Я открыл для вас карточку. Она ждёт в чате, и одно нажатие там её запускает."},
+    "started": {"he": "כבר התחלתי בזה. ההתקדמות מופיעה בכרטיס בצ'אט.",
+                "en": "I've already started on it. The progress is on the card in the chat.",
+                "fr": "J'ai déjà commencé. L'avancement est sur la carte dans le chat.",
+                "ar": "بدأتُ بذلك فعلاً. التقدّم يظهر في البطاقة في المحادثة.",
+                "ru": "Я уже начал. Ход работы виден на карточке в чате."},
+    "team": {"he": "פתחתי על זה בקשה לצוות. היא מופיעה בצ'אט.",
+             "en": "I've opened a request to the team for this. It is in the chat.",
+             "fr": "J'ai ouvert une demande à l'équipe à ce sujet. Elle est dans le chat.",
+             "ar": "فتحتُ طلباً للفريق بهذا الشأن. هو في المحادثة.",
+             "ru": "Я открыл по этому запрос команде. Он в чате."},
+}
+
+
+def card_line(cards, lang: str = "he") -> str:
+    """The fixed sentence for the card(s) this spoken turn opened; "" when none. A card with no status of the
+    client's kind (the operator's own cards) keeps the short line."""
+    cards = [c for c in (cards or []) if isinstance(c, dict)]
+    if not cards:
+        return ""
+    statuses = {str(c.get("status") or "") for c in cards}
+    kind = ("waits" if "proposed" in statuses else "started" if "running" in statuses
+            else "team" if "awaiting_staff" in statuses else "")
+    if not kind:
+        return CARD_IN_CHAT
+    return CARD_LINES[kind].get(lang) or CARD_LINES[kind]["he"]
 REST_IN_CHAT = "ההמשך כתוב בצ'אט."
 NOT_HEARD = "לא שמעתי. אפשר לחזור על זה?"            # kept for the record of old calls; NOTHING speaks it any more
 # The agent could not answer (his side failed): said plainly, once. Never "I did not hear you" - he heard.
@@ -534,7 +569,7 @@ def client_message_text(client_id: int, persona: str, wanted: str) -> str:
     return ""
 
 
-def spoken(reply: str, cards=None) -> str:
+def spoken(reply: str, cards=None, lang: str = "he") -> str:
     """The text that is read aloud: the agent's own words, minus what cannot be said (markup, addresses), cut at a
     sentence when long - with the fixed line that says where the rest is. Never rewritten."""
     text = re.sub(r"```.*?```", " ", str(reply or ""), flags=re.S)
@@ -549,7 +584,7 @@ def spoken(reply: str, cards=None) -> str:
         text = cut[:stop + 1] if stop > SPOKEN_MAX_CHARS // 3 else cut.rsplit(" ", 1)[0] + "."
         tail.append(REST_IN_CHAT)
     if cards:
-        tail.append(CARD_IN_CHAT)
+        tail.append(card_line(cards, lang))
     return " ".join(t for t in [text] + tail if t)
 
 
@@ -802,7 +837,7 @@ def _drain(sid: str, agent, who, client_id):
         trace = {"k": item["key"], "in": round(item["in"], 3), "queued_ms": int((began - item["in"]) * 1000),
                  "brain_ms": int((time.time() - began) * 1000), "ready": round(time.time(), 3), "heard_chars": len(text),
                  **({"failed": True} if failed else {}), **({"inside": _inside(out.get("timing"))} if out.get("timing") else {})}
-        say = spoken(out.get("reply"), out.get("cards"))
+        say = spoken(out.get("reply"), out.get("cards"), _lang_of(client_id) if out.get("cards") else "he")
         if not say:
             failed = True
         said_whole = say
